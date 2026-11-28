@@ -10,15 +10,15 @@
  *    at least one habit was done. Requiring all of them punishes adding a habit.
  */
 
-import { supabase, describeError } from './supabase.js?v=49';
-import { requireSession, signOut, goTo, PICKER_PAGE } from './auth.js?v=49';
-import { listProfiles, requireActiveProfile } from './profiles.js?v=49';
+import { supabase, describeError } from './supabase.js?v=50';
+import { requireSession, signOut, goTo, PICKER_PAGE } from './auth.js?v=50';
+import { listProfiles, requireActiveProfile } from './profiles.js?v=50';
 import {
   el, clear, toast, topbar, emptyState, skeletonList, setBusy, showBanner,
   todayISO, formatDate, initials, beat,
   prefersReducedMotion, applyProfileTheme, fireConfetti,
-} from './ui.js?v=49';
-import { completionChart } from './charts.js?v=49';
+} from './ui.js?v=50';
+import { completionChart } from './charts.js?v=50';
 
 const DAY = 86400000;
 /** Streaks can run long; a year of history is plenty to walk back through. */
@@ -53,7 +53,8 @@ function todaySubtitle(done, total) {
   return HERO_LINES.left(remaining);
 }
 
-import { mountGreeting } from './greetings.js?v=49';
+import { mountGreeting } from './greetings.js?v=50';
+import { claimHabitReward } from './rewards.js?v=50';
 
 const state = {
   profile: null,
@@ -1189,7 +1190,14 @@ async function onTick(habit, wasDone) {
 
   // Completion feedback only once the write has landed, and only for the act of
   // completing — unchecking stays instant and quiet.
-  if (extending) announceCompletion(habit.id);
+  if (extending) {
+    announceCompletion(habit.id);
+    // Kindlekeep pays for real ticks only, once per habit per day; the server
+    // decides, this just asks and shows what came back. Coins fly from the
+    // button that was pressed.
+    const button = refs.today.querySelector(`[data-id="${habit.id}"] .habit-tick`);
+    claimHabitReward(state.profile, habit.id, todayISO(), button);
+  }
 }
 
 function weekDots(dates, today) {

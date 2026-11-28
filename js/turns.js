@@ -13,7 +13,7 @@
  * count would be the wrong trade.
  */
 
-import { supabase, describeError } from './supabase.js?v=49';
+import { supabase, describeError } from './supabase.js?v=50';
 
 const POLL_MS = 30_000;
 

@@ -230,6 +230,19 @@
   --game-steel:       #c9d3e0;
   --game-board:       #2b5fd9;
   --game-board-deep:  #1d47ad;
+  /* Kindlekeep's ground and stone. */
+  --game-lawn:        #9bd88a;
+  --game-lawn-alt:    #8fcf7e;
+  --game-stone:       #dde1ea;
+  --game-stone-dark:  #aab2c2;
+  --game-skin:        #f4cba3;
+
+  /* Card rarity. References, not values: each follows its token through
+     the theme switch without a dark-mode copy of its own. */
+  --rarity-common:    var(--neutral);
+  --rarity-rare:      var(--info);
+  --rarity-epic:      var(--series-5);
+  --rarity-legendary: var(--game-gold);
 }
 
 /* ======================================================================
@@ -336,6 +349,11 @@
   --game-steel:       #9fb0c8;
   --game-board:       #2a4fb8;
   --game-board-deep:  #1b3580;
+  --game-lawn:        #2f6a45;
+  --game-lawn-alt:    #2b6240;
+  --game-stone:       #8d96aa;
+  --game-stone-dark:  #5f677a;
+  --game-skin:        #dcae88;
 }
 
 /* No explicit choice yet (pre-login, or "System") — follow the OS.
@@ -439,6 +457,11 @@
     --game-steel:       #9fb0c8;
     --game-board:       #2a4fb8;
     --game-board-deep:  #1b3580;
+    --game-lawn:        #2f6a45;
+    --game-lawn-alt:    #2b6240;
+    --game-stone:       #8d96aa;
+    --game-stone-dark:  #5f677a;
+    --game-skin:        #dcae88;
   }
 }
 

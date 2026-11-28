@@ -3,9 +3,10 @@
  * Section modules never import each other — anything they share lives here.
  */
 
-import { startPresenceHeartbeat, initPresenceStrip } from './presence.js?v=49';
-import { initChat } from './chat.js?v=49';
-import { initTurnDot } from './turns.js?v=49';
+import { startPresenceHeartbeat, initPresenceStrip } from './presence.js?v=50';
+import { initChat } from './chat.js?v=50';
+import { initTurnDot } from './turns.js?v=50';
+import { initGoldChip } from './gold.js?v=50';
 
 const THEME_KEY = 'streak.theme';
 
@@ -434,6 +435,7 @@ export function topbar({
 }) {
   const presenceHost = el('div', { class: 'topbar-presence', role: 'group', 'aria-label': 'Who\u2019s around' });
   const chatHost = el('div', { class: 'topbar-chat' });
+  const goldHost = el('div', { class: 'topbar-gold' });
 
   const header = el('header', { class: 'topbar' }, [
     el('div', { class: 'topbar__inner' }, [
@@ -454,6 +456,7 @@ export function topbar({
       ),
       el('div', { class: 'spacer' }),
       onCurrencyChange ? currencySwitch(profile, onCurrencyChange) : null,
+      goldHost,
       presenceHost,
       chatHost,
       profile ? themeToggle(profile, onThemeChange) : null,
@@ -488,6 +491,7 @@ export function topbar({
     startPresenceHeartbeat(profile.id, toast);
     initPresenceStrip(presenceHost, profile);
     initTurnDot(header.querySelector('.nav a[href="games.html"]'), profile, toast);
+    initGoldChip(goldHost, profile, toast);
     chatHandle = initChat({
       host: chatHost,
       profile,

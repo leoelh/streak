@@ -10,15 +10,16 @@
  * edited where they live, on the Tasks page.
  */
 
-import { supabase, describeError } from './supabase.js?v=49';
-import { requireSession, signOut, goTo, PICKER_PAGE } from './auth.js?v=49';
-import { requireActiveProfile } from './profiles.js?v=49';
+import { supabase, describeError } from './supabase.js?v=50';
+import { requireSession, signOut, goTo, PICKER_PAGE } from './auth.js?v=50';
+import { requireActiveProfile } from './profiles.js?v=50';
 import {
   el, clear, toast, topbar, emptyState, setBusy, showBanner, swatchPicker,
   formatDate, todayISO, applyProfileTheme,
-} from './ui.js?v=49';
-import { EVENT_COLOURS, PRIORITIES, eventColour, labelFor } from './constants.js?v=49';
-import { mountGreeting } from './greetings.js?v=49';
+} from './ui.js?v=50';
+import { EVENT_COLOURS, PRIORITIES, eventColour, labelFor } from './constants.js?v=50';
+import { mountGreeting } from './greetings.js?v=50';
+import { claimTaskReward } from './rewards.js?v=50';
 
 const state = {
   profile: null,
@@ -452,7 +453,7 @@ function taskList(tasks) {
         checked: task.done,
         'aria-label': task.done ? `Reopen ${task.title}` : `Complete ${task.title}`,
       });
-      checkbox.addEventListener('change', () => toggleTask(task, checkbox.checked));
+      checkbox.addEventListener('change', () => toggleTask(task, checkbox.checked, checkbox));
       return el('li', {
         class: 'planner-task',
         dataset: { done: String(task.done), priority: task.priority },
@@ -676,7 +677,7 @@ async function removeEvent() {
 
 /* ----------------------------------------------------------------- tasks -- */
 
-async function toggleTask(task, done) {
+async function toggleTask(task, done, checkbox = null) {
   const live = state.tasks.find((t) => t.id === task.id);
   if (!live) return;
 
@@ -693,7 +694,9 @@ async function toggleTask(task, done) {
     Object.assign(live, previous);
     render();
     toast(error.message, { type: 'error' });
+    return;
   }
+  if (done) claimTaskReward(state.profile, live.id, checkbox?.isConnected ? checkbox : null);
 }
 
 /* ----------------------------------------------------------------- setup -- */

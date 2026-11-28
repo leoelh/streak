@@ -18,7 +18,7 @@ One shared app, several **profiles**. A profile is a person (starts with two, mo
 3. **Planner** — a week at a glance, and each day split into hours with timed events
 4. **Finances** — income and expenses by category, monthly view
 5. **Trading** — trade journal with structured fields and performance charts
-6. **Games** — tic-tac-toe and Connect 4 against each other, a move at a time; spear fishing and archery for high scores; and a daily challenge with the same round for everyone
+6. **Games** — tic-tac-toe and Connect 4 against each other, a move at a time; spear fishing and archery for high scores; a daily challenge with the same round for everyone; and **Kindlekeep**, a base-building strategy game paid for in gold earned by ticking habits and finishing tasks
 
 ---
 
@@ -51,6 +51,7 @@ One shared app, several **profiles**. A profile is a person (starts with two, mo
 ├── plans.html
 ├── wellbeing.html
 ├── games.html
+├── keep.html               # Kindlekeep: full screen, no top bar
 ├── finances.html
 ├── trading.html
 ├── backtest.html
@@ -70,12 +71,18 @@ One shared app, several **profiles**. A profile is a person (starts with two, mo
 │   ├── presence.js         # Online status: heartbeat + top-bar strip
 │   ├── chat.js             # Chat icon, panel, polling, mark-as-read
 │   ├── turns.js            # "Your move" dot on the Games tab, every page
+│   ├── gold.js             # Gold counter in the top bar, every page
+│   ├── rewards.js          # Real life pays: reward claims, coin flight, chest screen
 │   ├── habits.js
 │   ├── tasks.js            # Tasks, objectives, voice notes (recorder, waveform player, download)
 │   ├── planner.js          # Week strip + hour-by-hour day, planner_events
 │   ├── plans.js
 │   ├── wellbeing.js
 │   ├── games.js            # Game cards, daily challenge, canvas games, turn-based boards
+│   ├── keep.js             # Kindlekeep page: HUD, sheets, build/upgrade/move, heroes, scout
+│   ├── keep-scene.js       # Kindlekeep's base on canvas: camera, gestures, render loop
+│   ├── keep-art.js         # Kindlekeep drawings: characters, buildings, ground (tokens only)
+│   ├── keep-data.js        # Kindlekeep catalogue: characters, stats, timing rules
 │   ├── accounts.js
 │   ├── finances.js
 │   ├── trading.js
@@ -229,6 +236,50 @@ game_matches (
   rematch_of uuid references game_matches(id),
   created_at, updated_at, finished_at
 )
+
+-- Kindlekeep. Every table below is READ-ONLY to the app: one `for select`
+-- policy, no write policy. All writes go through the security definer
+-- functions in sql/2026-11-kindlekeep.sql (game_open, game_claim_habit,
+-- game_claim_task, game_build, game_upgrade, game_move, game_collect,
+-- game_finish_now, game_upgrade_character).
+game_profiles (
+  profile_id uuid pk references profiles(id) on delete cascade,
+  gold int check (gold >= 0), gems int, trophies int,
+  timezone text,            -- what "today" means for this profile's rewards, set once
+  shield_until timestamptz, -- round 3
+  created_at, updated_at
+)
+
+-- The balance, as data (re-running the migration upserts it).
+game_building_types (type pk, name, width, height, max_level, sort)
+game_building_levels (type, level, cost, build_seconds, town_hall,
+  hitpoints, damage, range, gold_per_hour, capacity, pk (type, level))
+game_building_limits (type, town_hall, max_count, pk (type, town_hall))
+game_character_types (key pk, rarity, sort)
+game_character_levels (rarity, level, pieces, gold, pk (rarity, level))
+
+game_buildings (
+  id uuid pk, profile_id, type, level int,   -- level 0 = first build still under way
+  x int, y int,                              -- 0..19 on the 20×20 grid
+  upgrading_to int, upgrade_ends_at timestamptz,  -- both set while building, both null otherwise
+  collected_at timestamptz,                  -- gold mines: last emptied
+  created_at
+)
+
+game_characters (
+  profile_id, character references game_character_types(key),
+  level int, pieces int, obtained_at, pk (profile_id, character)
+)
+
+-- The reward ledger. The unique key IS the anti-farming rule.
+game_rewards (
+  id uuid pk, profile_id,
+  source text check (source in ('habit','task','daily_chest','streak_chest','starter')),
+  source_id text,   -- habit id, task id, milestone, or ''
+  date date,        -- tick day / task's creation day / chest day / streak run's first day
+  gold int, gems int, contents jsonb, created_at,
+  unique (profile_id, source, source_id, date)
+)
 ```
 
 **RLS is mandatory on every table**, and the policy is the same one everywhere:
@@ -237,6 +288,8 @@ game_matches (
 - Not signed in → nothing at all.
 
 One policy per table, `for all`, `to authenticated`, `using (true) with check (true)`. RLS is doing one job here: keeping the anon key from reading the database. It is not a per-profile boundary, because there isn't one.
+
+**The one exception is the Kindlekeep tables (`game_profiles`, `game_buildings`, `game_characters`, `game_rewards` and the catalogue):** a single `for select to authenticated using (true)` policy and no write policy, so the app can read them but only the game's `security definer` functions can change them. That's what stops a client from writing gold to itself. Those functions are granted to `authenticated` only; the `game__*` helpers are granted to no one.
 
 Storage follows the same rule: the `task-audio` bucket is private (5 MB per file, audio types only) with one `for all to authenticated` policy on `storage.objects` scoped by `bucket_id = 'task-audio'`.
 
@@ -338,6 +391,52 @@ A grid of four game cards, the daily challenge, and the matches in progress, wit
 - **Sound** is synthesised with Web Audio, nothing to download. Off by default, and the choice is remembered on the device (`localStorage 'streak.games.sound'`). The audio context is created and woken inside a tap, as iPhone Safari requires.
 - **High scores**: a new personal best, a first score, or beating everyone's best (on a daily round, everyone's score today) gets confetti in the game colours and a fanfare. `fireConfetti` lives in `ui.js`, shared with Habits.
 
+### Kindlekeep (`keep.html`, inside Games)
+A base-building strategy game paid for by real life, played between the profiles. Round 1 (built) is the economy, the rewards, the heroes and the base. Round 2 adds raids (Clash Royale-style troop cards with an energy bar against bases that defend themselves); round 3 adds revenge, shields, chat notifications and trophies. The name is always **Kindlekeep**. It opens from the big card at the top of the Games page; the Games tab stays current while you're in it.
+
+**The rule that matters most: gold only moves through Postgres functions.** Every game table can be read by anyone signed in and written by no one: there is a `for select` policy and no write policy at all. Every change is a `security definer` function in `sql/2026-11-kindlekeep.sql` that checks the rules first. The client never sends an amount. It asks, and shows what came back.
+
+**Rewards from habits and tasks** (`js/rewards.js`, called from Habits, Tasks and the Planner after the tick or completion has been saved):
+- `game_claim_habit(profile, habit, date, timezone)`: **50 gold**, only if `habit_entries` really holds that habit, ticked, for the profile's *today*. "Today" is the profile's own timezone, stored in `game_profiles.timezone` the first time it plays, never taken from the call. A past or future date, an unticked habit or someone else's habit pays nothing.
+- In the same call: the **daily chest**, the first time every active habit is done today (archived habits don't count), and a **streak chest** for each milestone (3, 7, 14, 30, 60, 100) that the current streak has reached. The streak is the Habits page's one: consecutive days with any tick. Each chest pays once per run of the streak, because its ledger date is the day the run began.
+- `game_claim_task(profile, task, timezone)`: **15 gold**, once per task, only if it was marked done in the last hour, and at most 10 a day.
+- **Can't be farmed:** every payout is a row in `game_rewards` with `unique (profile_id, source, source_id, date)`. Unticking and ticking again finds the row already there and pays nothing (and nothing is taken back on untick). The whole rule set is exercised against a real Postgres in the round-1 tests; keep it that way when it changes.
+- **Daily chest:** 80–150 gold, a 1-in-4 chance of 1–2 gems, and one stack of cards. The rarity is rolled: common 60%, rare 28%, epic 10%, legendary 2%. **Streak chest:** 100 + 25 × milestone gold, 2–40 gems, and always a character the profile doesn't have yet, at the milestone's rarity if possible (pieces only once all ten are found). A card for a character you don't have unlocks it; the rest, and every card of one you do have, become pieces.
+- **On screen:** a "+50 gold" pill (with the SVG coin; the 🪙 emoji is an empty box on older systems), and 4–10 coins that arc from the button you pressed into the **gold counter in the top bar**. The counter counts up as the first coin lands. Chests then open on the **chest screen**: it drops in, wobbles until tapped, shakes, bursts open (the lid flies, rays, sparks, confetti for a new hero), and lays out the gold, gems and cards one by one. Collect closes it. One reward plays at a time; a fast second tick queues behind the first. If the migration hasn't been run, claims are silent.
+- **The gold counter** (`js/gold.js`) is on every page's top bar and links to Kindlekeep. It listens for the `kindlekeep:wallet` event, which anything that changes gold dispatches.
+
+**Characters** (`js/keep-data.js`): ten originals, each with a role, a rarity, and stats (health, damage, hit speed, speed and range in tiles, energy cost, targets, flying):
+- common: Ember Knight, Reed Archer, Kite Scout
+- rare: Quickblade, Fizzbomb, Lantern Mender
+- epic: Boulder Giant, Storm Wizard, Oakhorn Ram
+- legendary: Moss Golem
+
+Health and damage grow 10% a level, up to level 5. Leveling costs pieces plus gold (`game_character_levels`, by rarity) through `game_upgrade_character`. Everyone starts with the Knight and the Archer. They're drawn on canvas by `drawCharacter` in `keep-art.js`, which the cards, the chest screen and (round 2) the battlefield all share. The **Heroes** sheet shows owned heroes as cards (level, cards bar, an "Upgrade" badge when one is ready) and the rest as silhouettes marked with their rarity. The detail view shows stats, now and at the next level.
+
+**The base** (`js/keep-scene.js`, drawing in `js/keep-art.js`): a 20 × 20 grid in a gently tilted top-down view. Each building is a stack of rounded boxes with a lit top and a shaded front, plus a soft shadow (a pre-blurred sprite, not `shadowBlur` every frame). The backing store is drawn at `devicePixelRatio`.
+- **Buildings:** town hall (4 × 4, its level caps every other building's, stores gold, flies the owner's colour), gold mine, vault, archer tower, cannon, mage tower (from town hall 3), walls (instant, joined to their neighbours), spike trap (from town hall 2, hidden from anyone scouting).
+- **The numbers live in the database:** costs, build times, town-hall requirements, health, damage, range, mine rates and capacities in `game_building_levels`; counts per town hall in `game_building_limits`. The client reads the same rows, so it never shows a number the server would refuse. Re-running the migration upserts them, which is how to rebalance.
+- **Building:** two builders, so at most two timed builds or upgrades at once. A new building is a construction site until it's done. Countdowns show over the building and in its sheet. Finished builds settle lazily: `game__settle` runs at the start of every game function, and the client applies the same rule (`levelNow`) in between. "Finish now" costs one gem per started ten minutes.
+- **Gold mines** fill at their hourly rate up to their own capacity. Tap one to collect. Collecting stops at storage (the town hall's store plus finished vaults), and what doesn't fit stays in the mine. Rewards ignore storage: real life always pays in full.
+- **Gestures**, all inside the canvas (`touch-action: none`):
+  - one finger pans, with momentum; two fingers pinch-zoom around the pinch; the wheel or trackpad zooms around the pointer; arrow keys pan and + / − zoom
+  - tap a building to open its sheet
+  - drag a selected building to move it: its footprint shows green where it fits and red where it doesn't, using the same rule as `game__fits`
+  - Build → a building appears at the nearest clear spot; drag it, then "Build here" or Cancel
+  - only the pointer type that started a gesture can move it
+- **Camera:** on a phone it opens zoomed in, about 11 tiles across; on a wide screen the whole plot fits. Selecting a building only glides the camera (ease in-out, 320ms) if the sheet would cover the building, so it never jumps out from under the finger.
+- **Scout** shows the other profile's keep read-only, traps hidden, with a "Back to mine" banner. A profile's keep is created the first time it opens Kindlekeep or earns a reward: town hall 1 at the centre, 500 gold, 20 gems, Knight and Archer.
+
+**The page** is a full-screen game, not a scrolling page:
+- no top bar; its own HUD (back to Games, title, gold against storage, gems, free builders)
+- a bottom tab bar (Keep, Build, Heroes, Scout), and bottom sheets that scroll inside themselves
+- no page scroll or zoom: the page's own pinch is blocked with `gesturestart`
+- safe areas on every edge; toasts drop in under the HUD so they never cover the tabs
+- both themes, and a theme switch repaints the canvas live
+- the first visit opens the Build list with a welcome line
+
+**Building on it (rounds 2 and 3):** don't fork the scene. Mount `createBaseScene` with a new mode (`'attack'`) and draw troops and shots through its `afterDraw` hook. Building hit points, damage and range are already in `game_building_levels`, and troop stats are in `CHARACTERS`. `game_profiles` already has `trophies` and `shield_until`. Raids need their own table (attacker, defender, result, gold taken) and a function that moves the stolen gold, following the same rule as everything here: decided and written by the server.
+
 ### Settings
 - **Profiles** — add, rename, recolor, remove.
 - **Options** — edit the dropdown lists (instruments, setups, sessions, emotions) and finance categories.
@@ -409,6 +508,7 @@ Quality floor, not negotiable: responsive to mobile, visible keyboard focus, `pr
 
 - Ask before adding a dependency. The answer is usually no.
 - Every Supabase call wrapped in try/catch, every failure surfaced as a toast — never a silent no-op or a bare `console.error`.
+- Kindlekeep gold, gems, buildings, heroes and rewards change only through the `game_*` Postgres functions. Never add a write policy to a game table, and never compute a payout in JS.
 - Every list has a defined empty state and loading state before it ships.
 - Currency: **one currency per section, fixed.** Trading is entered and stored in **USD**; finances in **MAD**. Neither form offers a choice, and nothing is converted on save. The top-bar toggle (Auto / MAD / USD) is display only — it converts on the fly and must never write to the database; "Auto" is the default and shows each section in its own currency. Every page calls `useCurrency('trading' | 'finances')` once, then formats through the `ui.js` helpers (`formatMoney`, `formatSignedMoney`, `compactMoney`, `compactNumber`), never a bare `Intl.NumberFormat`. The single stored rate means **MAD per 1 USD**.
 - Dates: ISO `YYYY-MM-DD` in the database, localized on display.

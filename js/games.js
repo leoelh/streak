@@ -20,16 +20,18 @@
  * rather than a dimmed copy.
  */
 
-import { supabase, describeError } from './supabase.js?v=49';
-import { requireSession, signOut, goTo, PICKER_PAGE } from './auth.js?v=49';
-import { requireActiveProfile, listProfiles } from './profiles.js?v=49';
+import { supabase, describeError } from './supabase.js?v=50';
+import { requireSession, signOut, goTo, PICKER_PAGE } from './auth.js?v=50';
+import { requireActiveProfile, listProfiles } from './profiles.js?v=50';
 import {
   el, clear, toast, topbar, emptyState, skeletonList, setBusy,
   todayISO, formatDate, initials, applyProfileTheme, prefersReducedMotion,
   fireConfetti, streakMark, countUp,
-} from './ui.js?v=49';
-import { refreshTurnDot } from './turns.js?v=49';
-import { mountGreeting } from './greetings.js?v=49';
+} from './ui.js?v=50';
+import { refreshTurnDot } from './turns.js?v=50';
+import { mountGreeting } from './greetings.js?v=50';
+import { GAME_NAME as KEEP_NAME, CHARACTERS } from './keep-data.js?v=50';
+import { readKeepPalette, drawBuilding, drawCharacter, coin } from './keep-art.js?v=50';
 
 /* ------------------------------------------------------------- catalogue -- */
 
@@ -679,6 +681,7 @@ const state = {
   daily: [],
   matches: [],
   ready: false,
+  keep: null,
 };
 
 let refs = {};
@@ -867,8 +870,78 @@ function boardCard(key) {
   ]);
 }
 
+/* Kindlekeep has its own page; on the Games page it gets the big card. */
+function paintKeepArt(box) {
+  const canvas = box.querySelector('canvas') ?? box.appendChild(document.createElement('canvas'));
+  const w = box.clientWidth;
+  const h = box.clientHeight;
+  if (!w || !h) return;
+  const dpr = Math.min(window.devicePixelRatio || 1, 3);
+  canvas.width = Math.round(w * dpr);
+  canvas.height = Math.round(h * dpr);
+  const c = canvas.getContext('2d');
+  const KP = readKeepPalette();
+  const sky = c.createLinearGradient(0, 0, 0, canvas.height);
+  sky.addColorStop(0, `rgb(${KP.skyTop})`);
+  sky.addColorStop(0.55, `rgb(${KP.skyBottom})`);
+  sky.addColorStop(0.551, `rgb(${KP.lawn})`);
+  sky.addColorStop(1, `rgb(${KP.lawnAlt})`);
+  c.fillStyle = sky;
+  c.fillRect(0, 0, canvas.width, canvas.height);
+  const k = (dpr * h) / 230;
+  c.setTransform(k, 0, 0, k, (canvas.width - 128 * k) / 2, 96 * k);
+  drawBuilding(c, { type: 'townhall', x: 0, y: 0 }, { width: 4, height: 4 }, KP, { t: 0.6, level: 3, walls: new Set(), flag: state.profile.avatar_color });
+  drawCharacter(c, 'knight', -30, 118, 62, KP);
+  drawCharacter(c, 'archer', 156, 116, 58, KP);
+  drawCharacter(c, 'wizard', 64, 140, 64, KP);
+  coin(c, 196, -40, 11, KP);
+  coin(c, -58, -24, 8, KP);
+}
+
+function keepCard() {
+  const k = state.keep;
+  const art = el('a', { class: 'keep-card__art', href: 'keep.html', 'aria-label': `Open ${KEEP_NAME}`, tabindex: '-1' });
+  requestAnimationFrame(() => paintKeepArt(art));
+  const chips = k
+    ? [
+        el('span', { class: 'chip chip--accent', text: `${formatScore(k.gold)} gold` }),
+        el('span', { class: 'chip', text: `Town hall ${k.townHall}` }),
+        el('span', { class: 'chip', text: `${k.heroes} of ${CHARACTERS.length} heroes` }),
+      ]
+    : [el('span', { class: 'chip chip--accent', text: 'New' })];
+  return el('article', { class: 'keep-card' }, [
+    art,
+    el('div', { class: 'keep-card__body' }, [
+      el('p', { class: 'eyebrow', text: 'Strategy · your habits pay for it' }),
+      el('h3', { class: 'keep-card__name', text: KEEP_NAME }),
+      el('p', { class: 'game-card__blurb', text: 'Build a keep with the gold real life earns: 50 for every habit ticked today, a chest when they’re all done, and a new hero at every streak milestone.' }),
+      el('div', { class: 'keep-card__stats' }, chips),
+      el('div', { class: 'game-card__actions' }, [
+        el('a', { class: 'btn btn--primary btn--lg', href: 'keep.html', text: k ? 'Open your keep' : `Start ${KEEP_NAME}` }),
+      ]),
+    ]),
+  ]);
+}
+
+/** The card's numbers. Missing game tables just mean the card says "New". */
+async function fetchKeepSummary(profileId) {
+  const [wallet, hall, heroes] = await Promise.all([
+    supabase.from('game_profiles').select('gold').eq('profile_id', profileId).maybeSingle(),
+    supabase.from('game_buildings').select('level').eq('profile_id', profileId).eq('type', 'townhall').maybeSingle(),
+    supabase.from('game_characters').select('character', { count: 'exact', head: true }).eq('profile_id', profileId),
+  ]);
+  const failed = [wallet, hall, heroes].find((r) => r.error);
+  if (failed) {
+    if (isMissingTable(failed.error)) return null;
+    throw fail(failed.error, `Couldn’t load your ${KEEP_NAME} gold.`);
+  }
+  if (!wallet.data) return null;
+  return { gold: wallet.data.gold, townHall: Math.max(1, hall.data?.level ?? 1), heroes: heroes.count ?? 0 };
+}
+
 function renderGrid() {
   clear(refs.grid);
+  refs.grid.append(keepCard());
   for (const key of GAME_ORDER) {
     refs.grid.append(GAMES[key].kind === 'solo' ? soloCard(key) : boardCard(key));
   }
@@ -1077,11 +1150,13 @@ async function loadAll() {
   const me = state.profile.id;
   state.profiles = await listProfiles();
   state.others = state.profiles.filter((p) => p.id !== me);
-  const [bests, daily, matches] = await Promise.all([
+  const [bests, daily, matches, keep] = await Promise.all([
     fetchBests(state.profiles),
     fetchDailyRows(),
     fetchMatches(me),
+    fetchKeepSummary(me).catch((error) => { toast(error.message, { type: 'error' }); return null; }),
   ]);
+  state.keep = keep;
   state.bests = bests;
   state.daily = daily;
   state.matches = matches;
@@ -1555,7 +1630,10 @@ function createScene(stage, firstGame) {
 
 /** A theme flip mid-game repaints the scene in the new colours. */
 function watchTheme() {
-  const repaint = () => activeScene?.repaint();
+  const repaint = () => {
+    activeScene?.repaint();
+    document.querySelectorAll('.keep-card__art').forEach(paintKeepArt);
+  };
   new MutationObserver(repaint).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
   window.matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', repaint);
 }
