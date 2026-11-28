@@ -90,6 +90,7 @@
   --z-base: 1;
   --z-sticky: 100;
   --z-modal: 400;
+  --z-game: 450;      /* a game covers the page and its modals, never the toasts */
   --z-toast: 500;
   --z-splash: 900;    /* the opening splash covers everything, toasts included */
 
@@ -189,6 +190,46 @@
   --tone-good: var(--series-2);
   --tone-difficult: var(--series-5);
   --tone-even: var(--neutral);
+
+  /* Games. The one corner of the app that is allowed to be loud: a sunny
+     reef and a bright meadow, saturated on purpose. The canvas reads these
+     through getComputedStyle, so a theme flip repaints the scene mid-game.
+     Dark mode is dusk, not a dimmed copy: deeper water, a violet sky. */
+  --game-sky-top:     #5db8f5;
+  --game-sky-bottom:  #cdeeff;
+  --game-sun:         #ffd166;
+  --game-cloud:       #ffffff;
+  --game-hill-far:    #a7dcb0;
+  --game-hill-near:   #6cc07a;
+  --game-grass:       #3f9d52;
+  --game-water-top:   #35c3e6;
+  --game-water-mid:   #1689c4;
+  --game-water-deep:  #0a3f7a;
+  --game-ray:         #f2fdff;
+  --game-bubble:      #e8fbff;
+  --game-sand:        #efd49b;
+  --game-sand-shade:  #c9a465;
+  --game-kelp:        #2fa86a;
+  --game-kelp-dark:   #1c7449;
+  --game-rock:        #56688a;
+  --game-coral:       #ff7aa2;
+  --game-fish-1:      #ff8a3d;
+  --game-fish-2:      #7b6cf6;
+  --game-fish-3:      #ff5c8a;
+  --game-fish-4:      #2ec4a0;
+  --game-fish-5:      #4d8dff;
+  --game-gold:        #ffc61a;
+  --game-gold-deep:   #e48a00;
+  --game-puffer:      #f4d35e;
+  --game-puffer-spot: #9a6b1d;
+  --game-ink:         #12202e;
+  --game-white:       #ffffff;
+  --game-wood:        #b06a2c;
+  --game-wood-dark:   #6f3d14;
+  --game-string:      #f5efe2;
+  --game-steel:       #c9d3e0;
+  --game-board:       #2b5fd9;
+  --game-board-deep:  #1d47ad;
 }
 
 /* ======================================================================
@@ -259,6 +300,42 @@
   --series-5: #6b4fd1;  /* violet */
   --series-6: #9e506f;  /* mauve  */
   --series-other: #8b93a6;
+
+  --game-sky-top:     #1d2a5c;
+  --game-sky-bottom:  #6a5a9e;
+  --game-sun:         #ffd98a;
+  --game-cloud:       #c9cfe8;
+  --game-hill-far:    #33506b;
+  --game-hill-near:   #2a5f4a;
+  --game-grass:       #22573a;
+  --game-water-top:   #157aa6;
+  --game-water-mid:   #0c4a78;
+  --game-water-deep:  #061a3a;
+  --game-ray:         #9fe6ff;
+  --game-bubble:      #b8ecff;
+  --game-sand:        #9a8459;
+  --game-sand-shade:  #65543a;
+  --game-kelp:        #1f8a57;
+  --game-kelp-dark:   #135c3a;
+  --game-rock:        #2f3d5a;
+  --game-coral:       #e0608a;
+  --game-fish-1:      #ff9a55;
+  --game-fish-2:      #9a8cff;
+  --game-fish-3:      #ff6f9a;
+  --game-fish-4:      #3fd8b2;
+  --game-fish-5:      #6aa2ff;
+  --game-gold:        #ffd23f;
+  --game-gold-deep:   #f0a000;
+  --game-puffer:      #e8c955;
+  --game-puffer-spot: #7a5414;
+  --game-ink:         #0b1220;
+  --game-white:       #f4f7ff;
+  --game-wood:        #c07a3a;
+  --game-wood-dark:   #7a4519;
+  --game-string:      #e8e1d2;
+  --game-steel:       #9fb0c8;
+  --game-board:       #2a4fb8;
+  --game-board-deep:  #1b3580;
 }
 
 /* No explicit choice yet (pre-login, or "System") — follow the OS.
@@ -326,6 +403,42 @@
     --series-5: #6b4fd1;  /* violet */
     --series-6: #9e506f;  /* mauve  */
     --series-other: #8b93a6;
+
+    --game-sky-top:     #1d2a5c;
+    --game-sky-bottom:  #6a5a9e;
+    --game-sun:         #ffd98a;
+    --game-cloud:       #c9cfe8;
+    --game-hill-far:    #33506b;
+    --game-hill-near:   #2a5f4a;
+    --game-grass:       #22573a;
+    --game-water-top:   #157aa6;
+    --game-water-mid:   #0c4a78;
+    --game-water-deep:  #061a3a;
+    --game-ray:         #9fe6ff;
+    --game-bubble:      #b8ecff;
+    --game-sand:        #9a8459;
+    --game-sand-shade:  #65543a;
+    --game-kelp:        #1f8a57;
+    --game-kelp-dark:   #135c3a;
+    --game-rock:        #2f3d5a;
+    --game-coral:       #e0608a;
+    --game-fish-1:      #ff9a55;
+    --game-fish-2:      #9a8cff;
+    --game-fish-3:      #ff6f9a;
+    --game-fish-4:      #3fd8b2;
+    --game-fish-5:      #6aa2ff;
+    --game-gold:        #ffd23f;
+    --game-gold-deep:   #f0a000;
+    --game-puffer:      #e8c955;
+    --game-puffer-spot: #7a5414;
+    --game-ink:         #0b1220;
+    --game-white:       #f4f7ff;
+    --game-wood:        #c07a3a;
+    --game-wood-dark:   #7a4519;
+    --game-string:      #e8e1d2;
+    --game-steel:       #9fb0c8;
+    --game-board:       #2a4fb8;
+    --game-board-deep:  #1b3580;
   }
 }
 

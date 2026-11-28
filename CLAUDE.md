@@ -18,6 +18,7 @@ One shared app, several **profiles**. A profile is a person (starts with two, mo
 3. **Planner** — a week at a glance, and each day split into hours with timed events
 4. **Finances** — income and expenses by category, monthly view
 5. **Trading** — trade journal with structured fields and performance charts
+6. **Games** — tic-tac-toe and Connect 4 against each other, a move at a time; spear fishing and archery for high scores; and a daily challenge with the same round for everyone
 
 ---
 
@@ -49,6 +50,7 @@ One shared app, several **profiles**. A profile is a person (starts with two, mo
 ├── planner.html
 ├── plans.html
 ├── wellbeing.html
+├── games.html
 ├── finances.html
 ├── trading.html
 ├── backtest.html
@@ -67,11 +69,13 @@ One shared app, several **profiles**. A profile is a person (starts with two, mo
 │   ├── profiles.js         # Profile CRUD, active-profile state
 │   ├── presence.js         # Online status: heartbeat + top-bar strip
 │   ├── chat.js             # Chat icon, panel, polling, mark-as-read
+│   ├── turns.js            # "Your move" dot on the Games tab, every page
 │   ├── habits.js
 │   ├── tasks.js            # Tasks, objectives, voice notes (recorder, waveform player, download)
 │   ├── planner.js          # Week strip + hour-by-hour day, planner_events
 │   ├── plans.js
 │   ├── wellbeing.js
+│   ├── games.js            # Game cards, daily challenge, canvas games, turn-based boards
 │   ├── accounts.js
 │   ├── finances.js
 │   ├── trading.js
@@ -80,7 +84,7 @@ One shared app, several **profiles**. A profile is a person (starts with two, mo
 │   ├── greetings.js        # The line under each page heading
 │   ├── charts.js           # All Chart.js config in one place
 │   ├── constants.js        # Dropdown option lists (sessions, setups, emotions…)
-│   └── ui.js               # Shared helpers: modal, toast, empty state, format
+│   └── ui.js               # Shared helpers: modal, toast, empty state, format, confetti
 └── assets/                 # App icons (icon-192/512, maskable, apple-touch, favicon)
 ```
 
@@ -198,6 +202,33 @@ trades (
 trading_rules (
   id, profile_id, rule text, active boolean
 )
+
+-- game_scores: one row per solo round (spear fishing, archery).
+-- daily_date is null for free play. A daily round's row is written when the
+-- round starts (score 0, finished_at null) and updated with the score, so
+-- the unique index is what makes it one try a day.
+game_scores (
+  id uuid pk, profile_id uuid references profiles(id) on delete cascade,
+  game text check (game in ('fishing','archery')),
+  score int check (score between 0 and 1000000),
+  daily_date date, finished_at timestamptz, created_at,
+  unique (profile_id, game, daily_date)   -- nulls are distinct: free play is unlimited
+)
+
+-- game_matches: tic-tac-toe and Connect 4, a move at a time.
+-- board is a flat jsonb array, row by row from the top-left: 9 or 42 cells,
+-- 0 empty, 1 player_one's, 2 player_two's. moves is the cells in play order.
+-- A move is written only where move_count is still the one it was played on.
+game_matches (
+  id uuid pk, game text check (game in ('tictactoe','connect4')),
+  player_one uuid, player_two uuid,       -- profiles; player_one moves first (X, ember)
+  board jsonb, moves jsonb, move_count int,
+  turn uuid,                              -- whose move; null once it's over
+  winner uuid, win_line jsonb,            -- winner null for a draw
+  status text check (status in ('active','won','draw','resigned')),
+  rematch_of uuid references game_matches(id),
+  created_at, updated_at, finished_at
+)
 ```
 
 **RLS is mandatory on every table**, and the policy is the same one everywhere:
@@ -293,6 +324,20 @@ Not scored and not compared. Logging takes two taps: pick a feeling (the list is
 - **Colours** are token references (`var(--series-2)`), never values read once, so a theme switch recolours everything. The one Chart.js chart resolves its colours inside its builder, so the theme observer in `charts.js` redraws it. That observer now also catches the system's own dark/light change.
 - **The chart** is created only once its box is visible and has a real size, and destroyed when the period is empty. Chart.js measures its box at creation, and a hidden one gives it 0×0.
 
+### Games (`games.html`)
+A grid of four game cards, the daily challenge, and the matches in progress, with finished ones folded into a history. Each card shows the game and either every profile's best score (solo) or the games won between you ("mohamed 7 – 5 aya"), with a "Your turn" badge when a match is waiting on you.
+
+- **Tic-tac-toe and Connect 4** are played against another profile, a move at a time, in `game_matches`, so a game can sit for hours between moves. The board is real buttons, not a canvas: arrows walk it, Enter plays, 1–7 drop in a Connect 4 column. A move is drawn at once, then written only where `move_count` is still the one it was played on; if another device moved first, nothing is overwritten and the board reloads. While it's the other player's move the open board polls every 4 seconds and plays their move in front of you, and their last move plays again when you open the board. Discs fall under gravity with a small bounce. A win pulses the winning line and fires confetti for the winner. Rematch swaps who goes first (`rematch_of`; an existing rematch is opened, never duplicated). Resign asks first, then hands over the win. Several matches can run at once.
+- **Your turn, everywhere**: `js/turns.js` puts a dot (with words for screen readers) on the Games tab of every page while any active match has `turn` = you. It checks on load, every 30 seconds, when the app comes back, and straight after a move. On a phone the nav slides once to show the tab. Every move also posts a line in the chat, from you to them, through `messages`: "aya played — your turn in Connect 4 🎯", "… started a game of …", "… won at … 🏆 Rematch?", "… ended in a draw 🤝", "… resigned — you win …", "… wants a rematch — your turn in …". A chat line that fails never undoes the move.
+- **Spear fishing**: 60 seconds. Tap where to throw, or drag to aim (a dotted guide shows the first part of the path) and let go. The spear flies on a line with a little gravity and water drag, and comes back before the next throw. Big fish are slow and pay 10, striped 25, small and quick 50, gold (rare) 150. A pufferfish costs 40, puffs up, resets the combo and shakes the screen. Fish notice a spear inside their range and, after a short reaction, dart away faster. Catches in a row build a combo (×1.5 per catch, up to ×3); a miss resets it. Bubbles, light rays, kelp, ripples where the spear breaks the surface, splashes, floating scores.
+- **Archery**: 10 arrows. Drag back from anywhere to draw, let go to shoot; a longer pull is a stronger shot. The guide shows gravity only, never the wind. Wind (−5 to 5, from the round's seed) pushes every arrow and shows in the HUD as an arrow and a number, and on a flag and streaks in the sky. Targets float across, score by ring (bullseye 50, then 30, 20, 10; small targets ×1.5) and keep the arrows they catch. Balloons pop for 15 (gold 60) and the arrow flies on through them. Hits in a row add 25% each, up to ×2. Several arrows can be in the air; the next is ready 0.45s after the last.
+- **Daily challenge**: each day, each solo game has a round built from the seed `streak.daily:<game>:<date>`: the same fish, wind and targets for everyone. One try each. The `game_scores` row is claimed when the round starts, and the unique index refuses a second. Pausing saves the score so far; closing a paused daily round ends it and keeps that score. A round still running reads "Playing now…"; one untouched for 10 minutes counts as it stands. The higher score takes each game (not playing is a forfeit), and whoever takes more of the two wins the day; one each is a tie. "Daily wins" shows each profile's total and a streak counted like a habit streak: back from today once today is decided, otherwise from yesterday.
+- **The stage**: every game opens full screen on a fixed layer at `--z-game`, over the page and its modals but under the toasts, so a failed save is still seen. Everything else on the page is `inert` while it's up. The HUD has close, sound and pause; Escape pauses and resumes; the app going to the background pauses. The stage is `touch-action: none`, with no text selection and no callout. The scene runs behind the notch and the home bar; the HUD and the play area clear both.
+- **The canvas** is a fixed 400 × 720 world scaled to fit. Fishing pins the water line under the HUD and gives spare height to the seabed; archery gives it to the sky. The backing store is the CSS box × `devicePixelRatio`, measured with `clientWidth` (the stage opens with a scale transform), so it's sharp on an iPhone. Physics runs in fixed 1/120s steps, so a daily round plays the same at 60 Hz and 120 Hz. The seeded generator feeds only what a round is made of; splashes and bubbles use `Math.random`. Archery's targets hold still until the round starts, so time spent on the start panel can't change the round.
+- **Colours** are the `--game-*` tokens in `tokens.css`: a sunny reef and a bright meadow in light, dusk in dark. The canvas reads them through `getComputedStyle` and re-reads them when the theme changes, mid-game included. The card art is inline SVG painted with the same tokens.
+- **Sound** is synthesised with Web Audio, nothing to download. Off by default, and the choice is remembered on the device (`localStorage 'streak.games.sound'`). The audio context is created and woken inside a tap, as iPhone Safari requires.
+- **High scores**: a new personal best, a first score, or beating everyone's best (on a daily round, everyone's score today) gets confetti in the game colours and a fanfare. `fireConfetti` lives in `ui.js`, shared with Habits.
+
 ### Settings
 - **Profiles** — add, rename, recolor, remove.
 - **Options** — edit the dropdown lists (instruments, setups, sessions, emotions) and finance categories.
@@ -337,7 +382,7 @@ Quality floor, not negotiable: responsive to mobile, visible keyboard focus, `pr
 
 **Mobile: it must feel like an installed app, not a web page.** Check every change on an iPhone, or at 375px and 390px with touch emulation:
 - **No zoom.** Every page's viewport meta is `width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover`, and `html` has `touch-action: manipulation`. On touch screens every input, select and textarea is at least `--text-field-touch` (16px); below that, iPhone Safari zooms in on focus and stays zoomed. That rule sits at the very end of `components.css`, so no field rule loaded after it can undercut it. Never give a field a smaller size on touch screens.
-- **No sideways scrolling.** `document.documentElement.scrollWidth` must equal the window width on every page. Fix overflow at its source: long rows (the nav, tables, the heatmap) scroll inside their own `overflow-x: auto` box. Decorations stay inside the page's width, and iPhone Safari ignores `overflow: hidden` on `<body>` for panning. `overflow-x: clip` on `html` and `body` is only a safety net. Use `clip`, never `hidden`, which would break `position: sticky`.
+- **No sideways scrolling.** `document.documentElement.scrollWidth` must equal the window width on every page. Fix overflow at its source: long rows (the nav, tables, the heatmap) scroll inside their own `overflow-x: auto` box. Decorations stay inside the page's width, and iPhone Safari ignores `overflow: hidden` on `<body>` for panning. `overflow-x: clip` on `html` and `body` is only a safety net. Use `clip`, never `hidden`, which would break `position: sticky`. The nav scrolls inside its own row at every width (tabs tighten between 641 and 1360px), so the controls after it never leave a laptop screen either.
 - **No rubber-band bounce.** `overscroll-behavior: none` on `html` and `body`. Every inner scroller (chat thread, planner hours, modals, nav, tables) gets `overscroll-behavior: contain` (`-x` for the horizontal ones), so reaching its end doesn't move the page.
 - **Safe areas.** With `viewport-fit=cover` and the `black-translucent` status bar, the app runs under the notch and the home bar. Pad with the `--safe-top/right/bottom/left` tokens (`env(safe-area-inset-*)`): the top bar's background runs behind the status bar while its contents start below it, page bottoms and toasts clear the home bar, and pages without a top bar (login, profile picker) pad their own edges. `--topbar-row` is the bar's own row height. `--topbar-height` is the whole bar, notch included, and ui.js overwrites it with the measured height. Pin things below the bar with `--topbar-height`; never size the bar from it.
 - **Text on phones wraps rather than truncating to nothing.** Habit names take up to two lines (line-clamp 2) before an ellipsis.

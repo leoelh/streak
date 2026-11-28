@@ -10,15 +10,15 @@
  * edited where they live, on the Tasks page.
  */
 
-import { supabase, describeError } from './supabase.js?v=48';
-import { requireSession, signOut, goTo, PICKER_PAGE } from './auth.js?v=48';
-import { requireActiveProfile } from './profiles.js?v=48';
+import { supabase, describeError } from './supabase.js?v=49';
+import { requireSession, signOut, goTo, PICKER_PAGE } from './auth.js?v=49';
+import { requireActiveProfile } from './profiles.js?v=49';
 import {
   el, clear, toast, topbar, emptyState, setBusy, showBanner, swatchPicker,
   formatDate, todayISO, applyProfileTheme,
-} from './ui.js?v=48';
-import { EVENT_COLOURS, PRIORITIES, eventColour, labelFor } from './constants.js?v=48';
-import { mountGreeting } from './greetings.js?v=48';
+} from './ui.js?v=49';
+import { EVENT_COLOURS, PRIORITIES, eventColour, labelFor } from './constants.js?v=49';
+import { mountGreeting } from './greetings.js?v=49';
 
 const state = {
   profile: null,

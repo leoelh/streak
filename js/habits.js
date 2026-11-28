@@ -10,15 +10,15 @@
  *    at least one habit was done. Requiring all of them punishes adding a habit.
  */
 
-import { supabase, describeError } from './supabase.js?v=48';
-import { requireSession, signOut, goTo, PICKER_PAGE } from './auth.js?v=48';
-import { listProfiles, requireActiveProfile } from './profiles.js?v=48';
+import { supabase, describeError } from './supabase.js?v=49';
+import { requireSession, signOut, goTo, PICKER_PAGE } from './auth.js?v=49';
+import { listProfiles, requireActiveProfile } from './profiles.js?v=49';
 import {
   el, clear, toast, topbar, emptyState, skeletonList, setBusy, showBanner,
   todayISO, formatDate, initials, beat,
-  prefersReducedMotion, applyProfileTheme,
-} from './ui.js?v=48';
-import { completionChart } from './charts.js?v=48';
+  prefersReducedMotion, applyProfileTheme, fireConfetti,
+} from './ui.js?v=49';
+import { completionChart } from './charts.js?v=49';
 
 const DAY = 86400000;
 /** Streaks can run long; a year of history is plenty to walk back through. */
@@ -53,7 +53,7 @@ function todaySubtitle(done, total) {
   return HERO_LINES.left(remaining);
 }
 
-import { mountGreeting } from './greetings.js?v=48';
+import { mountGreeting } from './greetings.js?v=49';
 
 const state = {
   profile: null,
@@ -784,10 +784,6 @@ function fireSummitBurst(climb) {
 
 /* ------------------------------------------------------------ celebration -- */
 
-// Confetti colours: the accent orange plus two complementary tones already in
-// the token set (blue --info, green --positive). All UI tokens, never raw hex.
-const CONFETTI_COLOURS = ['--accent', '--info', '--positive'];
-
 /** The all-done celebration: confetti plus a bottom-centre toast. Both skip
     under prefers-reduced-motion — the count and progress line carry the
     information there. */
@@ -795,32 +791,6 @@ function celebrateAllDone() {
   if (prefersReducedMotion()) return;
   fireConfetti();
   showCelebrationToast();
-}
-
-/** 35 DOM particles appended to <body> inside a fixed burst layer, spread
-    randomly across the viewport width, falling from the top with rotation.
-    Each particle removes itself when its animation ends via animationend;
-    the burst layer is a safety net in case an event is missed. */
-function fireConfetti() {
-  const burst = el('div', { class: 'confetti-burst', 'aria-hidden': 'true' });
-
-  for (let i = 0; i < 35; i += 1) {
-    const particle = el('div', { class: 'confetti-particle' });
-    particle.style.left = `${(Math.random() * 100).toFixed(2)}%`;
-    particle.style.setProperty('--drift', `${(Math.random() * 240 - 120).toFixed(1)}px`);
-    particle.style.setProperty('--fall', `${(60 + Math.random() * 45).toFixed(1)}vh`);
-    particle.style.setProperty('--spin', `${(360 + Math.random() * 720).toFixed(1)}deg`);
-    particle.style.setProperty('--fall-duration', `${(1.8 + Math.random() * 0.8).toFixed(2)}s`);
-    particle.style.width = `${(8 + Math.random() * 5).toFixed(1)}px`;
-    particle.style.height = `${(11 + Math.random() * 5).toFixed(1)}px`;
-    particle.style.background = `var(${CONFETTI_COLOURS[i % CONFETTI_COLOURS.length]})`;
-    particle.addEventListener('animationend', () => particle.remove(), { once: true });
-    burst.append(particle);
-  }
-
-  document.body.append(burst);
-  // Longest fall is ~2.6s; whatever is left of the burst goes away after that.
-  setTimeout(() => burst.remove(), 2800);
 }
 
 /** All-done toast: fixed bottom-centre, styled by the shared .toast rule plus

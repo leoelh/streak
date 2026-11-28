@@ -522,8 +522,24 @@
   margin-inline: auto;
 }
 
-.nav { display: flex; gap: var(--space-1); }
+/* The nav shrinks and scrolls inside its own row at every width, so the
+   controls after it (presence, chat, profile, Sign out) are never pushed off
+   the edge of a laptop screen. The block padding keeps focus rings from being
+   clipped by the scroll box. */
+.nav {
+  display: flex;
+  gap: var(--space-1);
+  min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  padding-block: 4px;
+  margin-block: -4px;
+}
+.nav::-webkit-scrollbar { display: none; }
 .nav a {
+  flex-shrink: 0;
+  white-space: nowrap;
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-sm);
   color: var(--text-muted);
@@ -537,6 +553,12 @@
 .nav a[aria-current='page'] {
   color: var(--text);
   background: var(--accent-soft);
+}
+
+/* Ten sections: on a laptop-width bar the tabs tighten up before anything
+   has to scroll. */
+@media (min-width: 641px) and (max-width: 1360px) {
+  .nav a { padding-inline: var(--space-2); }
 }
 
 @media (max-width: 640px) {
@@ -5427,6 +5449,673 @@ body[data-figure='female'] .climb__bow { display: block; }
    the attribute on after the script ran. */
 @media (prefers-reduced-motion: reduce) {
   :root[data-motion='system'] .splash { display: none; }
+}
+
+/* ==========================================================================
+   Games (games.html, js/games.js)
+   The loud corner of the app. Scene colours are the --game-* tokens; the
+   chrome around them is the same surfaces as every other page, so the games
+   still look like they belong to Streak.
+   ========================================================================== */
+
+/* ---------- the "your move" dot on the Games tab (js/turns.js) ---------- */
+
+.nav a { position: relative; }
+.nav__dot {
+  position: absolute;
+  top: 5px;
+  right: 3px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--surface);
+}
+
+/* ---------- the grid of game cards -------------------------------------- */
+
+.game-grid {
+  display: grid;
+  gap: var(--space-4);
+  grid-template-columns: repeat(auto-fill, minmax(min(250px, 100%), 1fr));
+}
+
+.game-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--surface);
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius-lg);
+  transition:
+    transform var(--duration-base) var(--ease-out),
+    box-shadow var(--duration-base) var(--ease-out);
+}
+@media (hover: hover) and (pointer: fine) {
+  .game-card:hover { transform: translateY(-2px); box-shadow: var(--shadow-md); }
+}
+
+/* The art is a button too: the biggest target on the card starts the game. */
+.game-card__art {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 132px;
+  overflow: hidden;
+  cursor: pointer;
+  transition: transform var(--duration-fast) var(--ease-out);
+}
+.game-card__art:active { transform: scale(0.985); }
+.game-card__art svg { width: 100%; height: 100%; }
+.game-card__art:focus-visible { outline-offset: -3px; border-radius: var(--radius-lg) var(--radius-lg) 0 0; }
+
+.game-card__badge {
+  position: absolute;
+  top: var(--space-3);
+  left: var(--space-3);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px 4px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  color: var(--text-on-accent);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-bold);
+  box-shadow: var(--shadow-accent);
+}
+.game-card__badge::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.game-card__badge--quiet {
+  background: color-mix(in srgb, var(--game-ink) 55%, transparent);
+  color: var(--game-white);
+  box-shadow: none;
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+}
+
+.game-card__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  flex: 1;
+  padding: var(--space-4);
+}
+.game-card__title { font-size: var(--text-md); }
+.game-card__blurb { color: var(--text-muted); font-size: var(--text-sm); line-height: var(--leading-snug); }
+
+/* Bests (solo) or the running score (two players). */
+.game-card__scores { display: flex; flex-direction: column; gap: 6px; margin-top: auto; }
+.score-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+}
+.score-line .avatar { width: 22px; height: 22px; font-size: 10px; }
+.score-line__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.score-line__value {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--weight-semibold);
+}
+.score-line--lead .score-line__value { color: var(--accent); }
+.score-line--none .score-line__value { color: var(--text-faint); font-weight: var(--weight-normal); }
+
+/* "mohamed 7 – 5 aya": names out, numbers in the middle, aligned. */
+.head-to-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+}
+.head-to-head__side { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.head-to-head__side--right { justify-content: flex-end; text-align: right; }
+.head-to-head__side .avatar { width: 22px; height: 22px; font-size: 10px; }
+.head-to-head__score {
+  font-family: var(--font-display);
+  font-size: var(--text-lg);
+  font-weight: var(--weight-bold);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: var(--tracking-tight);
+  white-space: nowrap;
+}
+.head-to-head__score i { font-style: normal; color: var(--text-faint); margin-inline: 4px; }
+
+.game-card__actions { display: flex; gap: var(--space-2); }
+.game-card__actions .btn { flex: 1 1 0; }
+
+/* ---------- daily challenge --------------------------------------------- */
+
+.daily { display: flex; flex-direction: column; gap: var(--space-5); }
+.daily__head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--space-3); }
+.daily__date { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--text-faint); }
+.daily__games {
+  display: grid;
+  gap: var(--space-3);
+  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+}
+.daily-game {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  border: var(--border-width) solid var(--border-subtle);
+}
+.daily-game__head { display: flex; align-items: center; gap: var(--space-2); }
+.daily-game__icon { font-size: 22px; line-height: 1; }
+.daily-game__title { font-family: var(--font-display); font-weight: var(--weight-semibold); }
+.daily-game__winner { margin-left: auto; }
+.daily-game .score-line__value small { font-family: var(--font-body); font-size: var(--text-xs); color: var(--text-faint); font-weight: var(--weight-normal); }
+
+.daily__verdict {
+  font-family: var(--font-display);
+  font-size: var(--text-md);
+  line-height: var(--leading-snug);
+}
+.daily__streaks {
+  display: grid;
+  gap: var(--space-3);
+  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
+}
+.daily-streak {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius-md);
+}
+.daily-streak__who { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.daily-streak__name { font-weight: var(--weight-semibold); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.daily-streak__total { font-size: var(--text-xs); color: var(--text-faint); }
+.daily-streak .streak { margin-left: auto; }
+
+/* ---------- matches in progress + history ------------------------------- */
+
+.match-list { display: flex; flex-direction: column; }
+.match-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) 0;
+  border-bottom: var(--border-width) solid var(--border-subtle);
+}
+.match-row:last-child { border-bottom: 0; }
+.match-row__icon {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  font-size: 20px;
+}
+.match-row__text { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.match-row__title { font-weight: var(--weight-semibold); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.match-row__meta { font-size: var(--text-xs); color: var(--text-muted); }
+.match-row--mine .match-row__meta { color: var(--accent); font-weight: var(--weight-semibold); }
+.match-row .btn { flex-shrink: 0; }
+.match-history { margin-top: var(--space-3); }
+.match-history .match-list { padding-inline: var(--space-3); }
+
+/* ==========================================================================
+   The stage — every game runs full screen on top of the page
+   ========================================================================== */
+
+/* Locks the page behind a game. The stage itself never scrolls. */
+html.is-playing,
+html.is-playing body { overflow: hidden; }
+
+.game-stage {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-game);
+  display: grid;
+  grid-template-rows: 1fr;
+  height: 100dvh;
+  background: var(--game-water-deep);
+  color: var(--game-white);
+  /* No zoom, no scroll, no selection, no callout while playing. */
+  touch-action: none;
+  overscroll-behavior: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  animation: stage-in var(--duration-slow) var(--ease-out);
+}
+.game-stage[data-leaving='true'] {
+  animation: stage-out var(--duration-base) var(--ease-out) forwards;
+  pointer-events: none;
+}
+@keyframes stage-in { from { opacity: 0; transform: scale(0.97); } }
+@keyframes stage-out { to { opacity: 0; transform: scale(0.97); } }
+
+.game-stage--archery { background: var(--game-grass); }
+.game-stage--board {
+  background:
+    radial-gradient(120% 70% at 50% 0%, var(--accent-soft), transparent 70%),
+    var(--bg);
+  color: var(--text);
+}
+
+.game-stage__play { position: relative; min-height: 0; overflow: hidden; }
+.game-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  touch-action: none;
+  cursor: crosshair;
+}
+/* How much of the bottom the home bar covers, read by games.js so the play
+   area sits above it while the scene still runs behind it. */
+.game-stage__safe {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 1px;
+  height: var(--safe-bottom);
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* ---------- heads-up display -------------------------------------------- */
+
+.game-hud {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: calc(var(--safe-top) + var(--space-2)) max(var(--space-3), var(--safe-right)) var(--space-2) max(var(--space-3), var(--safe-left));
+  pointer-events: none;
+  background: linear-gradient(to bottom, color-mix(in srgb, var(--game-ink) 42%, transparent), transparent);
+}
+.game-stage--board .game-hud { position: relative; background: none; color: var(--text); }
+.game-hud > * { pointer-events: auto; }
+.game-hud__row { display: flex; align-items: center; gap: var(--space-2); }
+.game-hud__sub { display: flex; align-items: center; gap: var(--space-2); min-height: 28px; }
+
+/* Round, glassy chips: they float over a moving scene, so they carry their
+   own backdrop instead of relying on what's behind them. */
+.game-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 44px;
+  height: 44px;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--game-ink) 38%, transparent);
+  -webkit-backdrop-filter: blur(10px) saturate(160%);
+  backdrop-filter: blur(10px) saturate(160%);
+  color: var(--game-white);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  transition: transform var(--duration-fast) var(--ease-out), background var(--duration-fast) var(--ease-out);
+}
+.game-chip--icon { width: 44px; padding: 0; }
+.game-chip svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+button.game-chip:active { transform: scale(0.92); }
+.game-chip[aria-pressed='true'] { background: color-mix(in srgb, var(--game-white) 30%, transparent); }
+.game-chip--small { height: 28px; min-width: 0; padding: 0 10px; font-size: var(--text-xs); }
+.game-chip--accent { background: var(--accent); color: var(--text-on-accent); }
+.game-chip--gold { background: var(--game-gold); color: var(--game-ink); }
+
+.game-stage--board .game-chip {
+  background: var(--surface);
+  color: var(--text);
+  border: var(--border-width) solid var(--border);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.game-hud__score {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  line-height: 1;
+}
+.game-hud__label {
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-caps);
+  text-transform: uppercase;
+  opacity: 0.85;
+}
+.game-hud__value {
+  font-family: var(--font-display);
+  font-size: var(--text-2xl);
+  font-weight: var(--weight-bold);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.03em;
+  text-shadow: 0 2px 10px color-mix(in srgb, var(--game-ink) 45%, transparent);
+}
+/* A score that just moved gets one quick pop — feedback, not decoration. */
+.game-hud__value[data-bump] { animation: score-bump 260ms var(--ease-out); }
+@keyframes score-bump { 40% { transform: scale(1.14); } }
+.game-hud__value[data-drop] { animation: score-drop 320ms var(--ease-out); color: var(--game-puffer); }
+@keyframes score-drop { 30% { transform: translateX(-4px); } 60% { transform: translateX(4px); } }
+
+/* Time left: a thin bar across the top of the scene. */
+.game-timebar {
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--game-white) 22%, transparent);
+  overflow: hidden;
+}
+.game-timebar span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--game-white);
+  transform-origin: left center;
+}
+.game-timebar[data-low] span { background: var(--game-gold); }
+
+.game-arrows { display: inline-flex; gap: 3px; align-items: center; }
+.game-arrows i {
+  width: 4px;
+  height: 18px;
+  border-radius: 2px;
+  background: var(--game-white);
+  transition: opacity var(--duration-base) var(--ease-out), transform var(--duration-base) var(--ease-out);
+}
+.game-arrows i[data-used] { opacity: 0.25; transform: scaleY(0.6); }
+
+.game-wind svg { width: 18px; height: 18px; transition: transform var(--duration-slow) var(--ease-out); }
+
+.game-combo { animation: combo-in 220ms var(--ease-out); }
+@keyframes combo-in { from { opacity: 0; transform: scale(0.85); } }
+
+/* ---------- overlays: ready, paused, results ----------------------------- */
+
+.game-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  padding: calc(var(--safe-top) + var(--space-5)) max(var(--space-4), var(--safe-right)) calc(var(--safe-bottom) + var(--space-5)) max(var(--space-4), var(--safe-left));
+  background: color-mix(in srgb, var(--game-ink) 45%, transparent);
+  -webkit-backdrop-filter: blur(3px);
+  backdrop-filter: blur(3px);
+  animation: overlay-in var(--duration-base) var(--ease-out);
+  touch-action: none;
+}
+@keyframes overlay-in { from { opacity: 0; } }
+
+.game-panel {
+  width: min(360px, 100%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-5);
+  border-radius: var(--radius-xl);
+  background: var(--surface);
+  color: var(--text);
+  text-align: center;
+  box-shadow: var(--shadow-lg);
+  animation: panel-in 260ms var(--ease-out);
+}
+@keyframes panel-in { from { opacity: 0; transform: translateY(10px) scale(0.97); } }
+.game-panel__icon { font-size: 44px; line-height: 1; }
+.game-panel__title { font-size: var(--text-xl); }
+.game-panel__body { color: var(--text-muted); font-size: var(--text-sm); line-height: var(--leading-snug); }
+.game-panel__tips {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  text-align: left;
+  font-size: var(--text-sm);
+  list-style: none;
+}
+.game-panel__tips li { display: flex; gap: var(--space-2); align-items: baseline; }
+.game-panel__tips b { font-family: var(--font-mono); font-variant-numeric: tabular-nums; margin-left: auto; padding-left: var(--space-2); }
+.game-panel__score {
+  font-family: var(--font-display);
+  font-size: var(--text-4xl);
+  font-weight: var(--weight-bold);
+  line-height: 0.95;
+  letter-spacing: -0.045em;
+  font-variant-numeric: tabular-nums;
+  background: linear-gradient(168deg, var(--flame-from), var(--flame-to));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.game-panel__record {
+  padding: 4px 12px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: var(--weight-bold);
+  font-size: var(--text-sm);
+  animation: record-in 420ms var(--ease-out) 200ms backwards;
+}
+@keyframes record-in { from { opacity: 0; transform: scale(0.8); } }
+.game-panel__compare { width: 100%; display: flex; flex-direction: column; gap: 6px; }
+.game-panel__actions { display: flex; flex-direction: column; gap: var(--space-2); width: 100%; margin-top: var(--space-2); }
+.game-panel__actions .btn { width: 100%; }
+
+/* ==========================================================================
+   Boards — tic-tac-toe and Connect 4
+   Real buttons, so a keyboard or a screen reader can play too.
+   ========================================================================== */
+
+.board-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-4);
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-3) max(var(--space-4), var(--safe-right)) calc(var(--safe-bottom) + var(--space-5)) max(var(--space-4), var(--safe-left));
+}
+.game-stage--board { grid-template-rows: auto 1fr; }
+/* Centred in the space below the bar, but with auto margins rather than
+   justify-content, so a board taller than a small phone scrolls instead of
+   losing its top edge. */
+.board-wrap > :first-child { margin-top: auto; }
+.board-wrap > :last-child { margin-bottom: auto; }
+
+.board-players {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-3);
+  width: min(440px, 100%);
+}
+.board-player {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-pill);
+  border: 2px solid transparent;
+  transition: border-color var(--duration-base) var(--ease-out), background var(--duration-base) var(--ease-out);
+}
+.board-player:last-child { flex-direction: row-reverse; text-align: right; }
+.board-player[data-turn] { border-color: var(--accent); background: var(--accent-soft); }
+.board-player__name { font-weight: var(--weight-semibold); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.board-player__piece { flex-shrink: 0; width: 18px; height: 18px; }
+.board-player .avatar { width: 30px; height: 30px; font-size: var(--text-xs); }
+
+.board-status {
+  font-family: var(--font-display);
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+  text-align: center;
+  min-height: 1.4em;
+}
+.board-status[data-tone='mine'] { color: var(--accent); }
+.board-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-2); }
+
+/* Pieces share one shape language: the X is ember, the O is blue, the
+   Connect 4 discs are ember and gold. */
+.piece-x { stroke: var(--accent); }
+.piece-o { stroke: var(--info); }
+
+/* ---------- tic-tac-toe -------------------------------------------------- */
+
+.ttt {
+  --ttt-size: min(88vw, 360px, 52dvh);
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  width: var(--ttt-size);
+  height: var(--ttt-size);
+  padding: 8px;
+  border-radius: var(--radius-xl);
+  background: var(--surface-sunk);
+}
+.ttt__cell {
+  position: relative;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  transition: background var(--duration-fast) var(--ease-out), transform var(--duration-fast) var(--ease-out);
+}
+.ttt__cell:not(:disabled):active { transform: scale(0.95); background: var(--surface-2); }
+@media (hover: hover) and (pointer: fine) {
+  .ttt__cell:not(:disabled):hover { background: var(--surface-2); }
+}
+.ttt__cell:disabled { cursor: default; }
+.ttt__cell svg { width: 62%; height: 62%; fill: none; stroke-width: 11; stroke-linecap: round; overflow: visible; }
+/* Each stroke draws itself in — pathLength="1" makes the dash maths unitless. */
+.ttt__cell [data-draw] {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 0;
+  animation: draw-in 240ms var(--ease-out) backwards;
+}
+.ttt__cell [data-draw='2'] { animation-delay: 90ms; }
+.ttt__cell[data-static] [data-draw] { animation: none; }
+@keyframes draw-in { from { stroke-dashoffset: 1; } }
+.ttt__cell[data-win] { background: var(--accent-soft); animation: win-pulse 520ms var(--ease-out) 2; }
+@keyframes win-pulse { 50% { transform: scale(1.06); } }
+
+/* ---------- Connect 4 ---------------------------------------------------- */
+
+.c4 {
+  --c4-gap: 6px;
+  --c4-cell: min(calc((92vw - 7 * var(--c4-gap) - 16px) / 7), 56px, calc((60dvh - 6 * var(--c4-gap)) / 7));
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(7, var(--c4-cell));
+  gap: var(--c4-gap);
+  padding: 8px;
+  padding-top: calc(var(--c4-cell) + 12px);
+  border-radius: var(--radius-lg);
+  background: linear-gradient(to bottom, transparent calc(var(--c4-cell) + 4px), var(--game-board) 0);
+}
+.c4__col {
+  display: grid;
+  grid-template-rows: repeat(6, var(--c4-cell));
+  gap: var(--c4-gap);
+  position: relative;
+  border-radius: var(--radius-sm);
+  transition: background var(--duration-fast) var(--ease-out);
+}
+.c4__col:disabled { cursor: default; }
+/* The disc you're about to drop, hovering over the column. */
+.c4__col::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(-1 * var(--c4-cell) - 8px);
+  height: var(--c4-cell);
+  border-radius: 50%;
+  background: var(--c4-next, var(--accent));
+  opacity: 0;
+  transform: translateY(6px) scale(0.9);
+  transition: opacity var(--duration-fast) var(--ease-out), transform var(--duration-fast) var(--ease-out);
+}
+.c4__col:not(:disabled):focus-visible::before,
+.c4__col:not(:disabled):active::before { opacity: 0.9; transform: none; }
+@media (hover: hover) and (pointer: fine) {
+  .c4__col:not(:disabled):hover { background: color-mix(in srgb, var(--game-white) 12%, transparent); }
+  .c4__col:not(:disabled):hover::before { opacity: 0.9; transform: none; }
+}
+.c4__col:focus-visible { outline-offset: 3px; }
+
+.c4__hole {
+  position: relative;
+  border-radius: 50%;
+  background: var(--bg);
+  box-shadow: inset 0 3px 6px color-mix(in srgb, var(--game-board-deep) 80%, transparent);
+}
+.c4__disc {
+  position: absolute;
+  inset: 3px;
+  border-radius: 50%;
+  will-change: transform;
+}
+.c4__disc[data-piece='1'] {
+  background: radial-gradient(circle at 35% 30%, var(--accent-hover), var(--accent) 60%, var(--accent-active));
+}
+.c4__disc[data-piece='2'] {
+  background: radial-gradient(circle at 35% 30%, var(--game-puffer), var(--game-gold) 60%, var(--game-gold-deep));
+}
+.c4__disc[data-last]::after {
+  content: '';
+  position: absolute;
+  inset: 32%;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, var(--game-white) 70%, transparent);
+}
+.c4__disc[data-win] {
+  box-shadow: 0 0 0 3px var(--game-white), 0 0 18px var(--game-white);
+  animation: win-pulse 520ms var(--ease-out) 2;
+}
+
+.piece-swatch { display: block; width: 18px; height: 18px; border-radius: 50%; }
+.piece-swatch[data-piece='1'] { background: var(--accent); }
+.piece-swatch[data-piece='2'] { background: var(--game-gold); }
+
+@media (prefers-reduced-motion: reduce) {
+  :root[data-motion='system'] .game-stage,
+  :root[data-motion='system'] .game-panel,
+  :root[data-motion='system'] .game-overlay { animation: none; }
+  :root[data-motion='system'] .ttt__cell[data-win],
+  :root[data-motion='system'] .c4__disc[data-win],
+  :root[data-motion='system'] .game-hud__value[data-bump],
+  :root[data-motion='system'] .game-hud__value[data-drop] { animation: none; }
+}
+
+@media (max-width: 420px) {
+  .game-card__art { height: 116px; }
+  .game-hud__value { font-size: var(--text-xl); }
+  .board-player { padding-inline: var(--space-2); }
 }
 
 /* ==========================================================================

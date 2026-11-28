@@ -3,8 +3,9 @@
  * Section modules never import each other — anything they share lives here.
  */
 
-import { startPresenceHeartbeat, initPresenceStrip } from './presence.js?v=48';
-import { initChat } from './chat.js?v=48';
+import { startPresenceHeartbeat, initPresenceStrip } from './presence.js?v=49';
+import { initChat } from './chat.js?v=49';
+import { initTurnDot } from './turns.js?v=49';
 
 const THEME_KEY = 'streak.theme';
 
@@ -106,6 +107,44 @@ export function countUp(node, value, { duration = 650, format = (v) => String(Ma
     if (t < 1) requestAnimationFrame(step);
   };
   requestAnimationFrame(step);
+}
+
+/* ------------------------------------------------------------- confetti -- */
+
+// The accent orange plus two complementary tones already in the token set
+// (blue --info, green --positive). All UI tokens, never raw hex.
+const CONFETTI_COLOURS = ['--accent', '--info', '--positive'];
+
+/**
+ * 35 DOM particles in a fixed burst layer, spread across the viewport width,
+ * falling from the top with rotation. Each removes itself when its flight
+ * ends; the layer is a safety net in case an event is missed.
+ *
+ * `host` is where the layer goes: a game hangs it inside its own full-screen
+ * stage, which sits above everything the body holds. `colours` swaps the set
+ * for a louder one (the games use their own palette).
+ */
+export function fireConfetti({ host = document.body, colours = CONFETTI_COLOURS, count = 35 } = {}) {
+  if (prefersReducedMotion()) return;
+  const burst = el('div', { class: 'confetti-burst', 'aria-hidden': 'true' });
+
+  for (let i = 0; i < count; i += 1) {
+    const particle = el('div', { class: 'confetti-particle' });
+    particle.style.left = `${(Math.random() * 100).toFixed(2)}%`;
+    particle.style.setProperty('--drift', `${(Math.random() * 240 - 120).toFixed(1)}px`);
+    particle.style.setProperty('--fall', `${(60 + Math.random() * 45).toFixed(1)}vh`);
+    particle.style.setProperty('--spin', `${(360 + Math.random() * 720).toFixed(1)}deg`);
+    particle.style.setProperty('--fall-duration', `${(1.8 + Math.random() * 0.8).toFixed(2)}s`);
+    particle.style.width = `${(8 + Math.random() * 5).toFixed(1)}px`;
+    particle.style.height = `${(11 + Math.random() * 5).toFixed(1)}px`;
+    particle.style.background = `var(${colours[i % colours.length]})`;
+    particle.addEventListener('animationend', () => particle.remove(), { once: true });
+    burst.append(particle);
+  }
+
+  host.append(burst);
+  // Longest fall is ~2.6s; whatever is left of the burst goes away after that.
+  setTimeout(() => burst.remove(), 2800);
 }
 
 /* --------------------------------------------------------------- toasts -- */
@@ -378,6 +417,7 @@ const NAV = [
   ['planner.html', 'Planner'],
   ['plans.html', 'Plans'],
   ['wellbeing.html', 'Wellbeing'],
+  ['games.html', 'Games'],
   ['finances.html', 'Finances'],
   ['trading.html', 'Trading'],
   ['backtest.html', 'Backtest'],
@@ -447,6 +487,7 @@ export function topbar({
     // the bar without each page knowing they exist.
     startPresenceHeartbeat(profile.id, toast);
     initPresenceStrip(presenceHost, profile);
+    initTurnDot(header.querySelector('.nav a[href="games.html"]'), profile, toast);
     chatHandle = initChat({
       host: chatHost,
       profile,

@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en" data-booting>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+  <meta name="color-scheme" content="light dark" />
+  <meta http-equiv="Cache-Control" content="no-cache" />
+  <title>Games · Streak.</title>
+  <!-- Installable app (Add to Home Screen). Hex values here mirror --bg in
+       tokens.css; the browser reads them before any CSS loads. -->
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32.png" />
+  <link rel="apple-touch-icon" href="assets/apple-touch-icon.png" />
+  <meta name="theme-color" content="#eef0f4" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#0e1017" media="(prefers-color-scheme: dark)" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Streak." />
+  <!-- Opening splash on phones: classic script, so it runs before the first paint. -->
+  <script src="./js/splash.js?v=49"></script>
+  <script>
+    if ('serviceWorker' in navigator) {
+      addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+    }
+  </script>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wdth,wght@12..96,75..100,400..800&family=JetBrains+Mono:wght@400;500;600&family=Public+Sans:ital,wght@0,400;0,500;0,600;1,400&display=swap"
+    rel="stylesheet" />
+
+  <link rel="stylesheet" href="css/tokens.css?v=49" />
+  <link rel="stylesheet" href="css/base.css?v=49" />
+  <link rel="stylesheet" href="css/components.css?v=49" />
+</head>
+
+<body>
+  <main class="page stack-lg">
+    <div class="page-head">
+      <div>
+        <p class="eyebrow">Games</p>
+        <h1>Game time, <span id="profile-name"></span></h1>
+      </div>
+    </div>
+
+    <section aria-labelledby="grid-title">
+      <h2 class="sr-only" id="grid-title">Pick a game</h2>
+      <div class="game-grid" id="game-grid"></div>
+    </section>
+
+    <!-- Same seed for everyone, one try each, a winner by midnight. -->
+    <section class="card daily" aria-labelledby="daily-title" id="daily"></section>
+
+    <section class="card" aria-labelledby="matches-title">
+      <div class="card__head">
+        <h2 class="card__title" id="matches-title">Games in progress</h2>
+      </div>
+      <div id="matches"></div>
+      <details class="collapse match-history" id="history-wrap">
+        <summary>History <span class="collapse__count" id="history-count">0</span></summary>
+        <div id="history"></div>
+      </details>
+    </section>
+  </main>
+
+  <script type="module">
+    import { initGamesPage } from './js/games.js?v=49';
+    initGamesPage();
+  </script>
+</body>
+</html>
