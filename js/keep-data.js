@@ -13,6 +13,8 @@
  * imports nothing.
  */
 
+import { troopAt } from './keep-balance.js?v=51';
+
 export const GAME_NAME = 'Kindlekeep';
 export const GRID = 20;
 export const BUILDERS = 2;
@@ -28,62 +30,50 @@ export const RARITIES = {
 };
 
 /**
- * Ten characters to start. Stats are at level 1; every level adds 10% to
- * health and damage (statsAt). Units: health and damage in points, hit speed
- * in seconds between hits, speed and range in tiles (per second), energy is
- * the card's cost from the 10-point energy bar in a raid.
- * targets: 'ground' | 'air-ground' | 'buildings' — what it will attack.
+ * Ten characters to start: who they are. What they can DO in a raid
+ * (health, damage, speed, range, energy) is in BALANCE.troops in
+ * keep-balance.js, the one place combat numbers live; statsAt reads it.
  */
 export const CHARACTERS = [
   {
     key: 'knight', name: 'Ember Knight', rarity: 'common', role: 'Frontline fighter',
     blurb: 'Steady, armoured and first through the gate. Holds the line while the others work.',
-    health: 640, damage: 72, hitSpeed: 1.1, speed: 1.0, range: 0.8, energy: 3, targets: 'ground', flying: false,
   },
   {
     key: 'archer', name: 'Reed Archer', rarity: 'common', role: 'Ranged support',
     blurb: 'Shoots from behind the knights. Can hit anything that flies.',
-    health: 230, damage: 46, hitSpeed: 1.0, speed: 1.1, range: 5, energy: 3, targets: 'air-ground', flying: false,
   },
   {
     key: 'scout', name: 'Kite Scout', rarity: 'common', role: 'Fast flyer',
     blurb: 'Glides over walls on a paper kite. Fragile, quick, and very hard for cannons to reach.',
-    health: 180, damage: 32, hitSpeed: 0.8, speed: 2.0, range: 2, energy: 2, targets: 'ground', flying: true,
   },
   {
     key: 'rogue', name: 'Quickblade', rarity: 'rare', role: 'Assassin',
     blurb: 'Dashes to the nearest defence and takes it apart before anyone notices.',
-    health: 320, damage: 125, hitSpeed: 0.9, speed: 1.7, range: 0.8, energy: 3, targets: 'ground', flying: false,
   },
   {
     key: 'bomber', name: 'Fizzbomb', rarity: 'rare', role: 'Splash vs buildings',
     blurb: 'Lobs fizzing bombs over walls. Every building nearby feels it.',
-    health: 260, damage: 160, hitSpeed: 1.8, speed: 1.0, range: 3, energy: 4, targets: 'buildings', flying: false,
   },
   {
     key: 'healer', name: 'Lantern Mender', rarity: 'rare', role: 'Healer',
     blurb: 'Her lantern mends whoever stands in its light. Doesn’t fight; keeps everyone else fighting.',
-    health: 420, damage: 60, hitSpeed: 1.0, speed: 1.0, range: 3, energy: 4, targets: 'heal', flying: false,
   },
   {
     key: 'giant', name: 'Boulder Giant', rarity: 'epic', role: 'Tank',
     blurb: 'Walks straight at the nearest building and soaks up everything the towers throw at him.',
-    health: 2300, damage: 115, hitSpeed: 1.5, speed: 0.7, range: 1, energy: 5, targets: 'buildings', flying: false,
   },
   {
     key: 'wizard', name: 'Storm Wizard', rarity: 'epic', role: 'Area damage',
     blurb: 'Calls down little storms that hit everything in a circle. Keep him behind the tanks.',
-    health: 400, damage: 140, hitSpeed: 1.4, speed: 1.0, range: 4.5, energy: 5, targets: 'air-ground', flying: false,
   },
   {
     key: 'ram', name: 'Oakhorn Ram', rarity: 'epic', role: 'Wall breaker',
-    blurb: 'A log on wheels with a very hard head. Walls are its favourite thing to hit, twice as hard.',
-    health: 1450, damage: 380, hitSpeed: 2.0, speed: 1.3, range: 1, energy: 5, targets: 'buildings', flying: false,
+    blurb: 'A log on wheels with a very hard head. Goes for walls first and hits them three times as hard.',
   },
   {
     key: 'golem', name: 'Moss Golem', rarity: 'legendary', role: 'Unstoppable tank',
     blurb: 'An old hill that woke up. Slow, enormous, and when it finally falls it breaks into mosslings.',
-    health: 4300, damage: 210, hitSpeed: 2.5, speed: 0.5, range: 1, energy: 8, targets: 'buildings', flying: false,
   },
 ];
 
@@ -93,29 +83,40 @@ export function characterInfo(key) {
   return CHARACTERS.find((c) => c.key === key) ?? null;
 }
 
-/** Health and damage grow 10% a level; speed, range and energy don't. */
+/** A hero's raid stats at a level, from BALANCE: health and damage grow 10% a level. */
 export function statsAt(character, level = 1) {
-  const k = 1.1 ** (Math.max(1, level) - 1);
+  const t = troopAt(character.key, Math.max(1, level));
   return {
-    health: Math.round(character.health * k),
-    damage: Math.round(character.damage * k),
-    hitSpeed: character.hitSpeed,
-    speed: character.speed,
-    range: character.range,
-    energy: character.energy,
+    health: t.health,
+    damage: t.damage,
+    heal: t.heal,
+    count: t.count,
+    hitSpeed: t.hitSpeed,
+    speed: t.speed,
+    range: t.range,
+    energy: t.energy,
+    flying: Boolean(t.flying),
+    targets: TARGETS[t.targets] ?? t.targets,
   };
 }
+
+const TARGETS = {
+  any: 'Whatever is nearest',
+  defenses: 'Defences first',
+  walls: 'Walls first',
+  allies: 'Heals your troops',
+};
 
 /** What each building does, in a sentence. Names and numbers come from the database. */
 export const BUILDING_INFO = {
   townhall: { blurb: 'The heart of the keep. Its level is the highest any other building can reach, and it stores some gold of its own.', icon: '🏰' },
   goldmine: { blurb: 'Digs up a little gold every hour. Tap it to collect before it fills up.', icon: '⛏️' },
-  vault: { blurb: 'Stores gold. More room in the vaults means more gold the mines can fill you up to, and, later, more to defend.', icon: '🔒' },
-  archer: { blurb: 'Long range, and the only defence that hits flyers.', icon: '🏹' },
+  vault: { blurb: 'Stores gold. More room in the vaults means more gold the mines can fill you up to, and more for raiders to aim at.', icon: '🔒' },
+  archer: { blurb: 'Long range and quick. Hits flyers as well as troops on foot.', icon: '🏹' },
   cannon: { blurb: 'Hits hard, close and on the ground only.', icon: '💣' },
-  magetower: { blurb: 'Splash damage: one spell hits a whole group.', icon: '🔮' },
+  magetower: { blurb: 'Splash damage: one spell hits a whole group, flyers included.', icon: '🔮' },
   wall: { blurb: 'Slows raiders down while your towers work. Walls next to each other join up.', icon: '🧱' },
-  trap: { blurb: 'Hidden spikes. Nobody scouting your keep can see them.', icon: '⚠️' },
+  trap: { blurb: 'Hidden spikes that hurt every troop on foot nearby. Raiders and scouts can’t see them until one goes off.', icon: '⚠️' },
 };
 
 /** Building types a scout doesn't get to see. */

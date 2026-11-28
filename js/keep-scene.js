@@ -15,11 +15,11 @@
  */
 
 import {
-  TILE, TILT, HEIGHTS, drawGround, drawScenery, drawBuilding, drawBuildingOverlay, footprint, readKeepPalette,
-} from './keep-art.js?v=50';
+  TILE, TILT, HEIGHTS, drawGround, drawScenery, drawBuilding, drawBuildingOverlay, drawRubble, footprint, readKeepPalette,
+} from './keep-art.js?v=51';
 import {
   GRID, HIDDEN_FROM_SCOUTS, levelNow, isBuilding, buildProgress, secondsLeft, formatDuration, mineStock,
-} from './keep-data.js?v=50';
+} from './keep-data.js?v=51';
 
 const PLOT_W = GRID * TILE;
 const PLOT_D = GRID * TILE * TILT;
@@ -33,14 +33,16 @@ export function createBaseScene(canvas, hooks = {}) {
     buildings: [],
     defs: new Map(),
     levels: new Map(),
-    mode: 'own',
+    mode: 'own',          // 'own' | 'scout' | 'attack'
     flag: null,
+    battle: null,         // attack mode: { stateOf(id) -> { destroyed, flash, revealed } }
   };
   let selectedId = null;
   let ghost = null;          // { type, x, y, valid, id? } — a building being placed or moved
   const cam = { s: 1, ox: 0, oy: 0, min: 0.5, max: 3, fitted: false, vx: 0, vy: 0, glide: null };
   let css = { w: 1, h: 1, dpr: 1 };
   let raf = 0;
+  let shake = 0;
   let running = false;
   let lastInput = 0;
   let lastFrame = 0;
@@ -56,6 +58,7 @@ export function createBaseScene(canvas, hooks = {}) {
   });
 
   function visible(b) {
+    if (data.mode === 'attack') return b.type !== 'trap' || Boolean(data.battle?.stateOf(b.id)?.revealed);
     return !(data.mode !== 'own' && HIDDEN_FROM_SCOUTS.has(b.type));
   }
 
@@ -106,6 +109,22 @@ export function createBaseScene(canvas, hooks = {}) {
    * to see all of it.
    */
   function fit() {
+    if (data.mode === 'attack') {
+      // A raid needs the whole field in view: the plot and the drop band round it.
+      const m = data.margin ?? 3;
+      // On a phone the band's outer tiles sit just off screen (a pan away):
+      // the plot and a tile either side fill the width, so troops read.
+      const fw = Math.min(GRID + 2, GRID + 2 * m) * TILE;
+      const fd = (GRID + 2 * m) * TILE * TILT;
+      const s = Math.min(css.w / (fw + 8), (css.h - 10) / (fd + 70));
+      cam.min = s * 0.9;
+      cam.max = s * 3.5;
+      cam.s = s;
+      cam.ox = css.w / 2 - (PLOT_W / 2) * s;
+      cam.oy = css.h / 2 - (PLOT_D / 2 - 26) * s;
+      cam.fitted = true;
+      return;
+    }
     const whole = Math.min(css.w / (PLOT_W + 40), (css.h - 30) / (PLOT_D + 130));
     const phone = css.w < 600;
     const s = phone ? Math.min(whole * 1.8, css.w / (11 * TILE)) : whole;
@@ -120,6 +139,12 @@ export function createBaseScene(canvas, hooks = {}) {
 
   function clampCam() {
     cam.s = Math.min(cam.max, Math.max(cam.min, cam.s));
+    if (data.mode === 'attack') {
+      const m = (data.margin ?? 3) * TILE;
+      cam.ox = Math.min(css.w * 0.6 + m * cam.s, Math.max(css.w * 0.4 - (PLOT_W + m) * cam.s, cam.ox));
+      cam.oy = Math.min(css.h * 0.65 + m * cam.s, Math.max(css.h * 0.35 - (PLOT_D + m) * cam.s, cam.oy));
+      return;
+    }
     // Keep at least the middle of the plot on screen.
     cam.ox = Math.min(css.w * 0.6, Math.max(css.w * 0.4 - PLOT_W * cam.s, cam.ox));
     cam.oy = Math.min(css.h * 0.65, Math.max(css.h * 0.35 - PLOT_D * cam.s, cam.oy));
@@ -163,8 +188,9 @@ export function createBaseScene(canvas, hooks = {}) {
     raf = requestAnimationFrame(frame);
     const dt = Math.min(0.05, (now - (lastFrame || now)) / 1000);
     lastFrame = now;
+    hooks.beforeDraw?.(now);
     // Idle for a while: every other frame is plenty for a waving flag.
-    const idle = now - lastInput > 2500 && !cam.vx && !cam.vy && !cam.glide;
+    const idle = now - lastInput > 2500 && !cam.vx && !cam.vy && !cam.glide && !hooks.busy?.();
     frameSkip = idle ? !frameSkip : false;
     if (frameSkip) return;
 
@@ -195,14 +221,24 @@ export function createBaseScene(canvas, hooks = {}) {
     c.setTransform(1, 0, 0, 1, 0, 0);
     c.clearRect(0, 0, canvas.width, canvas.height);
     const k = css.dpr * cam.s;
-    c.setTransform(k, 0, 0, k, css.dpr * cam.ox, css.dpr * cam.oy);
+    let sx = 0;
+    let sy = 0;
+    if (shake > 0.05) {
+      sx = (Math.random() - 0.5) * shake;
+      sy = (Math.random() - 0.5) * shake;
+      shake *= 0.86;
+    } else shake = 0;
+    c.setTransform(k, 0, 0, k, css.dpr * (cam.ox + sx), css.dpr * (cam.oy + sy));
     const v = view();
     const now = Date.now();
+    const battle = data.mode === 'attack' ? data.battle : null;
 
     drawGround(c, P, v, { grid: Boolean(ghost) });
-    drawScenery(c, P, true);
+    drawScenery(c, P, true, battle ? data.margin ?? 3 : 0);
 
-    const walls = new Set(data.buildings.filter((b) => b.type === 'wall' && b.id !== ghost?.id).map((b) => `${b.x},${b.y}`));
+    const walls = new Set(data.buildings
+      .filter((b) => b.type === 'wall' && b.id !== ghost?.id && !(battle && battle.stateOf(b.id)?.destroyed))
+      .map((b) => `${b.x},${b.y}`));
     const order = drawOrder();
     const options = (b) => {
       const level = levelNow(b, now);
@@ -222,6 +258,21 @@ export function createBaseScene(canvas, hooks = {}) {
 
     for (const b of order) {
       if (!visible(b) || b.id === ghost?.id) continue;
+      if (battle) {
+        // A raid draws the base as it was snapshotted, and as it falls.
+        const st = battle.stateOf(b.id) ?? {};
+        if (st.destroyed) { drawRubble(c, b, def(b.type), P); continue; }
+        const o = { t, level: b.level, walls, flag: data.flag, scale: cam.s };
+        drawBuilding(c, b, def(b.type), P, o);
+        if (st.flash > 0.02) {
+          c.save();
+          c.globalCompositeOperation = 'lighter';
+          c.globalAlpha = Math.min(0.6, st.flash * 0.6);
+          drawBuilding(c, b, def(b.type), P, o);
+          c.restore();
+        }
+        continue;
+      }
       drawBuilding(c, b, def(b.type), P, options(b));
     }
     if (ghost) {
@@ -229,10 +280,12 @@ export function createBaseScene(canvas, hooks = {}) {
       const o = ghost.id ? options(data.buildings.find((b) => b.id === ghost.id)) : { t, level: 1, walls };
       drawBuilding(c, g, def(ghost.type), P, { ...o, selected: false, ghost: { valid: ghost.valid }, lift: 6 });
     }
-    drawScenery(c, P, false);
-    for (const b of order) {
-      if (!visible(b) || b.id === ghost?.id) continue;
-      drawBuildingOverlay(c, b, def(b.type), P, options(b));
+    drawScenery(c, P, false, battle ? data.margin ?? 3 : 0);
+    if (!battle) {
+      for (const b of order) {
+        if (!visible(b) || b.id === ghost?.id) continue;
+        drawBuildingOverlay(c, b, def(b.type), P, options(b));
+      }
     }
     hooks.afterDraw?.(c, { t, cam, view: v, P });
   }
@@ -247,7 +300,9 @@ export function createBaseScene(canvas, hooks = {}) {
     running = false;
     cancelAnimationFrame(raf);
   }
-  const onVisibility = () => (document.visibilityState === 'visible' ? start() : stop());
+  // Suspended: another scene (a raid) is on top, so this one draws nothing.
+  let suspended = false;
+  const onVisibility = () => (document.visibilityState === 'visible' && !suspended ? start() : stop());
   document.addEventListener('visibilitychange', onVisibility);
 
   /* --- input --- */
@@ -412,7 +467,7 @@ export function createBaseScene(canvas, hooks = {}) {
     if (!g.moved) {
       const w = toWorld(p.x, p.y);
       const b = hit(w);
-      hooks.onTap?.(b, { x: Math.floor(w.x / TILE), y: Math.floor(w.y / (TILE * TILT)) });
+      hooks.onTap?.(b, { x: Math.floor(w.x / TILE), y: Math.floor(w.y / (TILE * TILT)) }, { x: w.x / TILE, y: w.y / (TILE * TILT) });
     }
   }
   canvas.addEventListener('pointerup', (e) => release(e));
@@ -509,6 +564,21 @@ export function createBaseScene(canvas, hooks = {}) {
       lastInput = performance.now();
     },
     fit() { fit(); },
+    suspend(on) {
+      suspended = on;
+      if (on) stop(); else start();
+    },
+    /** A shake of the camera, in world pixels; it settles by itself. */
+    shake(amount) { shake = Math.max(shake, amount); },
+    /** Plot tiles (fractional) under a point on screen, or null off the canvas. */
+    toTile(clientX, clientY) {
+      const r = canvas.getBoundingClientRect();
+      if (clientX < r.left || clientX > r.right || clientY < r.top || clientY > r.bottom) return null;
+      const k = r.width / css.w || 1;
+      const w = toWorld((clientX - r.left) / k, (clientY - r.top) / k);
+      return { x: w.x / TILE, y: w.y / (TILE * TILT) };
+    },
+    get camera() { return { ...cam, w: css.w, h: css.h }; },
     resize,
     destroy() {
       stop();

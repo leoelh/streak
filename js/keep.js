@@ -7,24 +7,28 @@
  * game_upgrade_character) that checks the rules and moves the gold; this page
  * only reads tables and shows the result.
  *
- * Built to grow: the scene (keep-scene.js) already has a scout mode, and the
- * same scene will host raids in round 2. The data layer below is the one
+ * Round 2 adds raids: Attack scouts another keep, picks a deck and opens the
+ * battle (keep-battle.js, over the same scene in 'attack' mode); the server
+ * starts and settles every raid (game_attack_start, game_attack_finish). The
+ * Log keeps both sides' raids, with replays. The data layer below is the one
  * place this page talks to Supabase.
  */
 
-import { supabase, describeError } from './supabase.js?v=50';
-import { requireSession } from './auth.js?v=50';
-import { requireActiveProfile, listProfiles } from './profiles.js?v=50';
-import { el, clear, toast, setBusy, applyProfileTheme, emptyState, initials } from './ui.js?v=50';
-import { announceWallet, COIN_SVG } from './gold.js?v=50';
-import { deviceTimezone } from './rewards.js?v=50';
+import { supabase, describeError } from './supabase.js?v=51';
+import { requireSession } from './auth.js?v=51';
+import { requireActiveProfile, listProfiles } from './profiles.js?v=51';
+import { el, clear, toast, setBusy, applyProfileTheme, emptyState, initials, skeletonList } from './ui.js?v=51';
+import { announceWallet, COIN_SVG } from './gold.js?v=51';
+import { deviceTimezone } from './rewards.js?v=51';
 import {
   GAME_NAME, CHARACTERS, RARITIES, BUILDING_INFO, BUILDERS, MAX_CHARACTER_LEVEL, GRID,
   characterInfo, statsAt, levelNow, isBuilding, secondsLeft, formatDuration, gemsToFinish,
   mineStock, formatNumber,
-} from './keep-data.js?v=50';
-import { readKeepPalette, characterCanvas, buildingIcon } from './keep-art.js?v=50';
-import { createBaseScene } from './keep-scene.js?v=50';
+} from './keep-data.js?v=51';
+import { readKeepPalette, characterCanvas, buildingIcon } from './keep-art.js?v=51';
+import { createBaseScene } from './keep-scene.js?v=51';
+import { BALANCE, buildingAt, troopAt, rulesMatch, DEFENSES } from './keep-balance.js?v=51';
+import { openRaid, shortName } from './keep-battle.js?v=51';
 
 const NOT_SET_UP = new Set(['PGRST202', '42883', '42P01', 'PGRST205']);
 
@@ -38,10 +42,14 @@ const state = {
   charLevels: new Map(),
   buildings: [],
   characters: [],
-  scouting: null,       // { profile, buildings, wallet } while looking at someone else's keep
-  sheet: null,          // 'building' | 'build' | 'heroes' | 'scout'
+  scouting: null,       // { profile, buildings, wallet, loot } while looking at someone else's keep
+  sheet: null,          // 'building' | 'build' | 'heroes' | 'attack' | 'deck' | 'log'
   selected: null,
   placing: null,        // building type being placed
+  deck: [],             // the raid deck being picked, in cycle order
+  raid: null,           // the open raid or replay
+  raids: { loaded: false, missing: false, defense: [], attack: [], today: 0, unseen: 0 },
+  logView: 'defense',
 };
 
 let refs = {};
@@ -195,19 +203,32 @@ const TABS = [
   { key: 'keep', label: 'Keep', icon: '🏰' },
   { key: 'build', label: 'Build', icon: '🔨' },
   { key: 'heroes', label: 'Heroes', icon: '🛡️' },
-  { key: 'scout', label: 'Scout', icon: '🔭' },
+  { key: 'attack', label: 'Attack', icon: '⚔️' },
+  { key: 'log', label: 'Log', icon: '📜' },
 ];
+
+function activeTab() {
+  if (state.scouting || state.sheet === 'attack' || state.sheet === 'deck') return 'attack';
+  if (state.sheet === 'build' || state.sheet === 'heroes' || state.sheet === 'log') return state.sheet;
+  return 'keep';
+}
 
 function renderTabs() {
   clear(refs.tabs);
-  const active = state.scouting ? 'scout' : state.sheet === 'build' ? 'build' : state.sheet === 'heroes' ? 'heroes' : 'keep';
+  const active = activeTab();
   for (const tab of TABS) {
+    const dot = tab.key === 'log' && state.raids.unseen > 0;
     refs.tabs.append(el('button', {
       class: 'keep-tab',
       type: 'button',
       'aria-pressed': String(tab.key === active),
+      'aria-label': dot ? `${tab.label}, ${state.raids.unseen} new raid${state.raids.unseen > 1 ? 's' : ''} on your keep` : null,
       onclick: () => onTab(tab.key),
-    }, [el('span', { class: 'keep-tab__icon', 'aria-hidden': 'true', text: tab.icon }), el('span', { text: tab.label })]));
+    }, [
+      el('span', { class: 'keep-tab__icon', 'aria-hidden': 'true', text: tab.icon }),
+      el('span', { text: tab.label }),
+      dot ? el('span', { class: 'keep-tab__dot', 'aria-hidden': 'true' }) : null,
+    ]));
   }
 }
 
@@ -222,9 +243,13 @@ function onTab(key) {
   } else if (key === 'heroes') {
     if (state.scouting) stopScouting();
     openSheet('heroes');
-  } else if (key === 'scout') {
-    if (state.others.length === 1) startScouting(state.others[0]);
-    else openSheet('scout');
+  } else if (key === 'attack') {
+    if (state.scouting) openSheet('deck');
+    else if (state.others.length === 1 && !state.raids.missing) startScouting(state.others[0]);
+    else openSheet('attack');
+  } else if (key === 'log') {
+    if (state.scouting) stopScouting();
+    openSheet('log');
   }
   renderTabs();
 }
@@ -237,18 +262,22 @@ function openSheet(kind, { focus = true } = {}) {
   delete refs.sheet.dataset.leaving;
   refs.sheet.hidden = false;
   refs.sheet.dataset.kind = kind;
+  if (refs.place.dataset.kind === 'raid') refs.place.hidden = true;
   renderSheet();
   renderTabs();
+  if (kind === 'log') markSeen();
   if (focus) requestAnimationFrame(() => refs.sheet.querySelector('h2')?.focus({ preventScroll: true }));
 }
 
 /* The sheet leaves the way it came in: down and out, quicker than it arrived. */
 let sheetLeaving = 0;
 function closeSheet() {
+  const was = state.sheet;
   state.sheet = null;
   state.selected = null;
   scene?.select(null);
   renderTabs();
+  if (was === 'log') markSeen();
   if (refs.sheet.hidden) return;
   const reduced = document.documentElement.dataset.motion === 'system'
     && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -257,6 +286,7 @@ function closeSheet() {
     refs.sheet.hidden = true;
     delete refs.sheet.dataset.leaving;
     clear(refs.sheet);
+    if (state.scouting) renderRaidBar();
   };
   if (reduced) { finish(); return; }
   refs.sheet.dataset.leaving = 'true';
@@ -282,7 +312,9 @@ function renderSheet() {
   if (state.sheet === 'building') renderBuildingSheet();
   else if (state.sheet === 'build') renderBuildSheet();
   else if (state.sheet === 'heroes') renderHeroesSheet();
-  else if (state.sheet === 'scout') renderScoutSheet();
+  else if (state.sheet === 'attack') renderAttackSheet();
+  else if (state.sheet === 'deck') renderDeckSheet();
+  else if (state.sheet === 'log') renderLogSheet();
   const body = refs.sheet.querySelector('.keep-sheet__body');
   if (body) body.scrollTop = scroll;
 }
@@ -292,14 +324,14 @@ function renderSheet() {
 function statRows(type, level, next) {
   const now = levelRow(type, level);
   const rows = [];
-  const add = (label, value, nextValue, unit = '') => {
+  const add = (label, value, nextValue, unit = '', fmt = formatNumber) => {
     if (value === undefined || value === null) return;
     rows.push(el('div', { class: 'keep-stat' }, [
       el('dt', { text: label }),
       el('dd', {}, [
-        el('span', { class: 'num', text: `${formatNumber(value)}${unit}` }),
+        el('span', { class: 'num', text: `${fmt(value)}${unit}` }),
         nextValue !== undefined && nextValue !== null && nextValue !== value
-          ? el('span', { class: 'keep-stat__next num', text: ` → ${formatNumber(nextValue)}${unit}` })
+          ? el('span', { class: 'keep-stat__next num', text: ` → ${fmt(nextValue)}${unit}` })
           : null,
       ]),
     ]));
@@ -307,17 +339,24 @@ function statRows(type, level, next) {
   if (!now && !next) return null;
   const cur = now ?? {};
   const nx = next ?? {};
+  // Combat numbers come from BALANCE (keep-balance.js), the same ones a raid uses.
+  const fight = buildingAt(type, Math.max(1, level));
+  const fightNext = next ? buildingAt(type, next.level) : null;
+  const plain = (v) => String(v);
   if (type === 'townhall' || type === 'vault') add('Stores', cur.capacity, nx.capacity, ' gold');
   if (type === 'goldmine') {
     add('Makes', cur.gold_per_hour, nx.gold_per_hour, ' gold/h');
     add('Holds', cur.capacity, nx.capacity, ' gold');
   }
-  if (type === 'archer' || type === 'cannon' || type === 'magetower') {
-    add('Damage', cur.damage, nx.damage, '/s');
-    rows.push(el('div', { class: 'keep-stat' }, [el('dt', { text: 'Range' }), el('dd', { class: 'num', text: `${cur.range ?? nx.range} tiles` })]));
+  if (DEFENSES.has(type) && fight) {
+    add('Damage', fight.damage, fightNext?.damage, ' a shot');
+    add('Fires every', fight.hitSpeed, null, 's', plain);
+    add('Range', fight.range, fightNext?.range, ' tiles', plain);
+    add('Hits', fight.air ? 'Ground and air' : 'Ground only', null, '', plain);
+    if (fight.splash) add('Splash', fight.splash, null, ' tiles', plain);
   }
-  if (type === 'trap') add('Damage', cur.damage, nx.damage, ' per trap');
-  if (type !== 'trap') add('Health', cur.hitpoints, nx.hitpoints);
+  if (type === 'trap' && fight) add('Damage', fight.damage, fightNext?.damage, ' to all nearby');
+  if (type !== 'trap' && fight) add('Health', fight.hp, fightNext?.hp);
   return el('dl', { class: 'keep-stats' }, rows);
 }
 
@@ -515,11 +554,14 @@ function openHero(key) {
       el('p', { class: 'muted', text: owned ? info.blurb : `A ${rarity.label.toLowerCase()} hero, still out there.` }),
       owned ? el('dl', { class: 'keep-stats' }, [
         stat('Health', now.health, next?.health),
-        stat('Damage', now.damage, next?.damage),
-        stat('Hits every', now.hitSpeed, null, 's'),
+        now.heal ? stat('Heals', now.heal, next?.heal, ' a pulse') : stat('Damage', now.damage, next?.damage),
+        stat(now.heal ? 'Pulses every' : 'Hits every', now.hitSpeed, null, 's'),
         stat('Speed', now.speed, null, ' tiles/s'),
         stat('Range', now.range, null, ' tiles'),
         stat('Energy', now.energy, null),
+        stat('Goes for', now.targets, null),
+        now.count > 1 ? stat('Per card', `${now.count} of them`, null) : null,
+        now.flying ? stat('Flies', 'Over walls', null) : null,
       ]) : null,
       owned && cost ? el('div', { class: 'hero-modal__cards' }, [
         el('span', { class: 'hero-card__bar' }, [
@@ -533,20 +575,50 @@ function openHero(key) {
   if (!dialog.open) dialog.showModal();
 }
 
-/* --- scout --- */
+/* --- attack: pick a keep, scout it, pick troops, raid --- */
 
-function renderScoutSheet() {
+const LOOT = BALANCE.loot;
+const raidsLeft = () => Math.max(0, LOOT.attacksPerDay - state.raids.today);
+const profileOf = (id) => (id === state.profile.id ? state.profile : state.others.find((p) => p.id === id)) ?? null;
+const nameOf = (id) => profileOf(id)?.name ?? 'Someone';
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+/** What a full-destruction raid could take: the server's rule, worked out ahead for show. */
+function lootFor(buildings, wallet) {
+  const gold = wallet?.gold ?? 0;
+  const vault = Math.max(0, Math.min(Math.floor((gold * LOOT.vaultPercent) / 100), gold - LOOT.defenderFloor));
+  const mines = buildings
+    .filter((b) => b.type === 'goldmine' && levelNow(b) >= 1)
+    .reduce((sum, b) => sum + Math.floor((mineStock(b, levelRow('goldmine', levelNow(b))) * LOOT.minePercent) / 100), 0);
+  return { vault, mines, total: vault + mines };
+}
+
+function avatarFor(p) {
+  return el('span', { class: 'avatar avatar--sm', style: `--avatar: ${p.avatar_color}`, 'aria-hidden': 'true', text: initials(p.name) });
+}
+
+function renderAttackSheet() {
   const body = el('div', { class: 'keep-sheet__body' });
-  if (!state.others.length) {
-    body.append(emptyState({ title: 'No one to scout yet', body: 'Scouting needs a second profile with a keep.' }));
+  if (state.raids.missing) {
+    body.append(emptyState({
+      title: 'Raids need one database step',
+      body: 'Run sql/2026-11-kindlekeep-attacks.sql in the Supabase SQL editor, then reload this page.',
+      actionLabel: 'Reload',
+      onAction: () => window.location.reload(),
+    }));
+  } else if (!state.others.length) {
+    body.append(emptyState({ title: 'No one to raid yet', body: 'Raids need a second profile with a keep.' }));
   } else {
     body.append(el('div', { class: 'stack-sm' }, state.others.map((other) => el('button', {
       class: 'btn btn--secondary btn--lg btn--block scout-pick',
       type: 'button',
       onclick: () => startScouting(other),
-    }, [el('span', { class: 'avatar avatar--sm', style: `--avatar: ${other.avatar_color}`, 'aria-hidden': 'true', text: initials(other.name) }), `${other.name}’s keep`]))));
+    }, [avatarFor(other), `Scout ${other.name}’s keep`]))));
   }
-  refs.sheet.append(sheetHead('Scout', 'Look at a keep before you raid it. Traps stay hidden.'), body);
+  const left = raidsLeft();
+  refs.sheet.append(sheetHead('Attack', left
+    ? `${left} of ${LOOT.attacksPerDay} raids left today. Scout a keep first; traps stay hidden.`
+    : `All ${LOOT.attacksPerDay} raids used today. More tomorrow.`), body);
 }
 
 async function startScouting(other) {
@@ -556,13 +628,14 @@ async function startScouting(other) {
       toast(`${other.name} hasn’t started a keep yet. It appears the first time they open ${GAME_NAME} or earn a reward.`, { type: 'info' });
       return;
     }
-    state.scouting = { profile: other, buildings: keep.buildings, wallet: keep.wallet };
+    state.scouting = { profile: other, buildings: keep.buildings, wallet: keep.wallet, loot: lootFor(keep.buildings, keep.wallet) };
     closeSheet();
     refs.banner.hidden = false;
     clear(refs.banner).append(
-      el('span', { text: `Scouting ${other.name}’s keep. Traps stay hidden.` }),
+      el('span', { text: `Scouting ${other.name}. Traps stay hidden.` }),
       el('button', { class: 'btn btn--sm btn--secondary', type: 'button', text: 'Back to mine', onclick: () => { stopScouting(); renderTabs(); } }),
     );
+    renderRaidBar();
     pushScene();
     scene.fit();
     renderHud();
@@ -572,13 +645,325 @@ async function startScouting(other) {
   }
 }
 
+/** Under a scouted keep: what's there to take, the day's raids, and the way in. */
+function renderRaidBar() {
+  const s = state.scouting;
+  if (!s || state.raid) {
+    if (refs.place.dataset.kind === 'raid') { refs.place.hidden = true; delete refs.place.dataset.kind; }
+    return;
+  }
+  const left = raidsLeft();
+  refs.place.hidden = false;
+  refs.place.dataset.kind = 'raid';
+  clear(refs.place).append(
+    el('div', { class: 'keep-place__text' }, [
+      el('span', { class: 'keep-place__cost' }, [
+        coinIcon(), el('span', { text: '\u00a0Up to\u00a0' }), el('b', { class: 'num', text: formatNumber(s.loot.total) }), el('span', { text: '\u00a0to take' }),
+      ]),
+      el('span', { class: `keep-place__hint${left ? '' : ' is-bad'}`, text: left
+        ? `${formatNumber(s.wallet?.gold ?? 0)} gold in ${s.profile.name}’s vault · ${left} of ${LOOT.attacksPerDay} raids left today`
+        : `All ${LOOT.attacksPerDay} raids used today. More tomorrow.` }),
+    ]),
+    el('button', { class: 'btn btn--primary', type: 'button', disabled: !left, onclick: () => { openSheet('deck'); renderTabs(); } }, ['Pick troops']),
+  );
+}
+
 function stopScouting() {
   state.scouting = null;
   refs.banner.hidden = true;
+  if (refs.place.dataset.kind === 'raid') { refs.place.hidden = true; delete refs.place.dataset.kind; }
   closeSheet();
   pushScene();
   scene.fit();
   renderHud();
+}
+
+/* --- the deck --- */
+
+const deckStore = () => `streak.keep.deck.${state.profile.id}`;
+
+function ownedHeroes() {
+  return [...state.characters].sort((a, b) => {
+    const ia = characterInfo(a.character);
+    const ib = characterInfo(b.character);
+    return RARITIES[ia.rarity].rank - RARITIES[ib.rarity].rank || troopAt(a.character).energy - troopAt(b.character).energy;
+  });
+}
+
+/** The last deck used (a convenience on this device), or the first eight heroes. */
+function startingDeck() {
+  const owned = new Set(state.characters.map((c) => c.character));
+  let saved = [];
+  try { saved = JSON.parse(localStorage.getItem(deckStore()) ?? '[]'); } catch { saved = []; }
+  const kept = Array.isArray(saved) ? saved.filter((k) => owned.has(k)) : [];
+  return (kept.length ? kept : ownedHeroes().map((c) => c.character)).slice(0, BALANCE.battle.deckMax);
+}
+
+function toggleDeck(key) {
+  const i = state.deck.indexOf(key);
+  if (i >= 0) state.deck.splice(i, 1);
+  else if (state.deck.length >= BALANCE.battle.deckMax) {
+    toast(`A raid takes up to ${BALANCE.battle.deckMax} troops. Take one out first.`, { type: 'info', duration: 2600 });
+    return;
+  } else state.deck.push(key);
+  renderSheet();
+}
+
+function renderDeckSheet() {
+  const target = state.scouting?.profile;
+  if (!target) { closeSheet(); return; }
+  if (!state.deck.length) state.deck = startingDeck();
+  const max = BALANCE.battle.deckMax;
+  const grid = el('div', { class: 'deck-grid' }, ownedHeroes().map((c) => {
+    const info = characterInfo(c.character);
+    const pos = state.deck.indexOf(c.character);
+    const t = troopAt(c.character, c.level);
+    return el('button', {
+      class: `deck-card${pos >= 0 ? ' is-in' : ''}`,
+      type: 'button',
+      style: `--rarity: var(${RARITIES[info.rarity].token})`,
+      'aria-pressed': String(pos >= 0),
+      'aria-label': `${info.name}, level ${c.level}, ${t.energy} energy${pos >= 0 ? `, card ${pos + 1} in the deck` : ''}`,
+      onclick: () => toggleDeck(c.character),
+    }, [
+      el('span', { class: 'deck-card__cost num', 'aria-hidden': 'true', text: String(t.energy) }),
+      pos >= 0 ? el('span', { class: 'deck-card__pos num', 'aria-hidden': 'true', text: String(pos + 1) }) : null,
+      characterCanvas(c.character, 56, P),
+      el('span', { class: 'deck-card__name', text: shortName(c.character) }),
+      el('span', { class: 'deck-card__level num', 'aria-hidden': 'true', text: `Lv ${c.level}` }),
+    ]);
+  }));
+  const avg = state.deck.length
+    ? (state.deck.reduce((sum, k) => sum + troopAt(k).energy, 0) / state.deck.length).toFixed(1)
+    : '–';
+  const left = raidsLeft();
+  const body = el('div', { class: 'keep-sheet__body' }, [
+    grid,
+    el('p', { class: 'faint keep-hint', text: 'Cards come round in the order you pick them; the first four start in your hand. Energy refills as the raid goes on.' }),
+  ]);
+  const foot = el('div', { class: 'keep-sheet__foot' }, [
+    el('button', {
+      class: 'btn btn--primary btn--lg btn--block',
+      type: 'button',
+      disabled: !state.deck.length || !left,
+      onclick: (e) => startRaid(e.currentTarget),
+    }, [left ? `Raid ${target.name}` : 'No raids left today']),
+  ]);
+  refs.sheet.append(sheetHead('Pick your troops', `${state.deck.length} of ${max} · average ${avg} energy`, {
+    onClose: () => { closeSheet(); renderRaidBar(); },
+  }), body, foot);
+}
+
+async function loadRules() {
+  const rows = await read(supabase.from('game_battle_rules').select('rules').eq('id', 1), 'Couldn’t load the raid rules.');
+  return rows[0]?.rules ?? null;
+}
+
+async function startRaid(button) {
+  const target = state.scouting?.profile;
+  if (!target || !state.deck.length) return;
+  setBusy(button, true, 'Opening the gates…');
+  try {
+    // Checked before the raid exists, so a stale page never wastes one of the day's raids.
+    if (!rulesMatch(await loadRules())) {
+      throw new KeepError('Raid rules changed since this page loaded. Reload the page, then raid again.');
+    }
+    const res = await call('game_attack_start', { p_attacker: state.profile.id, p_defender: target.id, p_deck: state.deck }, 'Couldn’t start the raid.');
+    try { localStorage.setItem(deckStore(), JSON.stringify(state.deck)); } catch { /* a convenience only */ }
+    state.raids.today += 1;
+    closeSheet();
+    beginRaid(res.attack, target);
+  } catch (error) {
+    setBusy(button, false);
+    toast(error.message, { type: 'error' });
+  }
+}
+
+function beginRaid(attack, target) {
+  const th = townHall(state.scouting?.buildings ?? []);
+  renderRaidBar();
+  refs.place.hidden = true;
+  scene.suspend(true);
+  state.raid = openRaid({
+    mode: 'live',
+    attack,
+    P,
+    title: `${target.name}’s keep`,
+    subtitle: `Town hall ${th} · up to ${formatNumber(attack.loot_available)} gold`,
+    defs: state.types,
+    levels: state.levels,
+    flag: target.avatar_color,
+    inert: refs.keep,
+    async finish(record) {
+      const res = await call('game_attack_finish', {
+        p_attacker: state.profile.id,
+        p_attack: attack.id,
+        p_deploys: record.deploys,
+        p_destroyed: record.destroyed,
+        p_ticks: record.ticks,
+      }, 'Couldn’t save the raid.');
+      if (res?.wallet) setWallet(res.wallet);
+      return res;
+    },
+    onClose() {
+      state.raid = null;
+      scene.suspend(false);
+      stopScouting();
+      renderTabs();
+      refreshRaids();
+    },
+  });
+}
+
+/* --- the log --- */
+
+const LOG_COLUMNS = 'id, attacker, defender, stars, destruction, gold_stolen, defender_seen_at, created_at, sim_version';
+
+async function loadRaids() {
+  const me = state.profile.id;
+  const midnight = new Date();
+  midnight.setHours(0, 0, 0, 0);
+  const [defense, attack, today] = await Promise.all([
+    read(supabase.from('game_attacks').select(LOG_COLUMNS).eq('defender', me).eq('status', 'finished')
+      .order('created_at', { ascending: false }).limit(30), 'Couldn’t load the defence log.'),
+    read(supabase.from('game_attacks').select(LOG_COLUMNS).eq('attacker', me).eq('status', 'finished')
+      .order('created_at', { ascending: false }).limit(30), 'Couldn’t load the attack log.'),
+    // The server counts the day in this profile's own timezone; this is the device's, close enough to show.
+    read(supabase.from('game_attacks').select('id').eq('attacker', me).gte('created_at', midnight.toISOString()), 'Couldn’t count today’s raids.'),
+  ]);
+  state.raids = {
+    loaded: true,
+    missing: false,
+    defense,
+    attack,
+    today: today.length,
+    unseen: defense.filter((r) => !r.defender_seen_at).length,
+  };
+}
+
+async function refreshRaids({ announce = false } = {}) {
+  try {
+    await loadRaids();
+  } catch (error) {
+    if (NOT_SET_UP.has(error.code)) state.raids = { ...state.raids, loaded: true, missing: true };
+    else toast(error.message, { type: 'error' });
+  }
+  renderTabs();
+  if (state.sheet === 'log' || state.sheet === 'attack') renderSheet();
+  if (state.scouting) renderRaidBar();
+  if (announce && state.raids.unseen) {
+    const r = state.raids.defense.find((x) => !x.defender_seen_at);
+    const more = state.raids.unseen > 1 ? ` (and ${plural(state.raids.unseen - 1, 'more raid')})` : '';
+    toast(`${nameOf(r.attacker)} raided your keep: ${plural(r.stars, 'star')}, ${r.destruction}%, ${formatNumber(r.gold_stolen)} gold taken${more}. See the Log.`, { type: 'info', duration: 7000 });
+  }
+}
+
+function ago(iso) {
+  const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+  if (s < 172800) return 'yesterday';
+  return new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+}
+
+function logLine(r, side) {
+  const score = `${plural(r.stars, 'star')}, ${r.destruction}%`;
+  return side === 'defense'
+    ? `${nameOf(r.attacker)} raided you — ${score}, stole ${formatNumber(r.gold_stolen)} gold`
+    : `You raided ${nameOf(r.defender)} — ${score}, took ${formatNumber(r.gold_stolen)} gold`;
+}
+
+function renderLogSheet() {
+  const view = state.logView;
+  const tab = (key, label, count) => el('button', {
+    class: 'keep-seg__btn',
+    type: 'button',
+    role: 'tab',
+    'aria-selected': String(view === key),
+    onclick: () => { state.logView = key; renderSheet(); markSeen(); },
+  }, [label, count ? el('span', { class: 'keep-seg__dot', 'aria-label': `${count} new` }) : null]);
+  const body = el('div', { class: 'keep-sheet__body' }, [
+    el('div', { class: 'keep-seg', role: 'tablist', 'aria-label': 'Which raids' }, [
+      tab('defense', 'Defence log', state.raids.unseen),
+      tab('attack', 'Attack log', 0),
+    ]),
+  ]);
+  if (state.raids.missing) {
+    body.append(emptyState({ title: 'Raids need one database step', body: 'Run sql/2026-11-kindlekeep-attacks.sql in the Supabase SQL editor, then reload this page.' }));
+  } else if (!state.raids.loaded) {
+    body.append(skeletonList(3));
+  } else {
+    const rows = state.raids[view];
+    if (!rows.length) {
+      body.append(view === 'defense'
+        ? emptyState({ title: 'No one has raided you yet', body: 'When someone does, it shows here with a replay, so you can see how they got in.' })
+        : emptyState({ title: 'You haven’t raided anyone yet', body: 'Scout a keep and send in your heroes.', actionLabel: 'Attack', onAction: () => onTab('attack') }));
+    } else {
+      body.append(el('ul', { class: 'raid-log' }, rows.map((r) => {
+        const who = profileOf(view === 'defense' ? r.attacker : r.defender);
+        const fresh = view === 'defense' && !r.defender_seen_at;
+        return el('li', { class: `raid-log__row${fresh ? ' is-new' : ''}` }, [
+          who ? avatarFor(who) : el('span', { class: 'avatar avatar--sm', 'aria-hidden': 'true', text: '?' }),
+          el('div', { class: 'raid-log__text' }, [
+            el('span', { class: 'raid-log__line', text: logLine(r, view) }),
+            el('span', { class: 'raid-log__meta' }, [
+              el('span', { class: 'raid-log__stars', 'aria-hidden': 'true', text: '★'.repeat(r.stars) + '☆'.repeat(3 - r.stars) }),
+              ` ${ago(r.created_at)}`,
+              fresh ? el('span', { class: 'raid-log__new', text: ' · new' }) : null,
+            ]),
+          ]),
+          el('button', { class: 'btn btn--sm btn--secondary', type: 'button', text: 'Watch replay', onclick: (e) => watchReplay(r, e.currentTarget) }),
+        ]);
+      })));
+    }
+  }
+  refs.sheet.append(sheetHead('Log', 'Every raid, both ways. Replays show exactly how it went.'), body);
+}
+
+let marking = false;
+async function markSeen() {
+  if (marking || state.logView !== 'defense' || !state.raids.unseen) return;
+  marking = true;
+  try {
+    await call('game_mark_defenses_seen', { p_profile: state.profile.id }, 'Couldn’t mark the raids as seen.');
+    state.raids.unseen = 0;   // the rows keep their "new" until the log next loads
+    renderTabs();
+    if (state.sheet === 'log') renderSheet();
+  } catch (error) {
+    toast(error.message, { type: 'error' });
+  } finally {
+    marking = false;
+  }
+}
+
+async function watchReplay(row, button) {
+  setBusy(button, true, 'Loading…');
+  try {
+    const [full] = await read(supabase.from('game_attacks').select('*').eq('id', row.id), 'Couldn’t load that replay.');
+    setBusy(button, false);
+    if (!full) throw new KeepError('That raid isn’t there any more.');
+    scene.suspend(true);
+    const mine = full.defender === state.profile.id;
+    const line = mine
+      ? `${nameOf(full.attacker)} raided you`
+      : full.attacker === state.profile.id ? `You raided ${nameOf(full.defender)}` : `${nameOf(full.attacker)} raided ${nameOf(full.defender)}`;
+    state.raid = openRaid({
+      mode: 'replay',
+      attack: full,
+      P,
+      title: `Replay · ${line}`,
+      subtitle: `${plural(full.stars, 'star')}, ${full.destruction}%, ${formatNumber(full.gold_stolen)} gold`,
+      defs: state.types,
+      levels: state.levels,
+      flag: profileOf(full.defender)?.avatar_color ?? null,
+      inert: refs.keep,
+      onClose() { state.raid = null; scene.suspend(false); },
+    });
+  } catch (error) {
+    setBusy(button, false);
+    toast(error.message, { type: 'error' });
+  }
 }
 
 /* ============================================================= placing == */
@@ -876,7 +1261,7 @@ export async function initKeepPage() {
   window.matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', repaint);
 
   document.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape' || refs.heroModal.open) return;
+    if (e.key !== 'Escape' || refs.heroModal.open || state.raid) return;
     if (state.placing) cancelPlacing();
     else if (state.sheet) closeSheet();
     else if (state.scouting) { stopScouting(); renderTabs(); }
@@ -884,7 +1269,7 @@ export async function initKeepPage() {
 
   setInterval(tick, 1000);
   document.addEventListener('visibilitychange', async () => {
-    if (document.visibilityState !== 'visible' || state.scouting) return;
+    if (document.visibilityState !== 'visible' || state.scouting || state.raid) return;
     // Builds finish while the app is closed; settle them and re-read.
     try {
       state.wallet = await call('game_open', { p_profile: profile.id, p_timezone: deviceTimezone() }, `Couldn’t refresh ${GAME_NAME}.`);
@@ -897,7 +1282,10 @@ export async function initKeepPage() {
     } catch (error) {
       toast(error.message, { type: 'error' });
     }
+    refreshRaids({ announce: true });
   });
+
+  refreshRaids({ announce: true });
 
   // First visit: open the Build list so there's an obvious first move.
   if (state.buildings.length === 1) {

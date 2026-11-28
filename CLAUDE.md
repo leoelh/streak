@@ -18,7 +18,7 @@ One shared app, several **profiles**. A profile is a person (starts with two, mo
 3. **Planner** — a week at a glance, and each day split into hours with timed events
 4. **Finances** — income and expenses by category, monthly view
 5. **Trading** — trade journal with structured fields and performance charts
-6. **Games** — tic-tac-toe and Connect 4 against each other, a move at a time; spear fishing and archery for high scores; a daily challenge with the same round for everyone; and **Kindlekeep**, a base-building strategy game paid for in gold earned by ticking habits and finishing tasks
+6. **Games** — tic-tac-toe and Connect 4 against each other, a move at a time; spear fishing and archery for high scores; a daily challenge with the same round for everyone; and **Kindlekeep**, a base-building strategy game paid for in gold earned by ticking habits and finishing tasks, where the profiles raid each other's keeps
 
 ---
 
@@ -79,10 +79,13 @@ One shared app, several **profiles**. A profile is a person (starts with two, mo
 │   ├── plans.js
 │   ├── wellbeing.js
 │   ├── games.js            # Game cards, daily challenge, canvas games, turn-based boards
-│   ├── keep.js             # Kindlekeep page: HUD, sheets, build/upgrade/move, heroes, scout
+│   ├── keep.js             # Kindlekeep page: HUD, sheets, build/upgrade/move, heroes, attack, log
 │   ├── keep-scene.js       # Kindlekeep's base on canvas: camera, gestures, render loop
 │   ├── keep-art.js         # Kindlekeep drawings: characters, buildings, ground (tokens only)
-│   ├── keep-data.js        # Kindlekeep catalogue: characters, stats, timing rules
+│   ├── keep-data.js        # Kindlekeep catalogue: characters, building blurbs, timing rules
+│   ├── keep-balance.js     # Kindlekeep BALANCE: every troop, defence, energy and loot number
+│   ├── keep-sim.js         # Kindlekeep's battle: deterministic, no DOM (raids, replays, tests)
+│   ├── keep-battle.js      # Kindlekeep raid screen: hand, energy, drawing, results, replays
 │   ├── accounts.js
 │   ├── finances.js
 │   ├── trading.js
@@ -241,7 +244,9 @@ game_matches (
 -- policy, no write policy. All writes go through the security definer
 -- functions in sql/2026-11-kindlekeep.sql (game_open, game_claim_habit,
 -- game_claim_task, game_build, game_upgrade, game_move, game_collect,
--- game_finish_now, game_upgrade_character).
+-- game_finish_now, game_upgrade_character) and
+-- sql/2026-11-kindlekeep-attacks.sql (game_attack_start, game_attack_finish,
+-- game_mark_defenses_seen).
 game_profiles (
   profile_id uuid pk references profiles(id) on delete cascade,
   gold int check (gold >= 0), gems int, trophies int,
@@ -253,7 +258,8 @@ game_profiles (
 -- The balance, as data (re-running the migration upserts it).
 game_building_types (type pk, name, width, height, max_level, sort)
 game_building_levels (type, level, cost, build_seconds, town_hall,
-  hitpoints, damage, range, gold_per_hour, capacity, pk (type, level))
+  hitpoints, damage, range,   -- unused since round 2: combat numbers are BALANCE.buildings
+  gold_per_hour, capacity, pk (type, level))
 game_building_limits (type, town_hall, max_count, pk (type, town_hall))
 game_character_types (key pk, rarity, sort)
 game_character_levels (rarity, level, pieces, gold, pk (rarity, level))
@@ -280,6 +286,30 @@ game_rewards (
   gold int, gems int, contents jsonb, created_at,
   unique (profile_id, source, source_id, date)
 )
+
+-- game_battle_rules: one row (id = 1), the raid numbers the server checks,
+-- mirrored from BALANCE in js/keep-balance.js (energy in thousandths).
+game_battle_rules (id int pk check (id = 1), rules jsonb, updated_at)
+
+-- game_attacks: one row per raid, written only by game_attack_start and
+-- game_attack_finish. Field tiles: the 20×20 plot sits at (3, 3) inside a
+-- 26×26 field; the 3-tile band round it is where troops drop.
+game_attacks (
+  id uuid pk, attacker uuid, defender uuid,    -- profiles; attacker <> defender
+  status text check (status in ('active','finished','abandoned')),
+  seed int, sim_version int,                   -- the battle's seed; BALANCE.version it ran under
+  layout jsonb,       -- defender's finished buildings at the start: id, type, level, x, y, w, h, stock
+  deck jsonb,         -- [{ key, level }] in cycle order
+  deploys jsonb,      -- [{ card, x, y, tick }], x and y in field tiles to 0.1
+  destroyed jsonb,    -- ids of the buildings that fell (walls included, traps not)
+  ticks int,          -- how long it lasted (20 a second): a replay stops there, so a retreat replays exactly
+  stars int, destruction int, town_hall_destroyed boolean,
+  defender_gold int, loot_available int,        -- at the start
+  gold_stolen int, vault_stolen int, mine_stolen int,
+  trophies_delta int, revenge_of uuid,          -- round 3, unused yet
+  defender_seen_at timestamptz,                 -- null = the defence log's red dot
+  created_at, finished_at
+)
 ```
 
 **RLS is mandatory on every table**, and the policy is the same one everywhere:
@@ -289,7 +319,7 @@ game_rewards (
 
 One policy per table, `for all`, `to authenticated`, `using (true) with check (true)`. RLS is doing one job here: keeping the anon key from reading the database. It is not a per-profile boundary, because there isn't one.
 
-**The one exception is the Kindlekeep tables (`game_profiles`, `game_buildings`, `game_characters`, `game_rewards` and the catalogue):** a single `for select to authenticated using (true)` policy and no write policy, so the app can read them but only the game's `security definer` functions can change them. That's what stops a client from writing gold to itself. Those functions are granted to `authenticated` only; the `game__*` helpers are granted to no one.
+**The one exception is the Kindlekeep tables (`game_profiles`, `game_buildings`, `game_characters`, `game_rewards`, `game_attacks`, `game_battle_rules` and the catalogue):** a single `for select to authenticated using (true)` policy and no write policy, so the app can read them but only the game's `security definer` functions can change them. That's what stops a client from writing gold to itself. Those functions are granted to `authenticated` only; the `game__*` helpers are granted to no one.
 
 Storage follows the same rule: the `task-audio` bucket is private (5 MB per file, audio types only) with one `for all to authenticated` policy on `storage.objects` scoped by `bucket_id = 'task-audio'`.
 
@@ -392,7 +422,7 @@ A grid of four game cards, the daily challenge, and the matches in progress, wit
 - **High scores**: a new personal best, a first score, or beating everyone's best (on a daily round, everyone's score today) gets confetti in the game colours and a fanfare. `fireConfetti` lives in `ui.js`, shared with Habits.
 
 ### Kindlekeep (`keep.html`, inside Games)
-A base-building strategy game paid for by real life, played between the profiles. Round 1 (built) is the economy, the rewards, the heroes and the base. Round 2 adds raids (Clash Royale-style troop cards with an energy bar against bases that defend themselves); round 3 adds revenge, shields, chat notifications and trophies. The name is always **Kindlekeep**. It opens from the big card at the top of the Games page; the Games tab stays current while you're in it.
+A base-building strategy game paid for by real life, played between the profiles. Round 1 (built) is the economy, the rewards, the heroes and the base. Round 2 (built) is raids: Clash Royale-style troop cards with an energy bar, against bases that defend themselves. Round 3 adds revenge, shields, chat notifications and trophies. The name is always **Kindlekeep**. It opens from the big card at the top of the Games page; the Games tab stays current while you're in it.
 
 **The rule that matters most: gold only moves through Postgres functions.** Every game table can be read by anyone signed in and written by no one: there is a `for select` policy and no write policy at all. Every change is a `security definer` function in `sql/2026-11-kindlekeep.sql` that checks the rules first. The client never sends an amount. It asks, and shows what came back.
 
@@ -405,7 +435,7 @@ A base-building strategy game paid for by real life, played between the profiles
 - **On screen:** a "+50 gold" pill (with the SVG coin; the 🪙 emoji is an empty box on older systems), and 4–10 coins that arc from the button you pressed into the **gold counter in the top bar**. The counter counts up as the first coin lands. Chests then open on the **chest screen**: it drops in, wobbles until tapped, shakes, bursts open (the lid flies, rays, sparks, confetti for a new hero), and lays out the gold, gems and cards one by one. Collect closes it. One reward plays at a time; a fast second tick queues behind the first. If the migration hasn't been run, claims are silent.
 - **The gold counter** (`js/gold.js`) is on every page's top bar and links to Kindlekeep. It listens for the `kindlekeep:wallet` event, which anything that changes gold dispatches.
 
-**Characters** (`js/keep-data.js`): ten originals, each with a role, a rarity, and stats (health, damage, hit speed, speed and range in tiles, energy cost, targets, flying):
+**Characters** (`js/keep-data.js`): ten originals, each with a role and a rarity. Their raid stats (health, damage, hit speed, speed and range in tiles, energy cost, targets, flying) are `BALANCE.troops` in `js/keep-balance.js`, which `statsAt` reads:
 - common: Ember Knight, Reed Archer, Kite Scout
 - rare: Quickblade, Fizzbomb, Lantern Mender
 - epic: Boulder Giant, Storm Wizard, Oakhorn Ram
@@ -415,7 +445,7 @@ Health and damage grow 10% a level, up to level 5. Leveling costs pieces plus go
 
 **The base** (`js/keep-scene.js`, drawing in `js/keep-art.js`): a 20 × 20 grid in a gently tilted top-down view. Each building is a stack of rounded boxes with a lit top and a shaded front, plus a soft shadow (a pre-blurred sprite, not `shadowBlur` every frame). The backing store is drawn at `devicePixelRatio`.
 - **Buildings:** town hall (4 × 4, its level caps every other building's, stores gold, flies the owner's colour), gold mine, vault, archer tower, cannon, mage tower (from town hall 3), walls (instant, joined to their neighbours), spike trap (from town hall 2, hidden from anyone scouting).
-- **The numbers live in the database:** costs, build times, town-hall requirements, health, damage, range, mine rates and capacities in `game_building_levels`; counts per town hall in `game_building_limits`. The client reads the same rows, so it never shows a number the server would refuse. Re-running the migration upserts them, which is how to rebalance.
+- **The economy's numbers live in the database:** costs, build times, town-hall requirements, mine rates and capacities in `game_building_levels`; counts per town hall in `game_building_limits`. The client reads the same rows, so it never shows a number the server would refuse. Re-running the migration upserts them, which is how to rebalance. **Combat numbers** (health, damage, range) are `BALANCE.buildings`, and the building sheets show those; the old `hitpoints`/`damage`/`range` columns are no longer read.
 - **Building:** two builders, so at most two timed builds or upgrades at once. A new building is a construction site until it's done. Countdowns show over the building and in its sheet. Finished builds settle lazily: `game__settle` runs at the start of every game function, and the client applies the same rule (`levelNow`) in between. "Finish now" costs one gem per started ten minutes.
 - **Gold mines** fill at their hourly rate up to their own capacity. Tap one to collect. Collecting stops at storage (the town hall's store plus finished vaults), and what doesn't fit stays in the mine. Rewards ignore storage: real life always pays in full.
 - **Gestures**, all inside the canvas (`touch-action: none`):
@@ -425,17 +455,45 @@ Health and damage grow 10% a level, up to level 5. Leveling costs pieces plus go
   - Build → a building appears at the nearest clear spot; drag it, then "Build here" or Cancel
   - only the pointer type that started a gesture can move it
 - **Camera:** on a phone it opens zoomed in, about 11 tiles across; on a wide screen the whole plot fits. Selecting a building only glides the camera (ease in-out, 320ms) if the sheet would cover the building, so it never jumps out from under the finger.
-- **Scout** shows the other profile's keep read-only, traps hidden, with a "Back to mine" banner. A profile's keep is created the first time it opens Kindlekeep or earns a reward: town hall 1 at the centre, 500 gold, 20 gems, Knight and Archer.
+- **Scouting** (the first step of Attack) shows the other profile's keep read-only, traps hidden, with a "Back to mine" banner. A profile's keep is created the first time it opens Kindlekeep or earns a reward: town hall 1 at the centre, 500 gold, 20 gems, Knight and Archer.
 
 **The page** is a full-screen game, not a scrolling page:
 - no top bar; its own HUD (back to Games, title, gold against storage, gems, free builders)
-- a bottom tab bar (Keep, Build, Heroes, Scout), and bottom sheets that scroll inside themselves
+- a bottom tab bar (Keep, Build, Heroes, Attack, Log), and bottom sheets that scroll inside themselves
 - no page scroll or zoom: the page's own pinch is blocked with `gesturestart`
 - safe areas on every edge; toasts drop in under the HUD so they never cover the tabs
 - both themes, and a theme switch repaints the canvas live
 - the first visit opens the Build list with a welcome line
 
-**Building on it (rounds 2 and 3):** don't fork the scene. Mount `createBaseScene` with a new mode (`'attack'`) and draw troops and shots through its `afterDraw` hook. Building hit points, damage and range are already in `game_building_levels`, and troop stats are in `CHARACTERS`. `game_profiles` already has `trophies` and `shield_until`. Raids need their own table (attacker, defender, result, gold taken) and a function that moves the stolen gold, following the same rule as everything here: decided and written by the server.
+### Kindlekeep raids (round 2)
+
+**Starting a raid.** Attack → pick the profile to raid (with one other profile it goes straight to theirs) → their keep in scout view, with a bar under it: up to how much gold there is to take (the server's loot rule, worked out ahead for show), the gold in their vault, and raids left today → **Pick troops**: up to 8 of your heroes, in the order they'll come round (the first four start in hand; the last deck is remembered on the device, a convenience only) → "Raid aya".
+- Before anything is spent, the app reads `game_battle_rules` and compares it with its own `BALANCE` (`rulesMatch`). If they differ it asks for a reload, so a stale page never wastes a raid.
+- `game_attack_start(attacker, defender, deck)` refuses your own keep, a keep that doesn't exist, heroes you don't own, a repeated hero or a deck outside 1–8; **3 raids a day** per attacker (their own day, by `game_profiles.timezone`; abandoned raids count); and **one raider at a time**: it locks the defender's `game_profiles` row and refuses while someone else's raid on them is active (younger than `attack_minutes`). It abandons your own unfinished raid, settles finished builds, snapshots the defender's finished buildings (construction sites aren't in it) with each mine's waiting gold, and picks the seed. The client never picks the seed or the layout.
+
+**The battle** (`js/keep-sim.js`, pure logic, no DOM). Deterministic, so the same seed, layout, deck and drops always give the same battle: fixed 20 ticks a second; one seeded mulberry32; only + − × ÷ and `Math.sqrt` (engines may round sin/cos/pow differently); energy in whole thousandths as on the server; every list walked in a fixed order. **Keep it that way when changing it.**
+- **2:30.** Energy starts at 5 of 10 and refills 0.34 a second. Four cards in hand plus the next one; a played card goes to the back of the queue. The hand keeps its slots: the new card lands where the played one was.
+- **Dropping troops:** drag a card onto the band around the keep (3 tiles wide, outside the plot), or tap a card and then the map. The band brightens while a card is picked, a drop inside the keep is refused with a reason, and the preview is green or red. Keyboard: 1–4 picks a card, the arrows aim, Enter drops, Escape puts it back.
+- **Troops act by role** (`targets`): whatever is nearest, defences first (giant, golem, quickblade), walls first (ram, ×3 against walls), or allies (the mender heals everyone in range and floats, so traps miss her). The scout flies over walls. Fizzbomb and the wizard splash. The golem breaks into two mosslings. Ground troops path with **A\*** on the tile grid: a step costs 10 (14 diagonally), stepping into a wall costs `wallPathCost` more and into a building `buildingPathCost`, so they walk round when that's cheaper and break through when it isn't, hitting whatever blocks the next tile.
+- **Defences shoot by themselves:** the archer tower (one target, long range, ground and air), the cannon (hits hard, ground only), the mage tower (splash, ground and air). Traps are invisible until a troop on foot steps near one, then hurt everything on foot around it. Tap a defence to see its range.
+- **It ends** when time runs out, when you retreat (it asks first, and says leaving still uses a raid), or when every countable building is down. **Stars:** one at 50% destroyed, one for the town hall, one at 100%, shown live at the top with the %. Walls and traps don't count toward the %.
+- **Drawing** (`js/keep-battle.js`): the same `createBaseScene`, in `'attack'` mode (the whole field in view, rubble for what fell, a hit flash, traps only once revealed), with troops, shots and effects painted through `afterDraw`. The sim steps at 20 Hz inside the scene's frame and troops are interpolated between ticks, so it's smooth at 60 or 120 Hz. Health bars, damage numbers, explosions, debris, screen shake on big hits; reduced motion drops the shake and the debris. Effects use `Math.random`; the battle never does. The keep page's own scene is suspended underneath. The app going to the background pauses the raid (the 10-minute limit still runs).
+
+**Loot, decided by the server.** `game_attack_finish(attacker, attack, deploys, destroyed, ticks)` replays the energy and the hand drop by drop (each card was in hand, affordable, dropped inside the band, ticks in order and no later than the battle's end), checks the destroyed ids against the snapshot (and that nothing fell without troops), then works out destruction, stars and loot itself:
+- the vault share: `floor(defender's gold at the start × 20% × destruction%)`, never taking the defender below **200 gold**;
+- plus **half of what was waiting in each gold mine destroyed**, at most what's still in it (the mine's clock winds forward, so it really empties).
+- A raid sent more than 10 minutes after it started is abandoned: nothing moves, and it still counts toward the day.
+- The results screen shows the server's numbers: stars dropping in, % destroyed, gold stolen counting up with coins, the time, and the troops used, with "Watch replay" and "Back to my keep". If saving fails, the raid stays on screen with "Try again".
+- **Cheat-proof enough:** Postgres can't re-run the JavaScript battle, so a forged record could claim more destruction than its troops managed. What it can't do is take more than 20% of the vault, raid more than 3 times a day, drop the defender below 200, spend energy it didn't have, or invent buildings. And the defender can watch the replay.
+
+**Defence log and replays** (the Log tab): a Defence log and an Attack log, newest first ("aya raided you — 2 stars, 63%, stole 340 gold"; "You raided aya — 1 star, 54%, took 210 gold"). The tab has a red dot while finished raids on you have `defender_seen_at` null; opening the Defence log calls `game_mark_defenses_seen`. Opening Kindlekeep with new raids on you also says so in a toast. **Watch replay** fetches the row and re-runs it (`createReplay`: seed + layout + deck + drops, stopping at `ticks`), at 1× or 2×, with each drop marked on the timeline and named on the field. A replay recorded under another `BALANCE.version` says it may not match.
+
+**The balance** is `BALANCE` in `js/keep-balance.js`, one object: the battle (ticks, length, energy start, max and rate, hand and deck size, plot and band, path costs), loot (vault %, mine %, floor, raids a day, minutes to finish), every troop (energy, how many a card drops, health, damage, hit speed, speed, range, targets, projectile, splash, wall multiplier, flying/floats, what it leaves on death) and every building by level (health; damage, fire rate, range, splash, air/ground for defences; damage, trigger and radius for traps). Health and damage grow 10% a hero level. The battle, replays, the Heroes screen and the building sheets all read it.
+- **The server mirrors part of it** in `game_battle_rules` (energy costs, battle length, energy, hand, band, loot rules). Change both together: edit `BALANCE`, edit the row in `sql/2026-11-kindlekeep-attacks.sql`, re-run that file.
+- **Bump `BALANCE.version`** (and `"version"` in the row) whenever a change would make an old replay play out differently.
+- **Tested** with scripted attackers in Chrome's V8 (the engine Node uses): careless raids on a well-built town hall 3 keep get 0 stars and 9–27% (one corner case: 2 stars, 54%); smart waves (tank first, wall breaker beside it, damage and healer behind) with level-2 heroes get 2 stars, 63–81%, town hall included; a weak town hall 1 keep falls to anything; a replay always matches the raid.
+
+**Round 3 is ready for:** `game_attacks.trophies_delta`, `revenge_of` and `defender_seen_at`, and `game_profiles.trophies` and `shield_until`. Revenge is a raid started with `revenge_of`; a shield is one more check in `game_attack_start`; chat notifications go through `messages`, like the board games' lines.
 
 ### Settings
 - **Profiles** — add, rename, recolor, remove.
@@ -508,7 +566,8 @@ Quality floor, not negotiable: responsive to mobile, visible keyboard focus, `pr
 
 - Ask before adding a dependency. The answer is usually no.
 - Every Supabase call wrapped in try/catch, every failure surfaced as a toast — never a silent no-op or a bare `console.error`.
-- Kindlekeep gold, gems, buildings, heroes and rewards change only through the `game_*` Postgres functions. Never add a write policy to a game table, and never compute a payout in JS.
+- Kindlekeep gold, gems, buildings, heroes, rewards and raids change only through the `game_*` Postgres functions. Never add a write policy to a game table, and never compute a payout in JS (the raid bar's "up to" is a preview; the server decides).
+- Kindlekeep combat numbers live only in `BALANCE` (`js/keep-balance.js`). The raid rules the server checks are mirrored in `game_battle_rules`: change both together, and bump `BALANCE.version` when old replays would change. `keep-sim.js` stays deterministic: no `Math.random`, no trigonometry, no frame-time maths.
 - Every list has a defined empty state and loading state before it ships.
 - Currency: **one currency per section, fixed.** Trading is entered and stored in **USD**; finances in **MAD**. Neither form offers a choice, and nothing is converted on save. The top-bar toggle (Auto / MAD / USD) is display only — it converts on the fly and must never write to the database; "Auto" is the default and shows each section in its own currency. Every page calls `useCurrency('trading' | 'finances')` once, then formats through the `ui.js` helpers (`formatMoney`, `formatSignedMoney`, `compactMoney`, `compactNumber`), never a bare `Intl.NumberFormat`. The single stored rate means **MAD per 1 USD**.
 - Dates: ISO `YYYY-MM-DD` in the database, localized on display.

@@ -1,0 +1,1213 @@
+/**
+ * Kindlekeep's raid screen: the live battle, and the replay of a saved one.
+ *
+ * The battle itself is keep-sim.js, stepped at its fixed 20 ticks a second;
+ * this file only draws it (at the screen's own rate, interpolating troops
+ * between ticks) and turns fingers into card drops. It mounts the same base
+ * scene as the keep page, in 'attack' mode, and paints troops, shots and
+ * effects through the scene's afterDraw hook.
+ *
+ * Nothing here decides a result. A live raid ends by handing its record
+ * (the drops, what fell, how long it lasted) to `finish`, which calls the
+ * server; the results screen shows what the server answered.
+ *
+ * Randomness for looks only (sparks, shake) uses Math.random. The battle's
+ * own randomness is the sim's seeded generator, so a replay is exact.
+ */
+
+import { el, clear, prefersReducedMotion, fireConfetti, countUp } from './ui.js?v=51';
+import { COIN_SVG } from './gold.js?v=51';
+import { BALANCE, DEFENSES, buildingAt } from './keep-balance.js?v=51';
+import { createBattle, createReplay, inDeployZone, roundPos } from './keep-sim.js?v=51';
+import { createBaseScene } from './keep-scene.js?v=51';
+import { TILE, TILT, HEIGHTS, drawCharacter, characterCanvas, rgba, mix, readKeepPalette } from './keep-art.js?v=51';
+import { characterInfo, formatNumber } from './keep-data.js?v=51';
+
+/** How tall each troop is drawn, in world pixels (a tile is 32 across). */
+const SIZE = {
+  knight: 48, archer: 44, scout: 44, rogue: 44, bomber: 46, healer: 46,
+  giant: 64, wizard: 48, ram: 52, golem: 72, mossling: 36,
+};
+const ART = { mossling: 'golem' };
+const TAU = Math.PI * 2;
+
+const STAR_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.6l2.85 6.05 6.6.78-4.88 4.53 1.3 6.53L12 17.24l-5.87 3.25 1.3-6.53L2.55 9.43l6.6-.78z"/></svg>';
+const PLAY_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z"/></svg>';
+const PAUSE_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg>';
+
+/** "Boulder Giant" → "Giant": four cards have to fit across a phone. */
+export const shortName = (key) => (characterInfo(key)?.name ?? key).split(' ').pop();
+
+const clock2 = (seconds) => {
+  const s = Math.max(0, Math.ceil(seconds));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+};
+
+function svg(markup, className) {
+  const span = el('span', { class: className, 'aria-hidden': 'true' });
+  span.innerHTML = markup;
+  return span;
+}
+
+/**
+ * Opens the raid layer over the page.
+ *
+ * opts:
+ *   mode         'live' | 'replay'
+ *   attack       the game_attacks row (layout, deck, seed; deploys and ticks for a replay)
+ *   title, subtitle
+ *   defs, levels, flag   for drawing the defender's buildings
+ *   finish({ deploys, destroyed, ticks }) -> { attack, wallet } | { abandoned: true }   (live)
+ *   onClose()    when the layer closes for good
+ *   inert        the page element to make inert while the raid is up
+ */
+export function openRaid(opts) {
+  const live = opts.mode === 'live';
+  const attack = opts.attack;
+  const reduced = prefersReducedMotion();
+  const battle = live
+    ? createBattle({ layout: attack.layout, seed: attack.seed, deck: attack.deck })
+    : createReplay({ layout: attack.layout, seed: attack.seed, deck: attack.deck, deploys: attack.deploys ?? [] });
+  const R = battle.rules;
+  const M = battle.margin;
+  const F = battle.field;
+  const PLOT = R.plot;
+  const tps = R.ticks_per_second;
+  const S = battle.state;
+  const byId = new Map(battle.buildings.map((b) => [b.id, b]));
+
+  // A replay stops where the raid stopped: a retreat leaves only its length.
+  const stopAt = live ? null : attack.ticks > 0 ? attack.ticks : (attack.deploys?.length ? null : 0);
+
+  const flash = new Map();       // building id -> 0..1
+  const unitFlash = new Map();   // unit id -> 0..1
+  const born = new Map();        // unit id -> clock when it landed
+  const fx = [];
+  let clock = 0;
+  let last = 0;
+  let acc = 0;
+  let alpha = 0;
+  let speed = 1;
+  let paused = false;
+  let playing = true;            // replay only
+  let phase = 'battle';          // 'battle' | 'ending' | 'results'
+  let selected = null;
+  let drag = null;
+  let aim = null;
+  let keyAim = { x: 1.5, y: F / 2 };
+  let keyAiming = false;
+  let range = null;              // { id, until }
+  let shown = { tick: -1, pct: -1, stars: 0, energy: -1, next: undefined };
+  let closed = false;
+  const opener = document.activeElement;
+
+  /* ============================================================ the DOM == */
+
+  const timerEl = el('b', { class: 'raid-timer num', text: clock2(R.battle_seconds) });
+  const starEls = [0, 1, 2].map(() => svg(STAR_SVG, 'raid-star'));
+  const pctEl = el('b', { class: 'raid-score__pct num', text: '0%' });
+  const scoreEl = el('div', { class: 'raid-score', role: 'status', 'aria-label': 'No stars yet, 0% destroyed' }, [
+    el('span', { class: 'raid-score__stars' }, starEls), pctEl,
+  ]);
+  const leaveBtn = el('button', {
+    class: 'btn btn--sm btn--secondary raid-leave',
+    type: 'button',
+    text: live ? 'Retreat' : 'Close',
+    onclick: () => (live ? askRetreat() : close()),
+  });
+  const hud = el('header', { class: 'raid-hud' }, [
+    leaveBtn,
+    el('div', { class: 'raid-hud__who' }, [
+      el('b', { class: 'raid-hud__title', text: opts.title }),
+      opts.subtitle ? el('span', { class: 'raid-hud__sub', text: opts.subtitle }) : null,
+    ]),
+    el('div', { class: 'raid-hud__clock' }, [el('span', { class: 'raid-hud__label', text: 'Time' }), timerEl]),
+  ]);
+
+  const canvas = el('canvas', {
+    class: 'raid-canvas',
+    tabindex: '0',
+    role: 'img',
+    'aria-label': live
+      ? 'The battlefield. Pick a card, then drop it on the grass around the keep. With a card picked, arrow keys aim and Enter drops it.'
+      : 'The replay of a raid.',
+  });
+  const hint = el('p', {
+    class: 'raid-hint',
+    text: live ? 'Drag a card onto the grass around the keep' : '',
+  });
+  const callout = el('p', { class: 'raid-callout', 'aria-hidden': 'true' });
+  const stage = el('div', { class: 'raid-stage' }, [canvas, scoreEl, hint, callout]);
+  if (!live) {
+    hint.hidden = attack.sim_version === undefined || attack.sim_version === BALANCE.version;
+    hint.textContent = 'Recorded under older rules, so this replay may not match the raid.';
+  }
+
+  const announcer = el('p', { class: 'sr-only', 'aria-live': 'polite' });
+  const say = (text) => { announcer.textContent = text; };
+
+  /* --- the hand (live) --- */
+  const slots = Array.from({ length: R.hand_size }, (_, i) => battle.hand()[i] ?? null);
+  const cardEls = [];
+  const cost = (key) => R.energy[key] ?? 0;
+  const nextEl = el('div', { class: 'raid-next', 'aria-hidden': 'true' }, [el('span', { text: 'Next' })]);
+  const energyFill = el('span', { class: 'raid-energy__fill' });
+  const energyNum = el('b', { class: 'raid-energy__num num', text: String(Math.floor(S.energy / 1000)) });
+  const energyEl = el('div', {
+    class: 'raid-energy',
+    role: 'meter',
+    'aria-label': 'Energy',
+    'aria-valuemin': '0',
+    'aria-valuemax': String(R.energy_max / 1000),
+    'aria-valuenow': String(Math.floor(S.energy / 1000)),
+  }, [energyNum, el('span', { class: 'raid-energy__bar' }, [energyFill, el('i', { class: 'raid-energy__ticks' })])]);
+
+  let dock = null;
+  let playBtn = null;
+  let speedBtn = null;
+  let trackFill = null;
+  if (live) {
+    for (let i = 0; i < slots.length; i += 1) cardEls.push(cardButton(i));
+    dock = el('div', { class: 'raid-dock' }, [
+      el('div', { class: 'raid-hand' }, [nextEl, ...cardEls]),
+      energyEl,
+    ]);
+  } else {
+    playBtn = el('button', { class: 'btn btn--icon raid-play', type: 'button', 'aria-label': 'Pause', onclick: () => setPlaying(!playing) });
+    playBtn.innerHTML = PAUSE_SVG;
+    speedBtn = el('button', {
+      class: 'btn btn--sm btn--secondary raid-speed num',
+      type: 'button',
+      text: '1×',
+      'aria-label': 'Playback speed 1×',
+      onclick: () => {
+        speed = speed === 1 ? 2 : 1;
+        speedBtn.textContent = `${speed}×`;
+        speedBtn.setAttribute('aria-label', `Playback speed ${speed}×`);
+      },
+    });
+    trackFill = el('span', { class: 'raid-track__fill' });
+    const end = stopAt ?? battle.maxTicks;
+    const marks = (attack.deploys ?? []).map((d) => el('i', {
+      class: 'raid-track__mark',
+      style: `left: ${Math.min(100, (100 * d.tick) / Math.max(1, end)).toFixed(2)}%`,
+    }));
+    dock = el('div', { class: 'raid-dock raid-dock--replay' }, [
+      playBtn,
+      el('div', { class: 'raid-track', 'aria-hidden': 'true' }, [trackFill, ...marks]),
+      speedBtn,
+    ]);
+  }
+
+  const ghost = el('div', { class: 'raid-ghost', 'aria-hidden': 'true', hidden: true });
+  const panel = el('div', { class: 'raid-panel', hidden: true, role: 'alertdialog', 'aria-modal': 'true', 'aria-labelledby': 'raid-panel-title' });
+  const results = el('div', { class: 'raid-results', hidden: true, role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'raid-results-title' });
+
+  const root = el('div', {
+    class: `raid raid--${opts.mode}`,
+    role: 'dialog',
+    'aria-modal': 'true',
+    'aria-label': opts.title,
+  }, [hud, stage, dock, ghost, panel, results, announcer]);
+  document.body.append(root);
+  if (opts.inert) opts.inert.inert = true;
+
+  /* =========================================================== the scene == */
+
+  const scene = createBaseScene(canvas, {
+    beforeDraw: frame,
+    busy: () => true,
+    afterDraw: draw,
+    onTap: tap,
+    locked: () => true,
+  });
+  const view = {};
+  scene.setData({
+    buildings: attack.layout,
+    defs: opts.defs,
+    levels: opts.levels,
+    mode: 'attack',
+    margin: M,
+    flag: opts.flag,
+    battle: {
+      // Called for every building every frame: one object, reused.
+      stateOf(id) {
+        const b = byId.get(id);
+        if (!b) return null;
+        view.destroyed = b.destroyed;
+        view.revealed = b.revealed;
+        view.flash = flash.get(id) ?? 0;
+        return view;
+      },
+    },
+  });
+  scene.fit();
+
+  /* ============================================================ the loop == */
+
+  function frame(now) {
+    const dt = last ? Math.min(0.1, (now - last) / 1000) : 0;
+    last = now;
+    clock += dt;
+    const running = phase === 'battle' && !paused && (live || playing);
+    if (running) {
+      acc += dt * speed;
+      let n = 0;
+      while (acc >= battle.dt && !S.over && n < 12) {
+        if (stopAt !== null && S.tick >= stopAt) { battle.retreat(); break; }
+        stepOnce();
+        acc -= battle.dt;
+        n += 1;
+      }
+      if (S.over) { acc = 0; ended(); }
+    }
+    alpha = S.over || !running ? (S.over ? 1 : alpha) : Math.min(1, acc / battle.dt);
+    for (const map of [flash, unitFlash]) {
+      for (const [id, v] of map) {
+        const next = v - dt * 5;
+        if (next <= 0) map.delete(id); else map.set(id, next);
+      }
+    }
+    syncHud();
+  }
+
+  function stepOnce() {
+    for (const p of S.projectiles) { p.ox = p.x; p.oy = p.y; }
+    const events = battle.step();
+    for (const e of events) onEvent(e);
+  }
+
+  /* --- effects from the battle's events --- */
+
+  const wx = (x) => (x - M) * TILE;
+  const wy = (y) => (y - M) * TILE * TILT;
+  const addFx = (o) => {
+    if (fx.length > 280) fx.shift();
+    fx.push({ born: clock, ...o });
+  };
+  const shake = (n) => { if (!reduced) scene.shake(n); };
+
+  function debris(x, y, count, colors, power = 1) {
+    if (reduced) return;
+    for (let i = 0; i < count; i += 1) {
+      const a = Math.random() * TAU;
+      const v = (40 + Math.random() * 70) * power;
+      addFx({
+        type: 'bit', x, y, life: 0.6 + Math.random() * 0.4,
+        vx: Math.cos(a) * v, vy: Math.sin(a) * v * TILT, z: 6, vz: (90 + Math.random() * 110) * power,
+        size: 1.6 + Math.random() * 2.4 * power, color: colors[i % colors.length],
+      });
+    }
+  }
+
+  function smoke(x, y, r, n, P) {
+    for (let i = 0; i < n; i += 1) {
+      addFx({
+        type: 'puff', x: x + (Math.random() - 0.5) * r, y: y + (Math.random() - 0.5) * r * 0.6,
+        r: r * (0.35 + Math.random() * 0.3), life: 0.7 + Math.random() * 0.5, rise: 14 + Math.random() * 14,
+        color: P ? P.ink : null,
+      });
+    }
+  }
+
+  function number(x, y, amount, kind) {
+    addFx({ type: 'text', x: x + (Math.random() - 0.5) * 10, y, text: String(amount), kind, life: 0.8 });
+  }
+
+  function onEvent(e) {
+    const P = palette();
+    switch (e.type) {
+      case 'hitBuilding': {
+        flash.set(e.id, 1);
+        const b = byId.get(e.id);
+        if (e.amount >= 100) number(wx(e.x), wy(e.y) - (HEIGHTS[b?.type] ?? 30) * 0.7, e.amount, 'building');
+        if (e.amount >= 220) shake(2.5);
+        if (!reduced && Math.random() < 0.5) debris(wx(e.x), wy(e.y) - 10, 2, [P.stone, P.gold], 0.5);
+        break;
+      }
+      case 'destroyed': {
+        const x = wx(e.x);
+        const y = wy(e.y);
+        if (e.kind === 'wall') {
+          debris(x, y, 5, [P.stoneDark, P.stone], 0.7);
+          smoke(x, y, 16, 2, P);
+          break;
+        }
+        const big = e.big;
+        addFx({ type: 'ring', x, y, r: (big ? 2.2 : 1.4) * TILE, color: P.gold, width: 5, life: 0.45 });
+        addFx({ type: 'flash', x, y: y - 14, r: (big ? 2 : 1.3) * TILE, life: 0.22 });
+        debris(x, y - 8, big ? 16 : 9, [P.stoneDark, P.woodDark, P.stone, P.gold], big ? 1.3 : 1);
+        smoke(x, y, big ? 46 : 30, big ? 6 : 4, P);
+        if (e.kind === 'townhall') {
+          shake(11);
+          show('Town hall down ★', 'good');
+        } else shake(big ? 6 : 3.5);
+        break;
+      }
+      case 'hitUnit':
+        unitFlash.set(e.id, 1);
+        number(wx(e.x), wy(e.y) - 34, e.amount, 'unit');
+        if (e.amount >= 200) shake(2);
+        break;
+      case 'died':
+        smoke(wx(e.x), wy(e.y) - 10, 18, 3, P);
+        addFx({ type: 'ring', x: wx(e.x), y: wy(e.y), r: 18, color: P.white, width: 2, life: 0.3 });
+        break;
+      case 'shot':
+        if (e.team === 'def' && e.kind === 'ball') {
+          addFx({ type: 'puff', x: wx(e.x), y: wy(e.y) - 18, r: 7, life: 0.4, rise: 10, color: P.white });
+        }
+        break;
+      case 'blast':
+        addFx({
+          type: 'ring', x: wx(e.x), y: wy(e.y), r: e.r * TILE,
+          color: e.team === 'def' ? P.rarityEpic : P.gold, width: 4, life: 0.4, fill: true,
+        });
+        if (e.team === 'atk') shake(1.5);
+        break;
+      case 'trap':
+        addFx({ type: 'ring', x: wx(e.x), y: wy(e.y), r: e.r * TILE, color: P.negative, width: 5, life: 0.5, fill: true });
+        addFx({ type: 'spikes', x: wx(e.x), y: wy(e.y), life: 0.6 });
+        debris(wx(e.x), wy(e.y), 8, [P.steel, P.stoneDark], 1.1);
+        shake(6);
+        show('A trap!', 'bad');
+        break;
+      case 'heal':
+        addFx({ type: 'ring', x: wx(e.x), y: wy(e.y), r: e.r * TILE, color: P.positive, width: 3, life: 0.6, fill: true });
+        break;
+      case 'deployed':
+        if (!e.error) {
+          addFx({ type: 'ring', x: wx(e.x), y: wy(e.y), r: 0.9 * TILE, color: P.white, width: 3, life: 0.4 });
+          addFx({ type: 'label', x: wx(e.x), y: wy(e.y) - 52, text: shortName(e.card), life: 1.3 });
+        }
+        break;
+      default:
+    }
+  }
+
+  /* ============================================================= drawing == */
+
+  let lastP = opts.P ?? readKeepPalette();
+  const palette = () => lastP;
+
+  function draw(c, { t, cam, P }) {
+    lastP = P;
+    const k = 1 / cam.s;   // world pixels per screen pixel
+    const strong = live && phase === 'battle' && Boolean(selected || drag?.moved);
+    drawZone(c, P, strong, k);
+
+    if (range && range.until > clock) drawRange(c, P, k);
+    else range = null;
+
+    // Troops, back to front.
+    for (const u of S.units) if (!born.has(u.id)) born.set(u.id, clock);
+    const units = S.units.map((u) => ({ u, x: u.px + (u.x - u.px) * alpha, y: u.py + (u.y - u.py) * alpha }))
+      .sort((a, b) => a.y - b.y || a.u.id - b.u.id);
+    for (const it of units) drawUnit(c, it, P, t);
+    for (const p of S.projectiles) drawProjectile(c, p, P);
+
+    // Health bars over everything solid.
+    for (const b of battle.buildings) {
+      if (b.destroyed || b.hp >= b.maxHp || b.type === 'trap') continue;
+      const def = opts.defs.get(b.type);
+      const x = wx(b.x) + (def.width * TILE) / 2;
+      const y = wy(b.y) - (HEIGHTS[b.type] ?? 30) + 4;
+      bar(c, x, y, Math.min(46, Math.max(22, def.width * TILE * cam.s * 0.7)) * k, 5 * k, b.hp / b.maxHp, P.negative, P);
+    }
+    for (const { u, x, y } of units) {
+      if (u.hp >= u.maxHp) continue;
+      const size = SIZE[u.key] ?? 38;
+      bar(c, wx(x), wy(y) - size - lift(u, t) - 4, (size > 46 ? 30 : 22) * k, 4 * k, u.hp / u.maxHp, P.positive, P);
+    }
+
+    drawFx(c, P, k);
+    if (live && phase === 'battle') drawAim(c, P, t, k);
+  }
+
+  function bar(c, cx, y, w, h, frac, color, P) {
+    c.fillStyle = rgba(P.ink, 0.6);
+    roundRect(c, cx - w / 2 - 1, y - 1, w + 2, h + 2, (h + 2) / 2);
+    c.fill();
+    c.fillStyle = rgba(color);
+    roundRect(c, cx - w / 2, y, Math.max(h, w * frac), h, h / 2);
+    c.fill();
+  }
+
+  function roundRect(c, x, y, w, h, r) {
+    c.beginPath();
+    c.moveTo(x + r, y);
+    c.arcTo(x + w, y, x + w, y + h, r);
+    c.arcTo(x + w, y + h, x, y + h, r);
+    c.arcTo(x, y + h, x, y, r);
+    c.arcTo(x, y, x + w, y, r);
+    c.closePath();
+  }
+
+  /** The band troops may drop in: brighter while a card is picked, with the keep marked off. */
+  function drawZone(c, P, strong, k) {
+    const T = TILE;
+    const D = TILE * TILT;
+    c.save();
+    c.beginPath();
+    c.rect(-M * T, -M * D, F * T, F * D);
+    c.rect(0, 0, PLOT * T, PLOT * D);
+    c.fillStyle = rgba(strong ? P.accent : P.white, strong ? 0.2 : 0.11);
+    c.fill('evenodd');
+    if (!strong && live && phase === 'battle') {
+      c.setLineDash([6 * k, 6 * k]);
+      c.lineWidth = 1.5 * k;
+      c.strokeStyle = rgba(P.white, 0.45);
+      c.strokeRect(-M * T, -M * D, F * T, F * D);
+    } else if (strong) {
+      c.setLineDash([8 * k, 6 * k]);
+      c.lineDashOffset = -(clock * 30) % (14 * k);
+      c.lineWidth = 2 * k;
+      c.strokeStyle = rgba(P.accent, 0.9);
+      c.strokeRect(-M * T, -M * D, F * T, F * D);
+      c.strokeStyle = rgba(P.negative, 0.6);
+      c.strokeRect(0, 0, PLOT * T, PLOT * D);
+    }
+    c.restore();
+  }
+
+  function drawRange(c, P, k) {
+    const b = byId.get(range.id);
+    if (!b || b.destroyed) { range = null; return; }
+    const reach = buildingAt(b.type, b.level).range + Math.max(b.w, b.h) / 2;
+    const fade = Math.min(1, (range.until - clock) / 0.3);
+    c.save();
+    c.globalAlpha = fade;
+    c.beginPath();
+    c.ellipse(wx(b.cx), wy(b.cy), reach * TILE, reach * TILE * TILT, 0, 0, TAU);
+    c.fillStyle = rgba(P.white, 0.14);
+    c.fill();
+    c.setLineDash([7 * k, 5 * k]);
+    c.lineWidth = 2 * k;
+    c.strokeStyle = rgba(P.white, 0.9);
+    c.stroke();
+    c.restore();
+  }
+
+  function lift(u, t) {
+    if (u.flying) return 22 + Math.sin(t * 3 + u.id) * 2;
+    if (u.floats) return 8 + Math.sin(t * 2.5 + u.id) * 1.5;
+    return 0;
+  }
+
+  function drawUnit(c, { u, x, y }, P, t) {
+    const X = wx(x);
+    const Y = wy(y);
+    const size = SIZE[u.key] ?? 38;
+    const up = lift(u, t);
+    const moving = Math.abs(u.x - u.px) + Math.abs(u.y - u.py) > 0.0005;
+    const bob = moving && !up ? -Math.abs(Math.sin(t * 11 + u.id)) * 2.2 : 0;
+    const lunge = u.attacking && u.hitTicks ? (Math.max(0, u.cooldown / u.hitTicks) ** 3) * 5 * u.facing : 0;
+    const landed = (clock - (born.get(u.id) ?? clock)) / 0.22;
+    const drop = reduced ? 0 : Math.max(0, 1 - landed) ** 2 * 30;
+
+    c.fillStyle = rgba(P.ink, up ? 0.16 : 0.24);
+    c.beginPath();
+    c.ellipse(X, Y, size * (up ? 0.2 : 0.27), size * 0.08, 0, 0, TAU);
+    c.fill();
+
+    const key = ART[u.key] ?? u.key;
+    const paint = () => {
+      c.save();
+      c.translate(X + lunge, Y - up - drop + bob);
+      if (u.facing < 0) c.scale(-1, 1);
+      drawCharacter(c, key, 0, 0, size, P, { t: t + u.id * 0.37, shadow: false });
+      c.restore();
+    };
+    paint();
+    const f = unitFlash.get(u.id);
+    if (f > 0.05) {
+      c.save();
+      c.globalCompositeOperation = 'lighter';
+      c.globalAlpha = f * 0.55;
+      paint();
+      c.restore();
+    }
+  }
+
+  function drawProjectile(c, p, P) {
+    const ox = p.ox ?? p.x;
+    const oy = p.oy ?? p.y;
+    const x = wx(ox + (p.x - ox) * alpha);
+    const y = wy(oy + (p.y - oy) * alpha) - 8;
+    const dx = p.tx - p.x;
+    const dy = (p.ty - p.y) * TILT;
+    const d = Math.sqrt(dx * dx + dy * dy) || 1;
+    if (p.kind === 'arrow') {
+      const ux = dx / d;
+      const uy = dy / d;
+      c.strokeStyle = rgba(P.woodDark);
+      c.lineWidth = 2;
+      c.lineCap = 'round';
+      c.beginPath();
+      c.moveTo(x - ux * 10, y - uy * 10);
+      c.lineTo(x, y);
+      c.stroke();
+      c.fillStyle = rgba(P.steel);
+      c.beginPath();
+      c.arc(x, y, 1.8, 0, TAU);
+      c.fill();
+    } else if (p.kind === 'ball') {
+      c.fillStyle = rgba(P.ink, 0.25);
+      c.beginPath(); c.ellipse(x, y + 10, 4, 1.6, 0, 0, TAU); c.fill();
+      c.fillStyle = rgba(P.ink);
+      c.beginPath(); c.arc(x, y, 4.2, 0, TAU); c.fill();
+      c.fillStyle = rgba(P.white, 0.35);
+      c.beginPath(); c.arc(x - 1.3, y - 1.4, 1.4, 0, TAU); c.fill();
+    } else if (p.kind === 'bomb') {
+      c.fillStyle = rgba(P.ink);
+      c.beginPath(); c.arc(x, y, 4.6, 0, TAU); c.fill();
+      c.fillStyle = rgba(P.gold);
+      c.beginPath(); c.arc(x + 3, y - 4, 1.8 + Math.random(), 0, TAU); c.fill();
+    } else {
+      // orb (mage tower) and spark (wizard): a glowing ball.
+      const color = p.kind === 'orb' ? P.rarityEpic : P.info;
+      c.fillStyle = rgba(color, 0.3);
+      c.beginPath(); c.arc(x, y, 8, 0, TAU); c.fill();
+      c.fillStyle = rgba(mix(color, P.white, 0.4));
+      c.beginPath(); c.arc(x, y, 4, 0, TAU); c.fill();
+    }
+  }
+
+  function drawFx(c, P, k) {
+    for (let i = fx.length - 1; i >= 0; i -= 1) {
+      if (clock - fx[i].born > fx[i].life) fx.splice(i, 1);
+    }
+    for (const f of fx) {
+      const age = clock - f.born;
+      const q = Math.min(1, age / f.life);
+      const out = 1 - (1 - q) ** 3;   // ease out
+      switch (f.type) {
+        case 'ring': {
+          const r = f.r * (0.35 + 0.65 * out);
+          c.save();
+          c.globalAlpha = 1 - q;
+          c.beginPath();
+          c.ellipse(f.x, f.y, r, r * TILT, 0, 0, TAU);
+          if (f.fill) { c.fillStyle = rgba(f.color, 0.22); c.fill(); }
+          c.lineWidth = f.width * (1 - q * 0.5);
+          c.strokeStyle = rgba(f.color);
+          c.stroke();
+          c.restore();
+          break;
+        }
+        case 'flash': {
+          c.save();
+          c.globalAlpha = (1 - q) * 0.9;
+          const g = c.createRadialGradient(f.x, f.y, 0, f.x, f.y, f.r);
+          g.addColorStop(0, rgba(P.white));
+          g.addColorStop(0.4, rgba(P.gold, 0.85));
+          g.addColorStop(1, rgba(P.gold, 0));
+          c.fillStyle = g;
+          c.beginPath(); c.arc(f.x, f.y, f.r, 0, TAU); c.fill();
+          c.restore();
+          break;
+        }
+        case 'bit': {
+          const tt = age;
+          const z = Math.max(0, f.z + f.vz * tt - 260 * tt * tt);
+          c.fillStyle = rgba(f.color, 1 - q * q);
+          c.fillRect(f.x + f.vx * tt - f.size / 2, f.y + f.vy * tt - z - f.size / 2, f.size, f.size);
+          break;
+        }
+        case 'puff': {
+          c.fillStyle = rgba(f.color ? mix(f.color, P.white, 0.55) : P.white, (1 - q) * 0.45);
+          c.beginPath();
+          c.arc(f.x, f.y - f.rise * out, f.r * (0.6 + out * 0.8), 0, TAU);
+          c.fill();
+          break;
+        }
+        case 'spikes': {
+          c.save();
+          c.globalAlpha = 1 - q;
+          c.fillStyle = rgba(P.steel);
+          const up = Math.sin(Math.min(1, q * 3) * Math.PI / 2) * 14;
+          for (let i = -2; i <= 2; i += 1) {
+            c.beginPath();
+            c.moveTo(f.x + i * 7 - 3, f.y + Math.abs(i) * 2);
+            c.lineTo(f.x + i * 7, f.y + Math.abs(i) * 2 - up);
+            c.lineTo(f.x + i * 7 + 3, f.y + Math.abs(i) * 2);
+            c.fill();
+          }
+          c.restore();
+          break;
+        }
+        case 'text': {
+          const size = 12 * k * (q < 0.15 ? 1 + (0.15 - q) * 3 : 1);
+          c.font = `800 ${size}px ${P.mono}`;
+          c.textAlign = 'center';
+          c.textBaseline = 'middle';
+          c.globalAlpha = q < 0.7 ? 1 : 1 - (q - 0.7) / 0.3;
+          const y = f.y - out * 20 * k;
+          c.lineWidth = 3 * k;
+          c.strokeStyle = rgba(P.ink, 0.75);
+          c.strokeText(f.text, f.x, y);
+          c.fillStyle = rgba(f.kind === 'unit' ? mix(P.negative, P.white, 0.25) : P.white);
+          c.fillText(f.text, f.x, y);
+          c.globalAlpha = 1;
+          break;
+        }
+        case 'label': {
+          const size = 11 * k;
+          c.font = `700 ${size}px ${P.font}`;
+          c.textAlign = 'center';
+          c.textBaseline = 'middle';
+          const w = c.measureText(f.text).width + size * 1.4;
+          const y = f.y - out * 10 * k;
+          c.globalAlpha = q < 0.75 ? 1 : 1 - (q - 0.75) / 0.25;
+          c.fillStyle = rgba(P.ink, 0.72);
+          roundRect(c, f.x - w / 2, y - size * 0.85, w, size * 1.7, size * 0.85);
+          c.fill();
+          c.fillStyle = rgba(P.white);
+          c.fillText(f.text, f.x, y + 0.5 * k);
+          c.globalAlpha = 1;
+          break;
+        }
+        default:
+      }
+    }
+  }
+
+  /** Where a dragged or picked card would land: green in the band, red anywhere else. */
+  function drawAim(c, P, t, k) {
+    const at = drag?.moved ? aim : (selected && keyAiming ? keyAim : null);
+    const key = drag?.moved ? drag.key : selected;
+    if (!at || !key) return;
+    const ok = inDeployZone(roundPos(at.x), roundPos(at.y), R);
+    const rich = S.energy >= cost(key);
+    const X = wx(at.x);
+    const Y = wy(at.y);
+    c.save();
+    c.beginPath();
+    c.ellipse(X, Y, 0.7 * TILE, 0.7 * TILE * TILT, 0, 0, TAU);
+    c.fillStyle = rgba(ok ? P.positive : P.negative, 0.28);
+    c.fill();
+    c.lineWidth = 2.5 * k;
+    c.strokeStyle = rgba(ok ? P.positive : P.negative, 0.95);
+    c.stroke();
+    c.globalAlpha = 0.65;
+    drawCharacter(c, ART[key] ?? key, X, Y, SIZE[key] ?? 38, P, { t, shadow: false });
+    c.restore();
+    if (!rich) {
+      const size = 11 * k;
+      c.font = `800 ${size}px ${P.mono}`;
+      c.textAlign = 'center';
+      c.textBaseline = 'middle';
+      c.lineWidth = 3 * k;
+      c.strokeStyle = rgba(P.ink, 0.8);
+      const text = `needs ${cost(key) / 1000}`;
+      c.strokeText(text, X, Y - (SIZE[key] ?? 38) - 8 * k);
+      c.fillStyle = rgba(P.white);
+      c.fillText(text, X, Y - (SIZE[key] ?? 38) - 8 * k);
+    }
+  }
+
+  /* =============================================================== input == */
+
+  function tap(b, _tile, exact) {
+    if (!exact) return;
+    const x = exact.x + M;
+    const y = exact.y + M;
+    if (live && phase === 'battle' && !paused && selected) {
+      tryDeploy(selected, x, y);
+      return;
+    }
+    if (b && DEFENSES.has(b.type) && !byId.get(b.id)?.destroyed) {
+      range = { id: b.id, until: clock + 2.6 };
+      return;
+    }
+    if (live && phase === 'battle' && inDeployZone(x, y, R)) show('Pick a card first');
+  }
+
+  function tryDeploy(key, x, y) {
+    const error = battle.deploy(key, x, y);
+    if (error) {
+      show(error, 'bad');
+      return false;
+    }
+    const P = palette();
+    if (P) {
+      addFx({ type: 'ring', x: wx(x), y: wy(y), r: 0.9 * TILE, color: P.white, width: 3, life: 0.4 });
+      smoke(wx(x), wy(y), 18, 3, P);
+    }
+    navigator.vibrate?.(8);
+    selected = null;
+    keyAiming = false;
+    hint.dataset.gone = 'true';
+    const slot = slots.indexOf(key);
+    syncSlots();
+    renderCards(slot);
+    say(`${characterInfo(key)?.name ?? key} deployed.`);
+    return true;
+  }
+
+  function syncSlots() {
+    const hand = battle.hand();
+    for (let i = 0; i < slots.length; i += 1) if (!hand.includes(slots[i])) slots[i] = null;
+    for (const key of hand) {
+      if (slots.includes(key)) continue;
+      const j = slots.indexOf(null);
+      if (j >= 0) slots[j] = key;
+    }
+  }
+
+  function cardButton(i) {
+    const btn = el('button', { class: 'raid-card', type: 'button', 'aria-pressed': 'false' });
+    btn.addEventListener('pointerdown', (e) => {
+      if (phase !== 'battle' || paused || e.button > 0 || !slots[i]) return;
+      e.preventDefault();
+      drag = { key: slots[i], id: e.pointerId, sx: e.clientX, sy: e.clientY, moved: false };
+      try { btn.setPointerCapture(e.pointerId); } catch { /* already released */ }
+    });
+    btn.addEventListener('pointermove', (e) => {
+      if (!drag || drag.id !== e.pointerId) return;
+      if (!drag.moved && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) > 8) {
+        drag.moved = true;
+        selected = drag.key;
+        keyAiming = false;
+        renderCards();
+        clear(ghost).append(characterCanvas(drag.key, 64, palette()));
+      }
+      if (drag.moved) follow(e.clientX, e.clientY);
+    });
+    btn.addEventListener('pointerup', (e) => {
+      if (!drag || drag.id !== e.pointerId) return;
+      const d = drag;
+      drag = null;
+      ghost.hidden = true;
+      aim = null;
+      if (d.moved) {
+        const tile = scene.toTile(e.clientX, e.clientY);
+        // Let go back over the cards: keep it picked, ready for a tap on the map.
+        if (tile) tryDeploy(d.key, tile.x + M, tile.y + M);
+      } else {
+        selected = selected === d.key ? null : d.key;
+        keyAiming = false;
+        if (selected) show(`Tap the grass to drop the ${shortName(selected).toLowerCase()}`);
+      }
+      renderCards();
+    });
+    btn.addEventListener('pointercancel', () => {
+      drag = null;
+      ghost.hidden = true;
+      aim = null;
+      renderCards();
+    });
+    // Keyboard: Enter or Space picks the card; arrows then aim, Enter drops.
+    btn.addEventListener('click', (e) => {
+      if (e.detail !== 0 || phase !== 'battle' || !slots[i]) return;
+      pick(i);
+    });
+    return btn;
+  }
+
+  function pick(i) {
+    if (!slots[i]) return;
+    selected = slots[i];
+    keyAiming = true;
+    renderCards();
+    canvas.focus({ preventScroll: true });
+    say(`${characterInfo(selected)?.name ?? selected} picked. Arrow keys aim, Enter drops it, Escape puts it back.`);
+  }
+
+  function follow(x, y) {
+    const tile = scene.toTile(x, y);
+    if (tile) {
+      aim = { x: tile.x + M, y: tile.y + M };
+      ghost.hidden = true;
+    } else {
+      aim = null;
+      ghost.hidden = false;
+      ghost.style.transform = `translate(${x - 32}px, ${y - 78}px)`;
+    }
+  }
+
+  function renderCards(dealt = -1) {
+    if (!live) return;
+    cardEls.forEach((btn, i) => {
+      const key = slots[i];
+      if (btn.dataset.key !== (key ?? '')) {
+        btn.dataset.key = key ?? '';
+        clear(btn);
+        if (key) {
+          const info = characterInfo(key);
+          const level = attack.deck.find((d) => d.key === key)?.level ?? 1;
+          btn.append(
+            el('span', { class: 'raid-card__cost num', 'aria-hidden': 'true', text: String(cost(key) / 1000) }),
+            characterCanvas(key, 54, palette()),
+            el('span', { class: 'raid-card__name', text: shortName(key) }),
+            el('span', { class: 'raid-card__level num', 'aria-hidden': 'true', text: `Lv ${level}` }),
+          );
+          btn.setAttribute('aria-label', `${info?.name ?? key}, ${cost(key) / 1000} energy, card ${i + 1}`);
+          btn.disabled = false;
+          if (i === dealt && !reduced) {
+            btn.classList.remove('is-dealt');
+            void btn.offsetWidth;
+            btn.classList.add('is-dealt');
+          }
+        } else {
+          btn.setAttribute('aria-label', 'Empty');
+          btn.disabled = true;
+        }
+      }
+      btn.setAttribute('aria-pressed', String(Boolean(key) && key === selected));
+    });
+    const next = battle.next();
+    if (shown.next !== next) {
+      shown.next = next;
+      clear(nextEl).append(el('span', { text: 'Next' }));
+      if (next) nextEl.append(characterCanvas(next, 30, palette()));
+    }
+  }
+
+  function onKey(e) {
+    if (closed || !root.contains(document.activeElement) && document.activeElement !== document.body) return;
+    if (phase === 'results') return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!live) { close(); return; }
+      if (!panel.hidden) { resume(); return; }
+      if (selected) { selected = null; keyAiming = false; renderCards(); return; }
+      askRetreat();
+      return;
+    }
+    if (!live || phase !== 'battle' || paused) {
+      if (!live && e.key === ' ' && document.activeElement === canvas) { e.preventDefault(); setPlaying(!playing); }
+      return;
+    }
+    if (/^[1-4]$/.test(e.key)) {
+      e.preventDefault();
+      pick(Number(e.key) - 1);
+      return;
+    }
+    if (!selected || !keyAiming || document.activeElement !== canvas) return;
+    const moves = { ArrowLeft: [-0.5, 0], ArrowRight: [0.5, 0], ArrowUp: [0, -0.5], ArrowDown: [0, 0.5] };
+    if (moves[e.key]) {
+      e.preventDefault();
+      e.stopPropagation();
+      keyAim = {
+        x: Math.min(F - 0.2, Math.max(0.2, keyAim.x + moves[e.key][0])),
+        y: Math.min(F - 0.2, Math.max(0.2, keyAim.y + moves[e.key][1])),
+      };
+    } else if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      e.stopPropagation();
+      tryDeploy(selected, keyAim.x, keyAim.y);
+    }
+  }
+  // Capture, so a picked card's arrows aim instead of panning the camera.
+  document.addEventListener('keydown', onKey, true);
+
+  function onVisibility() {
+    if (document.visibilityState !== 'hidden') return;
+    if (live) pause('background');
+    else setPlaying(false);
+  }
+  document.addEventListener('visibilitychange', onVisibility);
+
+  /* ================================================================ HUD == */
+
+  let calloutTimer = 0;
+  function show(text, tone = '') {
+    callout.textContent = text;
+    callout.dataset.tone = tone;
+    callout.classList.remove('is-on');
+    void callout.offsetWidth;
+    callout.classList.add('is-on');
+    clearTimeout(calloutTimer);
+    calloutTimer = setTimeout(() => callout.classList.remove('is-on'), 1800);
+  }
+
+  function syncHud() {
+    if (S.tick !== shown.tick) {
+      shown.tick = S.tick;
+      const end = stopAt ?? battle.maxTicks;
+      timerEl.textContent = clock2((battle.maxTicks - S.tick) / tps);
+      timerEl.classList.toggle('is-low', battle.maxTicks - S.tick <= 10 * tps && !S.over);
+      if (trackFill) trackFill.style.transform = `scaleX(${Math.min(1, S.tick / Math.max(1, end)).toFixed(4)})`;
+    }
+    if (S.destruction !== shown.pct || S.stars !== shown.stars) {
+      pctEl.textContent = `${S.destruction}%`;
+      starEls.forEach((s, i) => s.classList.toggle('is-on', i < S.stars));
+      scoreEl.setAttribute('aria-label', `${S.stars ? `${S.stars} star${S.stars > 1 ? 's' : ''}` : 'No stars yet'}, ${S.destruction}% destroyed`);
+      if (S.stars > shown.stars) {
+        if (S.destruction >= 50 && shown.pct < 50) show('Half the keep is down ★', 'good');
+        if (S.destruction === 100) show('The whole keep is down ★', 'good');
+        say(`${S.stars} star${S.stars > 1 ? 's' : ''}.`);
+      }
+      shown.pct = S.destruction;
+      shown.stars = S.stars;
+    }
+    if (!live) return;
+    const regen = S.over || paused ? 0 : R.energy_regen_per_tick * alpha;
+    const energy = Math.min(R.energy_max, S.energy + regen);
+    if (Math.abs(energy - shown.energy) > 4) {
+      shown.energy = energy;
+      energyFill.style.transform = `scaleX(${(energy / R.energy_max).toFixed(4)})`;
+      const whole = Math.floor(S.energy / 1000);
+      if (energyNum.textContent !== String(whole)) {
+        energyNum.textContent = String(whole);
+        energyEl.setAttribute('aria-valuenow', String(whole));
+      }
+      cardEls.forEach((btn, i) => {
+        const key = slots[i];
+        if (!key) return;
+        const need = cost(key);
+        btn.classList.toggle('is-short', S.energy < need);
+        btn.style.setProperty('--charge', Math.min(1, energy / need).toFixed(3));
+      });
+    }
+  }
+
+  /* ========================================================= pause/leave == */
+
+  function openPanel(title, body, actions) {
+    clear(panel).append(el('div', { class: 'raid-panel__card' }, [
+      el('h2', { class: 'raid-panel__title', id: 'raid-panel-title', text: title }),
+      el('p', { class: 'raid-panel__body', text: body }),
+      el('div', { class: 'raid-panel__actions' }, actions),
+    ]));
+    panel.hidden = false;
+    requestAnimationFrame(() => panel.querySelector('.btn--primary')?.focus());
+  }
+
+  function pause(reason) {
+    if (phase !== 'battle' || (paused && reason === 'background')) return;
+    paused = true;
+    drag = null;
+    ghost.hidden = true;
+    const minutes = BALANCE.loot.attackMinutes;
+    if (reason === 'retreat') {
+      openPanel(
+        S.deploys.length ? 'Retreat now?' : 'Leave this raid?',
+        S.deploys.length
+          ? 'You keep whatever you’ve destroyed so far, and the gold that comes with it.'
+          : `No troops are down yet. Leaving still uses one of today’s ${BALANCE.loot.attacksPerDay} raids.`,
+        [
+          el('button', { class: 'btn btn--secondary', type: 'button', text: 'Keep raiding', onclick: resume }),
+          el('button', { class: 'btn btn--danger', type: 'button', text: 'Retreat', onclick: () => { panel.hidden = true; paused = false; battle.retreat(); ended(); } }),
+        ],
+      );
+    } else {
+      openPanel('Paused', `The raid waits while you’re away. Finish within ${minutes} minutes of starting or it won’t count.`, [
+        el('button', { class: 'btn btn--secondary', type: 'button', text: 'Retreat', onclick: () => pause('retreat') }),
+        el('button', { class: 'btn btn--primary', type: 'button', text: 'Resume', onclick: resume }),
+      ]);
+    }
+  }
+
+  function askRetreat() {
+    if (phase !== 'battle') return;
+    paused = false;
+    pause('retreat');
+  }
+
+  function resume() {
+    paused = false;
+    panel.hidden = true;
+    last = 0;
+    canvas.focus({ preventScroll: true });
+  }
+
+  function setPlaying(on) {
+    if (live || !playBtn) return;
+    playing = on;
+    playBtn.innerHTML = on ? PAUSE_SVG : PLAY_SVG;
+    playBtn.setAttribute('aria-label', on ? 'Pause' : 'Play');
+    last = 0;
+  }
+
+  /* ============================================================= the end == */
+
+  function ended() {
+    if (phase !== 'battle') return;
+    phase = 'ending';
+    selected = null;
+    drag = null;
+    aim = null;
+    ghost.hidden = true;
+    renderCards();
+    root.dataset.over = 'true';
+    const local = battle.result();
+    const words = { time: 'Time’s up', destroyed: 'The keep is flattened', retreat: live ? 'Retreated' : 'The raid ended here' };
+    show(words[local.reason] ?? 'Raid over', local.reason === 'destroyed' ? 'good' : '');
+    const wait = reduced ? 300 : 1200;
+    if (live) setTimeout(() => send(local), wait);
+    else setTimeout(() => replayOver(local), wait);
+  }
+
+  async function send(local) {
+    renderResults({ pending: true, local });
+    try {
+      const out = await opts.finish({ deploys: S.deploys, destroyed: local.destroyed, ticks: local.ticks });
+      if (out?.abandoned) renderResults({ abandoned: true, local });
+      else renderResults({ attack: out.attack, local });
+    } catch (error) {
+      renderResults({ error: error.message, local });
+    }
+  }
+
+  function troopsUsed(deploys) {
+    const counts = new Map();
+    for (const d of deploys) counts.set(d.card, (counts.get(d.card) ?? 0) + 1);
+    if (!counts.size) return el('p', { class: 'raid-results__none', text: 'No troops were sent in.' });
+    return el('ul', { class: 'raid-troops', 'aria-label': 'Troops used' }, [...counts].map(([key, n]) => el('li', { class: 'raid-troop' }, [
+      characterCanvas(key, 40, palette()),
+      el('span', { class: 'raid-troop__name', text: shortName(key) }),
+      el('b', { class: 'num', text: `×${n}` }),
+    ])));
+  }
+
+  function starRow(stars, animate) {
+    return el('div', { class: 'raid-results__stars', 'aria-label': `${stars} of 3 stars` }, [0, 1, 2].map((i) => {
+      const s = svg(STAR_SVG, `raid-bigstar${i < stars ? ' is-on' : ''}${animate ? ' is-new' : ''}`);
+      s.style.setProperty('--i', String(i));
+      return s;
+    }));
+  }
+
+  function coinBurst(host) {
+    if (reduced) return;
+    for (let i = 0; i < 10; i += 1) {
+      const c = el('span', { class: 'raid-coin', 'aria-hidden': 'true' });
+      c.innerHTML = COIN_SVG;
+      c.style.setProperty('--dx', `${Math.round((Math.random() - 0.5) * 160)}px`);
+      c.style.setProperty('--dy', `${Math.round(-40 - Math.random() * 80)}px`);
+      c.style.setProperty('--d', `${(i * 45).toFixed(0)}ms`);
+      host.append(c);
+      setTimeout(() => c.remove(), 1600);
+    }
+  }
+
+  function renderResults(r) {
+    phase = 'results';
+    clear(results);
+    results.hidden = false;
+    const card = el('div', { class: 'raid-results__card' });
+    results.append(card);
+
+    if (r.pending) {
+      card.append(
+        el('h2', { class: 'raid-results__title', id: 'raid-results-title', text: 'Counting the loot…' }),
+        el('p', { class: 'raid-results__sub', text: 'Checking the raid with the keep’s records.' }),
+        el('div', { class: 'raid-results__spinner', 'aria-hidden': 'true' }),
+      );
+      return;
+    }
+    if (r.error || r.abandoned) {
+      card.append(
+        el('h2', { class: 'raid-results__title', id: 'raid-results-title', text: r.abandoned ? 'This raid ran out of time' : 'Couldn’t save the raid' }),
+        el('p', { class: 'raid-results__sub', text: r.abandoned
+          ? `A raid has to finish within ${BALANCE.loot.attackMinutes} minutes of starting, so this one didn’t count and no gold moved. It still used one of today’s raids.`
+          : `${r.error} Your raid is still here: try again to save it and collect the gold.` }),
+        el('div', { class: 'raid-results__actions' }, r.abandoned
+          ? [el('button', { class: 'btn btn--primary btn--lg', type: 'button', text: 'Back to my keep', onclick: () => close() })]
+          : [
+              el('button', { class: 'btn btn--secondary btn--lg', type: 'button', text: 'Leave without saving', onclick: () => close() }),
+              el('button', { class: 'btn btn--primary btn--lg', type: 'button', text: 'Try again', onclick: () => send(r.local) }),
+            ]),
+      );
+      requestAnimationFrame(() => card.querySelector('.btn--primary')?.focus());
+      return;
+    }
+
+    const a = r.attack;
+    const won = a.stars > 0;
+    const gold = el('b', { class: 'raid-results__gold num', text: '0' });
+    const goldBox = el('div', { class: 'raid-results__stat raid-results__stat--gold' }, [
+      el('span', { class: 'raid-results__label', text: 'Gold stolen' }),
+      el('span', { class: 'raid-results__value' }, [svg(COIN_SVG, 'raid-results__coin'), gold]),
+    ]);
+    card.append(
+      el('h2', { class: 'raid-results__title', id: 'raid-results-title', text: won ? 'Raid won' : 'The keep held' }),
+      el('p', { class: 'raid-results__sub', text: opts.subtitle ?? '' }),
+      starRow(a.stars, true),
+      el('div', { class: 'raid-results__stats' }, [
+        el('div', { class: 'raid-results__stat' }, [
+          el('span', { class: 'raid-results__label', text: 'Destroyed' }),
+          el('b', { class: 'raid-results__value num', text: `${a.destruction}%` }),
+        ]),
+        goldBox,
+        el('div', { class: 'raid-results__stat' }, [
+          el('span', { class: 'raid-results__label', text: 'Time' }),
+          el('b', { class: 'raid-results__value num', text: clock2((a.ticks ?? r.local.ticks) / tps) }),
+        ]),
+      ]),
+      el('h3', { class: 'raid-results__h', text: 'Troops used' }),
+      troopsUsed(a.deploys ?? S.deploys),
+      el('div', { class: 'raid-results__actions' }, [
+        el('button', { class: 'btn btn--secondary btn--lg', type: 'button', text: 'Watch replay', onclick: () => watch({ ...attack, ...a }) }),
+        el('button', { class: 'btn btn--primary btn--lg', type: 'button', text: 'Back to my keep', onclick: () => close() }),
+      ]),
+    );
+    say(`${won ? 'Raid won' : 'The keep held'}: ${a.stars} stars, ${a.destruction}% destroyed, ${a.gold_stolen} gold stolen.`);
+    const delay = reduced ? 0 : 520;
+    setTimeout(() => {
+      if (closed) return;
+      countUp(gold, a.gold_stolen, { duration: 900, format: (v) => formatNumber(v) });
+      if (a.gold_stolen > 0) coinBurst(goldBox);
+      if (won) fireConfetti({ host: root, count: 30 + a.stars * 15 });
+    }, delay);
+    requestAnimationFrame(() => card.querySelector('.btn--primary')?.focus());
+  }
+
+  function replayOver(local) {
+    phase = 'results';
+    clear(results);
+    results.hidden = false;
+    const differs = attack.destruction !== undefined && attack.destruction !== local.destruction;
+    results.append(el('div', { class: 'raid-results__card' }, [
+      el('h2', { class: 'raid-results__title', id: 'raid-results-title', text: 'Replay over' }),
+      el('p', { class: 'raid-results__sub', text: opts.subtitle ?? '' }),
+      starRow(attack.stars ?? local.stars, false),
+      el('div', { class: 'raid-results__stats' }, [
+        el('div', { class: 'raid-results__stat' }, [el('span', { class: 'raid-results__label', text: 'Destroyed' }), el('b', { class: 'raid-results__value num', text: `${attack.destruction ?? local.destruction}%` })]),
+        el('div', { class: 'raid-results__stat raid-results__stat--gold' }, [
+          el('span', { class: 'raid-results__label', text: 'Gold stolen' }),
+          el('span', { class: 'raid-results__value' }, [svg(COIN_SVG, 'raid-results__coin'), el('b', { class: 'num', text: formatNumber(attack.gold_stolen ?? 0) })]),
+        ]),
+      ]),
+      differs ? el('p', { class: 'raid-results__note', text: 'This replay played out differently from the raid: it was recorded under other rules.' }) : null,
+      el('h3', { class: 'raid-results__h', text: 'Troops used' }),
+      troopsUsed(attack.deploys ?? []),
+      el('div', { class: 'raid-results__actions' }, [
+        el('button', { class: 'btn btn--secondary btn--lg', type: 'button', text: 'Watch again', onclick: () => watch(attack) }),
+        el('button', { class: 'btn btn--primary btn--lg', type: 'button', text: 'Close', onclick: () => close() }),
+      ]),
+    ]));
+    requestAnimationFrame(() => results.querySelector('.btn--primary')?.focus());
+  }
+
+  function watch(row) {
+    close({ quiet: true });
+    const title = live ? `Replay · ${opts.title}` : opts.title;
+    const subtitle = live
+      ? `${row.stars} star${row.stars === 1 ? '' : 's'}, ${row.destruction}%, ${formatNumber(row.gold_stolen)} gold`
+      : opts.subtitle;
+    openRaid({ ...opts, mode: 'replay', attack: row, title, subtitle });
+  }
+
+  function close({ quiet = false } = {}) {
+    if (closed) return;
+    closed = true;
+    clearTimeout(calloutTimer);
+    document.removeEventListener('keydown', onKey, true);
+    document.removeEventListener('visibilitychange', onVisibility);
+    scene.destroy();
+    root.remove();
+    if (quiet) return;
+    if (opts.inert) opts.inert.inert = false;
+    opts.onClose?.();
+    if (opener && document.contains(opener)) opener.focus?.({ preventScroll: true });
+  }
+
+  renderCards();
+  requestAnimationFrame(() => (live ? cardEls[0] : playBtn)?.focus({ preventScroll: true }));
+
+  return { close, get state() { return S; }, get phase() { return phase; }, battle, scene };
+}

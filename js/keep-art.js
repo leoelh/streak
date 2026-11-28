@@ -12,7 +12,7 @@
  * Shared, so it imports only keep-data.js.
  */
 
-import { characterInfo, RARITIES } from './keep-data.js?v=50';
+import { characterInfo, RARITIES } from './keep-data.js?v=51';
 
 export const TILE = 32;      // world pixels per tile, across
 export const TILT = 0.78;    // how much a tile is squashed going away from you
@@ -703,6 +703,32 @@ function trap(c, f, P, level) {
   c.globalAlpha = 1;
 }
 
+/** What a building leaves when a raid knocks it down: scorched ground and stones. */
+export function drawRubble(c, b, def, P) {
+  const f = footprint(b, def);
+  const { x, y, w, d } = f;
+  if (b.type === 'trap') {
+    ellipse(c, x + w / 2, y + d / 2, w * 0.4, d * 0.4, rgba(P.ink, 0.35));
+    return;
+  }
+  ellipse(c, x + w / 2, y + d / 2, w * 0.48, d * 0.46, rgba(P.ink, 0.28));
+  const stones = b.type === 'wall' ? 3 : 4 + def.width * 2;
+  for (let i = 0; i < stones; i += 1) {
+    // Fixed scatter from the position, so rubble doesn't flicker frame to frame.
+    const a = ((i * 2.399) % 6.283);
+    const r = ((i * 0.37) % 1) * 0.36 + 0.06;
+    const sx = x + w / 2 + Math.cos(a) * w * r;
+    const sy = y + d / 2 + Math.sin(a) * d * r;
+    const size = 2 + ((i * 7) % 5);
+    ellipse(c, sx, sy, size, size * 0.7, rgba(i % 3 ? P.stoneDark : P.rock));
+    ellipse(c, sx - 0.6, sy - 0.8, size * 0.45, size * 0.3, rgba(P.white, 0.18));
+  }
+  if (b.type !== 'wall') {
+    line(c, x + w * 0.3, y + d * 0.35, x + w * 0.55, y + d * 0.55, rgba(P.woodDark), 2.5);
+    line(c, x + w * 0.62, y + d * 0.3, x + w * 0.45, y + d * 0.62, rgba(P.woodDark), 2);
+  }
+}
+
 /** A building still on its first build: planks and scaffolding. */
 function site(c, f, P) {
   const { x, y, w, d } = f;
@@ -893,9 +919,15 @@ export function drawGround(c, P, view, { grid = false } = {}) {
   }
 }
 
-export function drawScenery(c, P, behind) {
+/** clear: tiles round the plot to leave open (a raid's drop band). */
+export function drawScenery(c, P, behind, clear = 0) {
   for (const s of SCENERY) {
     if ((s.y < 0) !== behind) continue;
+    if (clear) {
+      const tx = s.x / TILE;
+      const ty = s.y / (TILE * TILT);
+      if (tx > -clear - 0.6 && tx < 20 + clear + 0.6 && ty > -clear - 0.6 && ty < 20 + clear + 0.6) continue;
+    }
     if (s.kind === 'tree') {
       ellipse(c, s.x + 3, s.y + 4, s.r * 0.9, s.r * 0.45, rgba(P.ink, 0.18));
       line(c, s.x, s.y, s.x, s.y - s.r * 0.8, rgba(P.woodDark), 3);

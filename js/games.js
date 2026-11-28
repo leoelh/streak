@@ -20,18 +20,18 @@
  * rather than a dimmed copy.
  */
 
-import { supabase, describeError } from './supabase.js?v=50';
-import { requireSession, signOut, goTo, PICKER_PAGE } from './auth.js?v=50';
-import { requireActiveProfile, listProfiles } from './profiles.js?v=50';
+import { supabase, describeError } from './supabase.js?v=51';
+import { requireSession, signOut, goTo, PICKER_PAGE } from './auth.js?v=51';
+import { requireActiveProfile, listProfiles } from './profiles.js?v=51';
 import {
   el, clear, toast, topbar, emptyState, skeletonList, setBusy,
   todayISO, formatDate, initials, applyProfileTheme, prefersReducedMotion,
   fireConfetti, streakMark, countUp,
-} from './ui.js?v=50';
-import { refreshTurnDot } from './turns.js?v=50';
-import { mountGreeting } from './greetings.js?v=50';
-import { GAME_NAME as KEEP_NAME, CHARACTERS } from './keep-data.js?v=50';
-import { readKeepPalette, drawBuilding, drawCharacter, coin } from './keep-art.js?v=50';
+} from './ui.js?v=51';
+import { refreshTurnDot } from './turns.js?v=51';
+import { mountGreeting } from './greetings.js?v=51';
+import { GAME_NAME as KEEP_NAME, CHARACTERS } from './keep-data.js?v=51';
+import { readKeepPalette, drawBuilding, drawCharacter, coin } from './keep-art.js?v=51';
 
 /* ------------------------------------------------------------- catalogue -- */
 
