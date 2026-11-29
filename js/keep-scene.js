@@ -14,18 +14,18 @@
  *   wheel / trackpad: zoom around the pointer; arrows pan, + and − zoom
  */
 
-import { TILE, TILT, readKeepPalette } from './keep-art.js?v=55';
+import { TILE, TILT, readKeepPalette } from './keep-art.js?v=56';
 import {
   drawBuilding, drawBuildingOverlay, drawRubble, footprint, heightOf, lightsOf, smokeOf,
-} from './keep-art-buildings.js?v=55';
+} from './keep-art-buildings.js?v=56';
 import {
   WORLD_PX, drawGround, drawWater, treesInView, drawTree, villagers, drawCritters, drawSmoke, drawFireflies,
   drawFog, daylight, drawDaylight, drawGlows, drawHaze,
-} from './keep-world.js?v=55';
-import { beginFrame, bucketFor, clearSprites } from './keep-paint.js?v=55';
+} from './keep-world.js?v=56';
+import { beginFrame, bucketFor, clearSprites, canvasScale, fitScale } from './keep-paint.js?v=56';
 import {
   GRID, HIDDEN_FROM_SCOUTS, levelNow, isBuilding, buildProgress, secondsLeft, formatDuration, mineStock,
-} from './keep-data.js?v=55';
+} from './keep-data.js?v=56';
 
 const PLOT_W = GRID * TILE;
 const PLOT_D = GRID * TILE * TILT;
@@ -180,10 +180,12 @@ export function createBaseScene(canvas, hooks = {}) {
 
   function resize() {
     // Layout size, not getBoundingClientRect: the page may be mid-transform.
+    // Suspended under a battle or the map: hold no pixels; resume sizes it again.
+    if (suspended) return;
     const w = canvas.clientWidth;
     const h = canvas.clientHeight;
     if (!w || !h) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 3);
+    const dpr = fitScale(w, h, canvasScale('screen'));
     const wasFitted = cam.fitted;
     const cx = css.w / 2;
     const cy = css.h / 2;
@@ -374,13 +376,16 @@ export function createBaseScene(canvas, hooks = {}) {
   // in its back-forward cache), and take it again if the page comes back.
   const onHide = () => { stop(); canvas.width = 0; canvas.height = 0; };
   const onShow = (e) => {
-    if (!e.persisted) return;
+    if (!e.persisted || suspended) return;
     canvas.width = Math.round(css.w * css.dpr);
     canvas.height = Math.round(css.h * css.dpr);
-    if (!suspended) start();
+    start();
   };
   addEventListener('pagehide', onHide);
   addEventListener('pageshow', onShow);
+  // High/Low graphics changed: a new canvas size (and sprite budget).
+  const onGraphics = () => resize();
+  addEventListener('kindlekeep:graphics', onGraphics);
 
   /* --- input --- */
 
@@ -641,9 +646,23 @@ export function createBaseScene(canvas, hooks = {}) {
       lastInput = performance.now();
     },
     fit() { fit(); },
+    /**
+     * Something full screen is on top (a battle, the world map, a raid):
+     * stop, and give the canvas and the sprites back, since on a phone the
+     * page can't hold both. Resuming repaints lazily.
+     */
     suspend(on) {
+      if (on === suspended) return;
       suspended = on;
-      if (on) stop(); else start();
+      if (on) {
+        stop();
+        canvas.width = 0;
+        canvas.height = 0;
+        clearSprites();
+      } else {
+        resize();
+        start();
+      }
     },
     /** A shake of the camera, in world pixels; it settles by itself. */
     shake(amount) { shake = Math.max(shake, amount); },
@@ -659,6 +678,9 @@ export function createBaseScene(canvas, hooks = {}) {
     resize,
     destroy() {
       stop();
+      removeEventListener('kindlekeep:graphics', onGraphics);
+      canvas.width = 0;
+      canvas.height = 0;
       observer.disconnect();
       document.removeEventListener('visibilitychange', onVisibility);
       removeEventListener('pagehide', onHide);

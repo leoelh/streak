@@ -7212,6 +7212,16 @@ button.game-chip:active { transform: scale(0.92); }
 }
 .camp__stage, .camp__canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 .camp__canvas { touch-action: none; }
+/* The level has been torn down (results, or something broke): its canvases
+   hold no pixels, so a painted backdrop stands in for the battlefield. */
+.camp.is-released {
+  background:
+    radial-gradient(120% 70% at 50% 35%, color-mix(in srgb, var(--keep-grass) 70%, var(--keep-grass-deep)), var(--keep-grass-deep));
+}
+.camp.is-released .camp__stage,
+.camp.is-released .camp-bar,
+.camp.is-released .camp-wave,
+.camp.is-released .camp-boss { visibility: hidden; }
 .camp__spots { position: absolute; inset: 0; pointer-events: none; }
 .camp-spot {
   position: absolute;
@@ -7517,9 +7527,9 @@ button.game-chip:active { transform: scale(0.92); }
   display: grid;
   place-items: center;
   padding: max(16px, var(--safe-top)) 16px max(16px, var(--safe-bottom));
-  background: color-mix(in srgb, var(--keep-outline) 55%, transparent);
-  -webkit-backdrop-filter: blur(3px);
-  backdrop-filter: blur(3px);
+  /* A solid scrim, not a blur: a full-screen backdrop-filter costs iOS a
+     whole extra screen of GPU memory. */
+  background: color-mix(in srgb, var(--keep-outline) 62%, transparent);
 }
 .camp-panel__card {
   display: flex;
@@ -7570,6 +7580,42 @@ button.game-chip:active { transform: scale(0.92); }
 }
 .camp-loot__item b { font-family: var(--font-game); font-weight: 400; font-size: 1.3rem; }
 .camp-loot__coin { width: 26px; height: 26px; display: grid; }
+.camp-gfx {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-shrink: 0;
+}
+.camp-gfx__label { font-family: var(--font-game); font-size: 1rem; margin-right: auto; }
+.camp-gfx__opt {
+  min-width: 72px;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: var(--radius-pill);
+  border: 2px solid color-mix(in srgb, var(--keep-outline) 30%, transparent);
+  background: var(--surface-2);
+  color: var(--text);
+  font-family: var(--font-game);
+  font-size: 0.95rem;
+}
+.camp-gfx__opt.is-on {
+  background: linear-gradient(180deg, var(--keep-btn-blue), var(--keep-btn-blue-dark));
+  border-color: var(--keep-outline);
+  color: var(--game-white);
+  box-shadow: 0 3px 0 var(--keep-outline);
+}
+.camp-gfx__opt:focus-visible { outline: 3px solid var(--keep-btn-gold); outline-offset: 2px; }
+.camp-loot__hero {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  font-size: 1.1rem;
+  background: radial-gradient(circle at 38% 30%, color-mix(in srgb, var(--keep-btn-gold) 45%, var(--game-white)), var(--keep-btn-gold-dark));
+  border: 2px solid var(--keep-outline);
+}
 .camp-loot__coin svg { width: 100%; height: 100%; }
 .camp-loot__note { font-size: var(--text-sm); color: var(--text-muted); }
 .camp-loot__note.is-bad { color: var(--negative); }

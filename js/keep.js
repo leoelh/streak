@@ -14,27 +14,28 @@
  * place this page talks to Supabase.
  */
 
-import { supabase, describeError } from './supabase.js?v=55';
-import { requireSession } from './auth.js?v=55';
-import { requireActiveProfile, listProfiles } from './profiles.js?v=55';
-import { el, clear, toast, setBusy, applyProfileTheme, emptyState, initials, skeletonList, fireConfetti } from './ui.js?v=55';
-import { announceWallet, COIN_SVG } from './gold.js?v=55';
-import { deviceTimezone } from './rewards.js?v=55';
+import { supabase, describeError } from './supabase.js?v=56';
+import { requireSession } from './auth.js?v=56';
+import { requireActiveProfile, listProfiles } from './profiles.js?v=56';
+import { el, clear, toast, setBusy, applyProfileTheme, emptyState, initials, skeletonList, fireConfetti } from './ui.js?v=56';
+import { announceWallet, COIN_SVG } from './gold.js?v=56';
+import { deviceTimezone } from './rewards.js?v=56';
 import {
   GAME_NAME, CHARACTERS, RARITIES, BUILDING_INFO, BUILDERS, MAX_CHARACTER_LEVEL, GRID,
   characterInfo, statsAt, levelNow, isBuilding, secondsLeft, formatDuration, gemsToFinish,
   mineStock, formatNumber,
-} from './keep-data.js?v=55';
-import { readKeepPalette, characterCanvas, paintPortrait } from './keep-art.js?v=55';
-import { buildingIcon } from './keep-art-buildings.js?v=55';
-import { createBaseScene } from './keep-scene.js?v=55';
-import { BALANCE, buildingAt, troopAt, rulesMatch, DEFENSES, campaignRulesMatch } from './keep-balance.js?v=55';
-import { openRaid, shortName } from './keep-battle.js?v=55';
-import { openCampaign, mapThumbnail } from './keep-campaign.js?v=55';
-import { openWorldMap } from './keep-worldmap.js?v=55';
-import { WORLDS, levelSpec, dailySpec, endlessSpec, weeklySpec, fromIndex, indexOf } from './keep-levels.js?v=55';
-import { heroStats, heroLevelFor } from './keep-td.js?v=55';
-import { keepSound } from './keep-sound.js?v=55';
+} from './keep-data.js?v=56';
+import { readKeepPalette, characterCanvas, paintPortrait } from './keep-art.js?v=56';
+import { buildingIcon } from './keep-art-buildings.js?v=56';
+import { createBaseScene } from './keep-scene.js?v=56';
+import { BALANCE, buildingAt, troopAt, rulesMatch, DEFENSES, campaignRulesMatch } from './keep-balance.js?v=56';
+import { openRaid, shortName } from './keep-battle.js?v=56';
+import { openCampaign, mapThumbnail } from './keep-campaign.js?v=56';
+import { openWorldMap } from './keep-worldmap.js?v=56';
+import { WORLDS, levelSpec, dailySpec, endlessSpec, weeklySpec, fromIndex, indexOf } from './keep-levels.js?v=56';
+import { heroStats, heroLevelFor } from './keep-td.js?v=56';
+import { keepSound } from './keep-sound.js?v=56';
+import { releaseCanvases, graphics, setGraphics } from './keep-paint.js?v=56';
 
 const NOT_SET_UP = new Set(['PGRST202', '42883', '42P01', 'PGRST205']);
 
@@ -353,6 +354,7 @@ function closeSheet() {
     if (state.sheet) return;          // reopened while it was leaving
     refs.sheet.hidden = true;
     delete refs.sheet.dataset.leaving;
+    releaseCanvases(refs.sheet);   // portraits, icons, thumbnails: zeroed before they're dropped
     clear(refs.sheet);
     if (state.scouting) renderRaidBar();
   };
@@ -376,6 +378,7 @@ function sheetHead(title, sub, { onClose = closeSheet } = {}) {
 function renderSheet() {
   if (!state.sheet) return;
   const scroll = refs.sheet.querySelector('.keep-sheet__body')?.scrollTop ?? 0;
+  releaseCanvases(refs.sheet);
   clear(refs.sheet);
   if (state.sheet === 'building') renderBuildingSheet();
   else if (state.sheet === 'build') renderBuildSheet();
@@ -602,6 +605,7 @@ function openHero(key, { celebrate = false } = {}) {
   const owned = state.characters.find((c) => c.character === key);
   const rarity = RARITIES[info.rarity];
   const dialog = refs.heroModal;
+  releaseCanvases(dialog);
   clear(dialog);
   const level = owned?.level ?? 1;
   const now = statsAt(info, level);
@@ -648,7 +652,8 @@ function openHero(key, { celebrate = false } = {}) {
     const start = performance.now();
     const loop = (t) => {
       if (!dialog.open || !art.isConnected) return;
-      c.setTransform(Math.min(window.devicePixelRatio || 1, 3), 0, 0, Math.min(window.devicePixelRatio || 1, 3), 0, 0);
+      const k = art.width / size;   // the scale characterCanvas picked
+      c.setTransform(k, 0, 0, k, 0, 0);
       paintPortrait(c, key, size, size, P, { t: 0.6 + (t - start) / 1000 });
       portraitLoop = requestAnimationFrame(loop);
     };
@@ -1375,6 +1380,19 @@ function scoreLine(rows, field, unit) {
   return [...rows].sort((a, b) => b[field] - a[field]).map((r) => `${whoIs(r.profile_id)} ${formatNumber(r[field])}${unit}`).join(' · ');
 }
 
+/** Graphics: High or Low, for this device. Low is lighter on memory and battery. */
+function graphicsRow() {
+  const choice = (value, label) => el('button', {
+    class: `camp-gfx__opt${graphics() === value ? ' is-on' : ''}`, type: 'button', 'aria-pressed': String(graphics() === value), text: label,
+    onclick: () => { setGraphics(value); renderSheet(); },
+  });
+  return el('div', { class: 'camp-gfx', role: 'group', 'aria-label': 'Graphics' }, [
+    el('span', { class: 'camp-gfx__label', text: 'Graphics' }),
+    choice('high', 'High'),
+    choice('low', 'Low'),
+  ]);
+}
+
 function renderCampaignSheet() {
   const C = state.campaign;
   if (C.loaded && !C.error && !C.refreshing && Date.now() - (C.loadedAt ?? 0) > CAMPAIGN_STALE_MS) {
@@ -1472,6 +1490,7 @@ function renderCampaignSheet() {
         el('button', { class: 'btn-game btn-game--gold btn-game--small', type: 'button', text: `Go to tier ${C.tier + 1}`, onclick: (e) => prestige(e.currentTarget) }),
       ]),
     ]) : null,
+    graphicsRow(),
     el('p', { class: 'faint keep-hint', text: 'Gold from the campaign is a bonus. Ticking a habit still pays 50, more than any level.' }),
   ]);
   refs.sheet.append(sheetHead('Campaign', `${total} of 500 stars${C.tier ? ` · tier ${C.tier}` : ''}`), body);

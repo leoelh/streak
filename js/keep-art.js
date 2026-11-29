@@ -15,10 +15,10 @@
  * in keep-art-buildings.js, the landscape in keep-world.js.
  */
 
-import { characterInfo, RARITIES } from './keep-data.js?v=55';
+import { characterInfo, RARITIES } from './keep-data.js?v=56';
 import {
-  TAU, rgba, mix, shade, rrect, circle, ellipse, paint, pathOf, line, blob,
-} from './keep-paint.js?v=55';
+  TAU, rgba, mix, shade, rrect, circle, ellipse, paint, pathOf, line, blob, canvasScale,
+} from './keep-paint.js?v=56';
 
 export { rgba, mix };
 export const TILE = 32;      // world pixels per tile, across
@@ -1205,10 +1205,11 @@ export const CHARACTER_KEYS = Object.keys(DRAW);
 
 /**
  * A sharp <canvas> holding one character portrait, for the card screens.
- * The backing store follows devicePixelRatio, the CSS size stays `px`.
+ * The backing store follows the graphics budget (at most 2× the CSS size),
+ * the CSS size stays `px`. Zero it (releaseCanvases) before dropping it.
  */
 export function characterCanvas(key, px, P, { silhouette = false, className = '', t = 0.6, height = px } = {}) {
-  const dpr = Math.min(window.devicePixelRatio || 1, 3);
+  const dpr = canvasScale('screen');
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(px * dpr);
   canvas.height = Math.round(height * dpr);

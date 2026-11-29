@@ -17,8 +17,8 @@
  * pays is the server's to decide, so this may use Math.random for spread.
  */
 
-import { BALANCE, troopAt } from './keep-balance.js?v=55';
-import { prepareLevelMap, along } from './keep-maps.js?v=55';
+import { BALANCE, troopAt } from './keep-balance.js?v=56';
+import { prepareLevelMap, along } from './keep-maps.js?v=56';
 
 const C = BALANCE.campaign;
 const STEP = 1 / 60;
@@ -197,6 +197,13 @@ export function createBattle({ spec, heroKey = null, heroLevel = 1, heroXp = 0 }
   function blockerById(id) {
     if (S.hero && S.hero.id === id) return S.hero;
     return S.soldiers.find((s) => s.id === id) ?? null;
+  }
+
+  /** Keeps the items that pass, in order, in the same array: a tick allocates no new lists. */
+  function prune(list, keep) {
+    let n = 0;
+    for (let i = 0; i < list.length; i += 1) if (keep(list[i])) list[n++] = list[i];
+    list.length = n;
   }
 
   function endBattle(result) {
@@ -751,11 +758,11 @@ export function createBattle({ spec, heroKey = null, heroLevel = 1, heroXp = 0 }
         }
       }
     }
-    S.soldiers = S.soldiers.filter((s) => !s.gone);
+    prune(S.soldiers, (s) => !s.gone);
 
     for (const tw of S.towers.values()) stepTower(tw, dt);
     for (const p of S.projectiles) stepProjectile(p, dt);
-    S.projectiles = S.projectiles.filter((p) => !p.done);
+    prune(S.projectiles, (p) => !p.done);
 
     for (const z of S.zones) {
       if (z.kind === 'arrows') {
@@ -776,9 +783,9 @@ export function createBattle({ spec, heroKey = null, heroLevel = 1, heroXp = 0 }
         z.done = true;
       }
     }
-    S.zones = S.zones.filter((z) => !z.done);
+    prune(S.zones, (z) => !z.done);
 
-    S.enemies = S.enemies.filter((e) => e.hp > 0);
+    prune(S.enemies, (e) => e.hp > 0);
 
     if (!S.over && !endless && !weekly && S.wave >= S.waves && !S.queue.length && S.enemies.length === 0) endBattle('won');
     // The weekly boss's road also ends when its waves are spent and it has gone.

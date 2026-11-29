@@ -251,11 +251,74 @@ export function blob(c, x, y, rx, ry, color, alpha = 1) {
 
 /* --------------------------------------------------------- sprite cache -- */
 
-// iPhone Safari caps the memory all canvases on a page may use; past it,
-// canvases draw black and the page is reloaded. Phones get a tight budget.
+// iPhone Safari caps the memory a page may use; past it, canvases draw
+// black and WebKit kills the page ("A problem repeatedly occurred"). Every
+// canvas in Kindlekeep is sized through the budget below. The rules:
+//   - a game canvas is at most 2 device pixels per CSS pixel (canvasScale)
+//   - a big pre-rendered layer (a map's ground, the world map) at most 1.5
+//   - no canvas over MAX_CANVAS_PIXELS (fitScale), all of them well under 50M
+//   - a canvas that's done with is zeroed before it's dropped (releaseCanvases):
+//     WebKit keeps a dropped canvas's memory until its GC runs
 const PHONE = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
-const MAX_BUCKET = PHONE ? 3.5 : 5;
-const MAX_PIXELS = PHONE ? 9e6 : 28e6;   // device pixels held by every sprite together
+export const MAX_CANVAS_PIXELS = 4e6;
+const maxBucket = () => (graphics() === 'low' ? 1.5 : PHONE ? 2.5 : 4);
+// device pixels held by every sprite together
+const maxPixels = () => (graphics() === 'low' ? (PHONE ? 2.5e6 : 8e6) : (PHONE ? 6e6 : 20e6));
+
+/* ------------------------------------------------------------- graphics -- */
+
+// High or Low, a device preference like the sound (not data, so not Supabase).
+const GFX_KEY = 'streak.keep.graphics';
+let gfxChoice = (() => {
+  try { return localStorage.getItem(GFX_KEY) === 'low' ? 'low' : 'high'; } catch { return 'high'; }
+})();
+let gfxLoweredNow = false;   // dropped to Low for this visit because frames were slow
+
+/** 'high' or 'low': what's in effect right now. */
+export function graphics() { return gfxLoweredNow ? 'low' : gfxChoice; }
+/** What the player picked (the automatic drop doesn't change it). */
+export function graphicsChoice() { return gfxChoice; }
+
+function graphicsChanged() {
+  if (totalPixels > maxPixels()) evict(true);
+  if (typeof dispatchEvent === 'function') dispatchEvent(new CustomEvent('kindlekeep:graphics', { detail: graphics() }));
+}
+
+export function setGraphics(choice) {
+  gfxChoice = choice === 'low' ? 'low' : 'high';
+  gfxLoweredNow = false;
+  try { localStorage.setItem(GFX_KEY, gfxChoice); } catch { /* private mode: this visit only */ }
+  graphicsChanged();
+}
+
+/** Slow frames: Low until the page is left. Returns false if it already was. */
+export function lowerGraphicsForNow() {
+  if (graphics() === 'low') return false;
+  gfxLoweredNow = true;
+  graphicsChanged();
+  return true;
+}
+
+/** Device pixels per CSS pixel: 'screen' for a game canvas, 'layer' for a big pre-rendered one. */
+export function canvasScale(kind = 'screen') {
+  const dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
+  const low = graphics() === 'low';
+  return kind === 'layer' ? Math.min(dpr, low ? 1 : 1.5) : Math.min(dpr, low ? 1.25 : 2);
+}
+
+/** `scale`, lowered if needed so a w × h CSS-pixel canvas stays under `max` device pixels. */
+export function fitScale(w, h, scale, max = MAX_CANVAS_PIXELS) {
+  const px = w * h * scale * scale;
+  return px > max ? scale * Math.sqrt(max / px) : scale;
+}
+
+/** Gives back the memory of every canvas inside `root` (or `root` itself). Call before dropping them. */
+export function releaseCanvases(root) {
+  if (!root) return;
+  const list = root.tagName === 'CANVAS' ? [root] : root.querySelectorAll?.('canvas') ?? [];
+  for (const c of list) { c.width = 0; c.height = 0; }
+}
+
 const sprites = new Map(); // key -> Map(bucket -> entry)
 let totalPixels = 0;
 let budgetEnd = 0;
@@ -265,7 +328,7 @@ let frameNo = 0;
 export function bucketFor(scale) {
   const s = Math.max(0.35, scale);
   // Quarter-octave steps: never much sharper than the screen needs.
-  return Math.min(MAX_BUCKET, 2 ** (Math.ceil(Math.log2(s) * 4 - 0.15) / 4));
+  return Math.min(maxBucket(), 2 ** (Math.ceil(Math.log2(s) * 4 - 0.15) / 4));
 }
 
 /** Call once a frame: how long sprites may spend re-rendering this frame. */
@@ -300,7 +363,7 @@ export function sprite(key, bucket, bounds, draw) {
     entry.bucket = bucket;
     byBucket.set(bucket, entry);
     totalPixels += entry.canvas.width * entry.canvas.height;
-    if (totalPixels > MAX_PIXELS) evict();
+    if (totalPixels > maxPixels()) evict();
   }
   entry.used = frameNo;
   return entry;
@@ -317,13 +380,13 @@ function render(bounds, bucket, draw) {
   return { canvas, x: bounds.x, y: bounds.y, w: bounds.w, h: bounds.h, used: frameNo };
 }
 
-function evict() {
+function evict(all_ = false) {
   const all = [];
   for (const [key, byBucket] of sprites) for (const [b, e] of byBucket) all.push({ key, b, e });
   all.sort((p, q) => p.e.used - q.e.used);
   for (const { key, b, e } of all) {
-    if (totalPixels < MAX_PIXELS * 0.7) break;
-    if (e.used >= frameNo - 1) continue;   // on screen right now
+    if (totalPixels < maxPixels() * 0.7) break;
+    if (!all_ && e.used >= frameNo - 1) continue;   // on screen right now
     sprites.get(key).delete(b);
     totalPixels -= e.canvas.width * e.canvas.height;
     e.canvas.width = 0;
@@ -332,7 +395,8 @@ function evict() {
 }
 
 export function drawSprite(c, entry, x, y) {
-  if (entry) c.drawImage(entry.canvas, x + entry.x, y + entry.y, entry.w, entry.h);
+  // A released (zeroed) canvas can't be drawn: drawImage throws on it.
+  if (entry && entry.canvas.width) c.drawImage(entry.canvas, x + entry.x, y + entry.y, entry.w, entry.h);
 }
 
 // Leaving the page (or parking it in the back-forward cache) gives the
@@ -344,6 +408,15 @@ if (typeof addEventListener === 'function') {
     textureCache.clear();
     softCache.clear();
   });
+}
+
+/** What the caches hold right now (for memory tests). */
+export function spriteStats() {
+  let count = 0;
+  for (const byBucket of sprites.values()) count += byBucket.size;
+  let texturePixels = 0;
+  for (const t of textureCache.values()) texturePixels += t.width * t.height;
+  return { graphics: graphics(), sprites: count, spritePixels: totalPixels, textures: textureCache.size, texturePixels, softBlobs: softCache.size };
 }
 
 /** Forgets every sprite whose key starts with `prefix` (all of them by default). */

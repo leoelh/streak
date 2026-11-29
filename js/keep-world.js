@@ -18,11 +18,11 @@
  * Positions are in tiles (TILE across, TILE×TILT deep), like the buildings.
  */
 
-import { TILE, TILT, drawCharacter } from './keep-art.js?v=55';
+import { TILE, TILT, drawCharacter } from './keep-art.js?v=56';
 import {
   TAU, rgba, mix, shade, rrect, circle, ellipse, paint, texture, blob,
   sprite, drawSprite, seeded, hash2,
-} from './keep-paint.js?v=55';
+} from './keep-paint.js?v=56';
 
 const D = TILE * TILT;           // world pixels per tile, going down
 export const PLOT = 20;
@@ -411,7 +411,7 @@ export function drawGround(c, P, view, bucket, { grid = false } = {}) {
         paintChunk(g, P, x0, y0);
       });
       // A hair of overlap hides the seam between neighbouring chunks.
-      if (e) c.drawImage(e.canvas, x0 - 0.25, y0 - 0.25, CHUNK + 0.5, CHUNK + 0.5);
+      if (e && e.canvas.width) c.drawImage(e.canvas, x0 - 0.25, y0 - 0.25, CHUNK + 0.5, CHUNK + 0.5);
     }
   }
   if (grid) {

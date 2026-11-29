@@ -17,11 +17,11 @@
  * bigger and grander than the one before.
  */
 
-import { TILE, TILT, drawCharacter, coin } from './keep-art.js?v=55';
+import { TILE, TILT, drawCharacter, coin } from './keep-art.js?v=56';
 import {
   TAU, rgba, mix, shade, rrect, circle, ellipse, poly, pathOf, line, paint, litGrad, texture,
-  blob, sprite, drawSprite, bucketFor, seeded, gameText,
-} from './keep-paint.js?v=55';
+  blob, sprite, drawSprite, bucketFor, seeded, gameText, canvasScale,
+} from './keep-paint.js?v=56';
 
 const LW = 1.4;   // outline width in world pixels
 
@@ -1085,7 +1085,7 @@ export function drawRubble(c, b, def, P) {
 
 /** A small picture of a building type, for the Build list. */
 export function buildingIcon(type, def, px, P, level = 1) {
-  const dpr = Math.min(window.devicePixelRatio || 1, 3);
+  const dpr = canvasScale('screen');
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(px * dpr);
   canvas.height = Math.round(px * dpr);

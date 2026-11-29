@@ -18,7 +18,7 @@
  * Used by the live battle, the replay, and the balance tests.
  */
 
-import { BALANCE, DEFENSES, troopAt, buildingAt, serverRules } from './keep-balance.js?v=55';
+import { BALANCE, DEFENSES, troopAt, buildingAt, serverRules } from './keep-balance.js?v=56';
 
 export function mulberry32(seed) {
   let a = seed >>> 0;

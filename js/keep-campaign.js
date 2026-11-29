@@ -10,22 +10,25 @@
  * (keep.js) through `finish`; nothing here decides gold.
  */
 
-import { el, clear, prefersReducedMotion, fireConfetti, toast } from './ui.js?v=55';
-import { COIN_SVG } from './gold.js?v=55';
-import { BALANCE } from './keep-balance.js?v=55';
-import { createBattle, towerStats, heroStats, heroLevelFor } from './keep-td.js?v=55';
-import { prepareLevelMap, MAP_W, MAP_H } from './keep-maps.js?v=55';
-import { drawCharacter, characterCanvas, readKeepPalette, rgba, worldSkin, ENEMY_ART } from './keep-art.js?v=55';
-import { biome } from './keep-campaign-art.js?v=55';
-import { drawTowerArt } from './keep-art-buildings.js?v=55';
-import { drawTree } from './keep-world.js?v=55';
-import { beginFrame, bucketFor, clearSprites, blob, gameText } from './keep-paint.js?v=55';
+import { el, clear, prefersReducedMotion, fireConfetti, toast } from './ui.js?v=56';
+import { COIN_SVG } from './gold.js?v=56';
+import { BALANCE } from './keep-balance.js?v=56';
+import { createBattle, towerStats, heroStats, heroLevelFor } from './keep-td.js?v=56';
+import { prepareLevelMap, MAP_W, MAP_H } from './keep-maps.js?v=56';
+import { drawCharacter, characterCanvas, readKeepPalette, rgba, worldSkin, ENEMY_ART } from './keep-art.js?v=56';
+import { biome } from './keep-campaign-art.js?v=56';
+import { drawTowerArt } from './keep-art-buildings.js?v=56';
+import { drawTree } from './keep-world.js?v=56';
+import {
+  beginFrame, bucketFor, clearSprites, blob, gameText,
+  canvasScale, fitScale, releaseCanvases, graphics, setGraphics, lowerGraphicsForNow,
+} from './keep-paint.js?v=56';
 import {
   paintMapGround, drawRiverShimmer, drawCrackGlow, drawEntrance, bridgeSpots, drawBridge,
   drawProjectile, drawEffect, drawRange, drawHealth, drawStatus,
-} from './keep-campaign-art.js?v=55';
-import { keepSound } from './keep-sound.js?v=55';
-import { characterInfo } from './keep-data.js?v=55';
+} from './keep-campaign-art.js?v=56';
+import { keepSound } from './keep-sound.js?v=56';
+import { characterInfo } from './keep-data.js?v=56';
 
 const C = BALANCE.campaign;
 const TOWER_ART = { archer: ['archer', [1, 3, 5]], cannon: ['cannon', [1, 3, 5]], mage: ['magetower', [1, 2, 3]], barracks: ['barracks', [1, 2, 3]] };
@@ -46,7 +49,7 @@ const SPECIAL_ICON = { longbow: '🎯', volley: '🏹', mortar: '💥', firebran
 /** A painted picture of a level's ground, for the campaign screens. */
 export function mapThumbnail(spec, w, h, P) {
   const map = prepareLevelMap(spec);
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const dpr = canvasScale('layer');
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(w * dpr);
   canvas.height = Math.round(h * dpr);
@@ -169,10 +172,11 @@ export function openCampaign(opts) {
   const view = { s: 1, ox: 0, oy: 0, w: 1, h: 1, dpr: 1 };
   let ground = null;
   function layout() {
+    if (released) return;
     const w = root.clientWidth;
     const h = root.clientHeight;
     if (!w || !h) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 3);
+    const dpr = fitScale(w, h, canvasScale('screen'));
     const top = hud.offsetHeight;
     const bottom = bar.offsetHeight + 6;
     const s = Math.min(w / MAP_W, (h - top - bottom) / MAP_H);
@@ -182,17 +186,20 @@ export function openCampaign(opts) {
     paintGround();
     placeSpots();
     if (menuSpot !== null) openMenu(menuSpot);
-    if (stopped) draw(clock);   // the loop has stopped: show the new size once
+    if (stopped && !released) draw(clock);   // the loop has stopped: show the new size once
   }
   const area = () => ({ left: -view.ox / view.s - 4, top: -view.oy / view.s - 4, right: (view.w - view.ox) / view.s + 4, bottom: (view.h - view.oy) / view.s + 4 });
   function paintGround() {
     // Give the old one's memory back at once; a phone has little to spare.
     if (ground) { ground.width = 0; ground.height = 0; }
+    // The ground never moves, so it's a layer: painted once, at most 1.5
+    // device pixels per CSS pixel, and stretched onto the screen canvas.
+    const gk = fitScale(view.w, view.h, canvasScale('layer'));
     ground = document.createElement('canvas');
-    ground.width = canvas.width;
-    ground.height = canvas.height;
+    ground.width = Math.round(view.w * gk);
+    ground.height = Math.round(view.h * gk);
     const g = ground.getContext('2d');
-    g.setTransform(view.s * view.dpr, 0, 0, view.s * view.dpr, view.ox * view.dpr, view.oy * view.dpr);
+    g.setTransform(view.s * gk, 0, 0, view.s * gk, view.ox * gk, view.oy * gk);
     paintMapGround(g, P, map, area());
   }
   const toScreen = (x, y) => ({ x: view.ox + x * view.s, y: view.oy + y * view.s });
@@ -372,7 +379,7 @@ export function openCampaign(opts) {
     }
     if (rallyFor !== null) {
       const r = battle.setRally(rallyFor, w.x, w.y);
-      if (r.ok) { effects.push({ kind: 'marker', x: w.x, y: w.y, life: 0.8, max: 0.8, color: P.roofAlt }); rallyFor = null; }
+      if (r.ok) { fx({ kind: 'marker', x: w.x, y: w.y, life: 0.8, max: 0.8, color: P.roofAlt }); rallyFor = null; }
       else say(r.reason ?? 'Pick a spot nearer the barracks.');
       return;
     }
@@ -410,13 +417,25 @@ export function openCampaign(opts) {
   // ?debug=1 only: end the battle at once, or break its loop, to test what
   // happens after it.
   let debugBreak = false;
+  let debugSlow = false;
+  let lowNow = graphics() === 'low';
   if (new URLSearchParams(location.search).get('debug') === '1') {
-    for (const [result, text] of [['won', 'Win'], ['lost', 'Lose'], ['break', 'Break']]) {
+    for (const [result, text] of [['won', 'Win'], ['lost', 'Lose'], ['break', 'Break'], ['slow', 'Slow']]) {
       hud.append(el('button', {
         class: 'camp-btn camp-debug', type: 'button', 'data-debug': result, text,
-        onclick: () => { if (result === 'break') debugBreak = true; else battle.debugEnd(result); },
+        onclick: () => {
+          if (result === 'break') debugBreak = true;
+          else if (result === 'slow') debugSlow = !debugSlow;
+          else battle.debugEnd(result);
+        },
       }));
     }
+    // For memory tests: what this battle holds right now. Removed on close.
+    window.__campDebug = {
+      battle,
+      state: S,
+      counts: () => ({ enemies: S.enemies.length, projectiles: S.projectiles.length, soldiers: S.soldiers.length, towers: S.towers.size, effects: effects.length }),
+    };
   }
 
   let shown = { lives: null, gold: null, wave: null, waveBtn: '' };
@@ -493,6 +512,32 @@ export function openCampaign(opts) {
 
   /* --- effects --- */
   const effects = [];
+  // Caps, so a big fight can't grow without end: past them the oldest goes
+  // first. Low graphics halves them and skips the purely decorative kinds.
+  const FX_CAP = { high: 300, low: 120 };
+  const KIND_CAP = { text: 40, coin: 40, debris: 80, smoke: 60, spark: 80, fire: 60, heal: 30 };
+  const LOW_SKIP = new Set(['smoke', 'debris']);
+  function fx(...list) {
+    if (released) return;
+    const low = lowNow;
+    const cap = low ? FX_CAP.low : FX_CAP.high;
+    for (const e of list) {
+      if (low && LOW_SKIP.has(e.kind)) continue;
+      const kindCap = KIND_CAP[e.kind];
+      if (kindCap !== undefined) {
+        let n = 0;
+        let first = -1;
+        for (let i = 0; i < effects.length; i += 1) {
+          if (effects[i].kind !== e.kind) continue;
+          if (first < 0) first = i;
+          n += 1;
+        }
+        if (n >= (low ? kindCap >> 1 : kindCap)) effects.splice(first, 1);
+      }
+      if (effects.length >= cap) effects.shift();
+      effects.push(e);
+    }
+  }
   let shake = 0;
   let slowmo = 0;
   const goldTarget = () => {
@@ -502,25 +547,25 @@ export function openCampaign(opts) {
   };
   function puff(x, y, n, size, color, spread = 14) {
     for (let i = 0; i < n; i += 1) {
-      effects.push({ kind: 'smoke', x: x + (Math.random() - 0.5) * spread, y: y + (Math.random() - 0.5) * spread * 0.6, vx: (Math.random() - 0.5) * 20, vy: -10 - Math.random() * 20, life: 0.8 + Math.random() * 0.6, max: 1.4, size, color });
+      fx({ kind: 'smoke', x: x + (Math.random() - 0.5) * spread, y: y + (Math.random() - 0.5) * spread * 0.6, vx: (Math.random() - 0.5) * 20, vy: -10 - Math.random() * 20, life: 0.8 + Math.random() * 0.6, max: 1.4, size, color });
     }
   }
   function explosion(x, y, r, big) {
-    effects.push({ kind: 'flash', x, y: y - 6, life: 0.35, max: 0.35, size: r * 1.3 });
-    effects.push({ kind: 'ring', x, y, life: 0.45, max: 0.45, size: r * 1.4, color: P.fireCore });
+    fx({ kind: 'flash', x, y: y - 6, life: 0.35, max: 0.35, size: r * 1.3 });
+    fx({ kind: 'ring', x, y, life: 0.45, max: 0.45, size: r * 1.4, color: P.fireCore });
     for (let i = 0; i < (big ? 10 : 5); i += 1) {
-      effects.push({ kind: 'fire', x: x + (Math.random() - 0.5) * r * 0.8, y: y - Math.random() * 10, vx: (Math.random() - 0.5) * 30, vy: -20 - Math.random() * 30, life: 0.4 + Math.random() * 0.3, max: 0.7, size: 8 + Math.random() * (big ? 12 : 6) });
+      fx({ kind: 'fire', x: x + (Math.random() - 0.5) * r * 0.8, y: y - Math.random() * 10, vx: (Math.random() - 0.5) * 30, vy: -20 - Math.random() * 30, life: 0.4 + Math.random() * 0.3, max: 0.7, size: 8 + Math.random() * (big ? 12 : 6) });
     }
     if (!reduced) {
       for (let i = 0; i < (big ? 12 : 6); i += 1) {
         const a = Math.random() * Math.PI * 2;
         const v = 60 + Math.random() * 120;
-        effects.push({ kind: 'debris', x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v * 0.6, z: 4, vz: 80 + Math.random() * 140, life: 0.9, max: 0.9, size: 1.6 + Math.random() * 2.4, spin: Math.random() - 0.5, color: Math.random() < 0.5 ? P.stoneDark : P.dirtDark });
+        fx({ kind: 'debris', x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v * 0.6, z: 4, vz: 80 + Math.random() * 140, life: 0.9, max: 0.9, size: 1.6 + Math.random() * 2.4, spin: Math.random() - 0.5, color: Math.random() < 0.5 ? P.stoneDark : P.dirtDark });
       }
       for (let i = 0; i < (big ? 14 : 6); i += 1) {
         const a = Math.random() * Math.PI * 2;
         const v = 80 + Math.random() * 160;
-        effects.push({ kind: 'spark', x, y: y - 8, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 40, life: 0.35, max: 0.35 });
+        fx({ kind: 'spark', x, y: y - 8, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 40, life: 0.35, max: 0.35 });
       }
     }
     puff(x, y - 6, big ? 8 : 4, big ? 20 : 12, P.stoneDark, r);
@@ -528,14 +573,14 @@ export function openCampaign(opts) {
   }
   function number(x, y, amount, type, armored) {
     const color = type === 'magic' ? P.flower3 : armored ? P.stone : P.white;
-    effects.push({ kind: 'text', x: x + (Math.random() - 0.5) * 10, y, life: 0.9, max: 0.9, text: String(amount), size: Math.min(20, 10 + amount / 10), color });
+    fx({ kind: 'text', x: x + (Math.random() - 0.5) * 10, y, life: 0.9, max: 0.9, text: String(amount), size: Math.min(20, 10 + amount / 10), color });
   }
   function coins(x, y, gold) {
     const n = Math.min(6, 1 + Math.round(gold / 6));
     for (let i = 0; i < n; i += 1) {
       const a = -Math.PI / 2 + (Math.random() - 0.5) * 1.6;
       const v = 40 + Math.random() * 50;
-      effects.push({ kind: 'coin', x, y, vx: Math.cos(a) * v, vy: 0, z: 6, vz: 120 + Math.random() * 80, life: 1.1 + i * 0.05, max: 1.1 + i * 0.05, fly: null });
+      fx({ kind: 'coin', x, y, vx: Math.cos(a) * v, vy: 0, z: 6, vz: 120 + Math.random() * 80, life: 1.1 + i * 0.05, max: 1.1 + i * 0.05, fly: null });
     }
   }
 
@@ -544,17 +589,17 @@ export function openCampaign(opts) {
       case 'shot':
         keepSound.play(ev.kind === 'ball' ? 'cannon' : ev.kind === 'orb' || ev.kind === 'spark' || ev.kind === 'light' ? 'magic' : 'arrow', { gap: 0.06, volume: 0.6 });
         if (ev.kind === 'ball') { puff(ev.x, ev.y, 3, 9, P.stoneLight, 6); shake = Math.max(shake, 1.2); }
-        if (ev.kind === 'orb') effects.push({ kind: 'flash', x: ev.x, y: ev.y, life: 0.2, max: 0.2, size: 14, color: P.magic });
+        if (ev.kind === 'orb') fx({ kind: 'flash', x: ev.x, y: ev.y, life: 0.2, max: 0.2, size: 14, color: P.magic });
         break;
       case 'hit':
         number(ev.x, ev.y, ev.amount, ev.type, ev.armored);
         break;
       case 'impact':
         if (ev.kind === 'orb' || ev.kind === 'spark' || ev.kind === 'light') {
-          effects.push({ kind: 'flash', x: ev.x, y: ev.y, life: 0.25, max: 0.25, size: 18, color: ev.kind === 'light' ? P.glow : P.magic });
-          effects.push({ kind: 'ring', x: ev.x, y: ev.y + 10, life: 0.3, max: 0.3, size: 20, color: P.magic });
+          fx({ kind: 'flash', x: ev.x, y: ev.y, life: 0.25, max: 0.25, size: 18, color: ev.kind === 'light' ? P.glow : P.magic });
+          fx({ kind: 'ring', x: ev.x, y: ev.y + 10, life: 0.3, max: 0.3, size: 20, color: P.magic });
         } else {
-          for (let i = 0; i < 3; i += 1) effects.push({ kind: 'spark', x: ev.x, y: ev.y, vx: (Math.random() - 0.5) * 120, vy: -Math.random() * 90, life: 0.22, max: 0.22, color: P.white });
+          for (let i = 0; i < 3; i += 1) fx({ kind: 'spark', x: ev.x, y: ev.y, vx: (Math.random() - 0.5) * 120, vy: -Math.random() * 90, life: 0.22, max: 0.22, color: P.white });
         }
         keepSound.play('hit', { gap: 0.05, volume: 0.5 });
         break;
@@ -566,27 +611,27 @@ export function openCampaign(opts) {
       case 'death':
         coins(ev.x, ev.y - 10, ev.gold);
         puff(ev.x, ev.y - 8, ev.boss ? 14 : 5, ev.boss ? 26 : 11, P.gloomDark, ev.boss ? 40 : 12);
-        effects.push({ kind: 'text', x: ev.x, y: ev.y - 30, life: 1, max: 1, text: `+${ev.gold}`, size: 13, color: P.gold });
+        fx({ kind: 'text', x: ev.x, y: ev.y - 30, life: 1, max: 1, text: `+${ev.gold}`, size: 13, color: P.gold });
         keepSound.play('death', { gap: 0.05, volume: 0.6 });
         if (ev.boss) { explosion(ev.x, ev.y, 70, true); shake = 14; }
         break;
       case 'leak':
         keepSound.play('leak');
         shake = Math.max(shake, 4);
-        effects.push({ kind: 'text', x: ev.x, y: ev.y - 26, life: 1.2, max: 1.2, text: `−${ev.lives} ❤`, size: 16, color: P.btnRed });
+        fx({ kind: 'text', x: ev.x, y: ev.y - 26, life: 1.2, max: 1.2, text: `−${ev.lives} ❤`, size: 16, color: P.btnRed });
         break;
       case 'wave':
         showBanner(ev.boss ? 'The Bog Tyrant comes!' : `Wave ${ev.n}`, ev.boss ? 'boss' : '');
         keepSound.play('wave');
         break;
       case 'early':
-        effects.push({ kind: 'text', x: MAP_W / 2, y: 90, life: 1.3, max: 1.3, text: `+${ev.gold} gold`, size: 18, color: P.gold });
+        fx({ kind: 'text', x: MAP_W / 2, y: 90, life: 1.3, max: 1.3, text: `+${ev.gold} gold`, size: 18, color: P.gold });
         keepSound.play('coin');
         break;
       case 'build':
       case 'upgrade':
         puff(ev.x, ev.y, 8, 16, P.dirtLight, 40);
-        effects.push({ kind: 'ring', x: ev.x, y: ev.y, life: 0.5, max: 0.5, size: 44, color: P.btnGold });
+        fx({ kind: 'ring', x: ev.x, y: ev.y, life: 0.5, max: 0.5, size: 44, color: P.btnGold });
         keepSound.play(ev.type);
         break;
       case 'sell':
@@ -596,20 +641,20 @@ export function openCampaign(opts) {
         break;
       case 'ability':
         if (ev.r) {
-          effects.push({ kind: 'ring', x: ev.x, y: ev.y, life: 0.6, max: 0.6, size: ev.r * 1.25, color: ev.key === 'healer' ? P.leafLight : ev.key === 'golem' ? P.leaf : P.fire });
+          fx({ kind: 'ring', x: ev.x, y: ev.y, life: 0.6, max: 0.6, size: ev.r * 1.25, color: ev.key === 'healer' ? P.leafLight : ev.key === 'golem' ? P.leaf : P.fire });
           if (ev.key === 'knight') explosion(ev.x, ev.y, ev.r, true);
           if (ev.key === 'golem') puff(ev.x, ev.y, 10, 16, P.leafDark, ev.r);
         }
-        if (ev.key === 'scout' || ev.key === 'rogue') effects.push({ kind: 'charge', x: ev.from.x, y: ev.from.y, x2: ev.x, y2: ev.y, life: 0.3, max: 0.3 });
+        if (ev.key === 'scout' || ev.key === 'rogue') fx({ kind: 'charge', x: ev.from.x, y: ev.from.y, x2: ev.x, y2: ev.y, life: 0.3, max: 0.3 });
         keepSound.play('ability');
         shake = Math.max(shake, 4);
         break;
       case 'lightning':
-        effects.push({ kind: 'bolt', chain: ev.chain, life: 0.35, max: 0.35 });
+        fx({ kind: 'bolt', chain: ev.chain, life: 0.35, max: 0.35 });
         keepSound.play('zap');
         break;
       case 'charge':
-        effects.push({ kind: 'charge', x: ev.x1, y: ev.y1, x2: ev.x2, y2: ev.y2, life: 0.4, max: 0.4 });
+        fx({ kind: 'charge', x: ev.x1, y: ev.y1, x2: ev.x2, y2: ev.y2, life: 0.4, max: 0.4 });
         puff(ev.x2, ev.y2, 6, 14, P.dirtLight, 30);
         break;
       case 'throw':
@@ -617,17 +662,17 @@ export function openCampaign(opts) {
         break;
       case 'spell':
         keepSound.play(ev.key === 'meteor' ? 'meteor' : 'build');
-        if (ev.key === 'reinforce') effects.push({ kind: 'ring', x: ev.x, y: ev.y, life: 0.6, max: 0.6, size: 40, color: P.roofAlt });
+        if (ev.key === 'reinforce') fx({ kind: 'ring', x: ev.x, y: ev.y, life: 0.6, max: 0.6, size: 40, color: P.roofAlt });
         break;
       case 'heal':
-        for (let i = 0; i < 8; i += 1) effects.push({ kind: 'heal', x: ev.x + (Math.random() - 0.5) * 60, y: ev.y - Math.random() * 20, life: 0.9, max: 0.9 });
+        for (let i = 0; i < 8; i += 1) fx({ kind: 'heal', x: ev.x + (Math.random() - 0.5) * 60, y: ev.y - Math.random() * 20, life: 0.9, max: 0.9 });
         keepSound.play('heal');
         break;
       case 'hex':
-        effects.push({ kind: 'ring', x: ev.x, y: ev.y, life: 0.5, max: 0.5, size: ev.r, color: P.magic });
+        fx({ kind: 'ring', x: ev.x, y: ev.y, life: 0.5, max: 0.5, size: ev.r, color: P.magic });
         break;
       case 'clash':
-        for (let i = 0; i < 2; i += 1) effects.push({ kind: 'spark', x: ev.x, y: ev.y, vx: (Math.random() - 0.5) * 140, vy: -Math.random() * 100, life: 0.2, max: 0.2, color: P.white });
+        for (let i = 0; i < 2; i += 1) fx({ kind: 'spark', x: ev.x, y: ev.y, vx: (Math.random() - 0.5) * 140, vy: -Math.random() * 100, life: 0.2, max: 0.2, color: P.white });
         keepSound.play('clash', { gap: 0.08, volume: 0.5 });
         if (ev.heavy) shake = Math.max(shake, 2);
         break;
@@ -636,10 +681,10 @@ export function openCampaign(opts) {
         say('Your hero is down. Back soon.');
         break;
       case 'heroBack':
-        effects.push({ kind: 'ring', x: ev.x, y: ev.y, life: 0.6, max: 0.6, size: 36, color: P.btnGold });
+        fx({ kind: 'ring', x: ev.x, y: ev.y, life: 0.6, max: 0.6, size: 36, color: P.btnGold });
         break;
       case 'heroMove':
-        effects.push({ kind: 'marker', x: ev.x, y: ev.y, life: 0.8, max: 0.8 });
+        fx({ kind: 'marker', x: ev.x, y: ev.y, life: 0.8, max: 0.8 });
         break;
       case 'poof':
         puff(ev.x, ev.y, 4, 10, P.stoneLight);
@@ -658,12 +703,12 @@ export function openCampaign(opts) {
         keepSound.play('ability');
         break;
       case 'shieldBreak':
-        effects.push({ kind: 'ring', x: ev.x, y: ev.y, life: 0.4, max: 0.4, size: 30, color: P.gem });
-        for (let i = 0; i < 6; i += 1) effects.push({ kind: 'spark', x: ev.x, y: ev.y, vx: (Math.random() - 0.5) * 160, vy: -Math.random() * 120, life: 0.35, max: 0.35, color: P.gem });
+        fx({ kind: 'ring', x: ev.x, y: ev.y, life: 0.4, max: 0.4, size: 30, color: P.gem });
+        for (let i = 0; i < 6; i += 1) fx({ kind: 'spark', x: ev.x, y: ev.y, vx: (Math.random() - 0.5) * 160, vy: -Math.random() * 120, life: 0.35, max: 0.35, color: P.gem });
         keepSound.play('zap', { volume: 0.6 });
         break;
       case 'shieldUp':
-        effects.push({ kind: 'ring', x: ev.x, y: ev.y - 20, life: 0.6, max: 0.6, size: 60, color: P.gem });
+        fx({ kind: 'ring', x: ev.x, y: ev.y - 20, life: 0.6, max: 0.6, size: 60, color: P.gem });
         say('Its shield is back up. Magic breaks shields twice as fast.');
         break;
       case 'split':
@@ -672,19 +717,19 @@ export function openCampaign(opts) {
       case 'burrow':
       case 'surface':
         puff(ev.x, ev.y, 6, 12, B.roadDark, 18);
-        for (let i = 0; i < 5; i += 1) effects.push({ kind: 'debris', x: ev.x, y: ev.y, vx: (Math.random() - 0.5) * 120, vy: (Math.random() - 0.5) * 60, z: 2, vz: 60 + Math.random() * 80, life: 0.7, max: 0.7, size: 1.6 + Math.random() * 1.6, spin: Math.random() - 0.5, color: B.roadDark });
+        for (let i = 0; i < 5; i += 1) fx({ kind: 'debris', x: ev.x, y: ev.y, vx: (Math.random() - 0.5) * 120, vy: (Math.random() - 0.5) * 60, z: 2, vz: 60 + Math.random() * 80, life: 0.7, max: 0.7, size: 1.6 + Math.random() * 1.6, spin: Math.random() - 0.5, color: B.roadDark });
         break;
       case 'summon':
-        effects.push({ kind: 'ring', x: ev.x, y: ev.y, life: 0.6, max: 0.6, size: ev.r * 1.5, color: P.magic });
+        fx({ kind: 'ring', x: ev.x, y: ev.y, life: 0.6, max: 0.6, size: ev.r * 1.5, color: P.magic });
         break;
       case 'enrage':
         showBanner(`${ev.name} is enraged!`, 'boss');
-        effects.push({ kind: 'flash', x: ev.x, y: ev.y - 30, life: 0.5, max: 0.5, size: 60, color: P.fire });
+        fx({ kind: 'flash', x: ev.x, y: ev.y - 30, life: 0.5, max: 0.5, size: 60, color: P.fire });
         shake = Math.max(shake, 6);
         break;
       case 'freeze':
-        effects.push({ kind: 'bolt', chain: [{ x1: ev.from.x, y1: ev.from.y - 50, x2: ev.x, y2: ev.y - 30 }], life: 0.4, max: 0.4 });
-        effects.push({ kind: 'ring', x: ev.x, y: ev.y, life: 0.6, max: 0.6, size: 40, color: P.waterLight });
+        fx({ kind: 'bolt', chain: [{ x1: ev.from.x, y1: ev.from.y - 50, x2: ev.x, y2: ev.y - 30 }], life: 0.4, max: 0.4 });
+        fx({ kind: 'ring', x: ev.x, y: ev.y, life: 0.6, max: 0.6, size: 40, color: P.waterLight });
         say('A tower is frozen for a moment.');
         keepSound.play('zap');
         break;
@@ -747,12 +792,27 @@ export function openCampaign(opts) {
       }
       if (e.kind === 'spark') e.vy += 400 * dt;
     }
-    for (let i = effects.length - 1; i >= 0; i -= 1) if (effects[i].life <= 0) effects.splice(i, 1);
+    // Drop the spent ones in place: no new array every frame.
+    let keep = 0;
+    for (let i = 0; i < effects.length; i += 1) if (effects[i].life > 0) effects[keep++] = effects[i];
+    effects.length = keep;
   }
 
   /* --- drawing --- */
+  const pool = [];      // draw-list entries, reused every frame
+  const queued = [];    // this frame's entries, in drawing order
+  const byFoot = (a, b) => a.y - b.y;
+  function queue(y, kind, ref) {
+    let it = pool[queued.length];
+    if (!it) { it = { y: 0, kind: '', ref: null }; pool.push(it); }
+    it.y = y; it.kind = kind; it.ref = ref;
+    queued.push(it);
+  }
+
   function draw(t) {
+    if (released) return;
     const c = ctx;
+    lowNow = graphics() === 'low';
     beginFrame(4);
     c.setTransform(1, 0, 0, 1, 0, 0);
     c.clearRect(0, 0, canvas.width, canvas.height);
@@ -762,7 +822,7 @@ export function openCampaign(opts) {
       sx = (Math.random() - 0.5) * shake;
       sy = (Math.random() - 0.5) * shake;
     }
-    if (ground) c.drawImage(ground, sx * view.dpr, sy * view.dpr);
+    if (ground?.width) c.drawImage(ground, sx * view.dpr, sy * view.dpr, canvas.width, canvas.height);
     const k = view.s * view.dpr;
     c.setTransform(k, 0, 0, k, (view.ox + sx) * view.dpr, (view.oy + sy) * view.dpr);
     const bucket = bucketFor(k);
@@ -787,19 +847,32 @@ export function openCampaign(opts) {
     }
     if (heroSelected && S.hero) drawRange(c, P, S.hero.x, S.hero.y, 16, C.depth, P.btnGold);
 
-    const items = [];
+    // Everything that stands up, sorted by its foot. The entries are pooled
+    // and reused, so a frame allocates nothing here.
+    queued.length = 0;
     const A = area();
     for (const tr of map.trees) {
       if (tr.x < A.left - 40 || tr.x > A.right + 40 || tr.y < A.top - 10 || tr.y > A.bottom + 70) continue;
-      items.push({ y: tr.y, draw: () => drawTree(c, P, tr, t, bucket, reduced) });
+      queue(tr.y, 'tree', tr);
     }
-    items.push({ y: map.gate.y + 30, draw: () => drawGate(c, t, k) });
-    for (const tw of S.towers.values()) items.push({ y: tw.y + 18, draw: () => drawTower(c, tw, t, k) });
-    for (const e of S.enemies) items.push({ y: e.y + (e.def.flying ? 30 : 0), draw: () => drawEnemy(c, e, t) });
-    for (const s of S.soldiers) if (!s.dead) items.push({ y: s.y, draw: () => drawSoldier(c, s, t) });
-    if (S.hero) items.push({ y: S.hero.y, draw: () => drawHero(c, S.hero, t) });
-    items.sort((a, b) => a.y - b.y);
-    for (const it of items) it.draw();
+    queue(map.gate.y + 30, 'gate', null);
+    for (const tw of S.towers.values()) queue(tw.y + 18, 'tower', tw);
+    for (const e of S.enemies) queue(e.y + (e.def.flying ? 30 : 0), 'enemy', e);
+    for (const s of S.soldiers) if (!s.dead) queue(s.y, 'soldier', s);
+    if (S.hero) queue(S.hero.y, 'hero', S.hero);
+    queued.sort(byFoot);
+    for (const it of queued) {
+      switch (it.kind) {
+        case 'tree': drawTree(c, P, it.ref, t, bucket, reduced); break;
+        case 'gate': drawGate(c, t, k); break;
+        case 'tower': drawTower(c, it.ref, t, k); break;
+        case 'enemy': drawEnemy(c, it.ref, t); break;
+        case 'soldier': drawSoldier(c, it.ref, t); break;
+        case 'hero': drawHero(c, it.ref, t); break;
+        default: break;
+      }
+      it.ref = null;   // hold nothing from frame to frame
+    }
 
     for (const p of S.projectiles) drawProjectile(c, P, p);
     for (const e of effects) drawEffect(c, P, e);
@@ -846,12 +919,12 @@ export function openCampaign(opts) {
       c.beginPath(); c.moveTo(tw.x + 15, top); c.lineTo(tw.x + 30, top + 4 + wave); c.lineTo(tw.x + 15, top + 10); c.closePath();
       c.fillStyle = rgba(col); c.fill(); c.lineWidth = 1.2; c.stroke();
       c.restore();
-      blob(c, tw.x, tw.y - 40, 30, 30, col, 0.12 + Math.sin(t * 2 + tw.x) * 0.04);
+      if (!lowNow) blob(c, tw.x, tw.y - 40, 30, 30, col, 0.12 + Math.sin(t * 2 + tw.x) * 0.04);
     }
     if (tw.frozen > 0) {
       c.save();
       c.globalAlpha = Math.min(1, tw.frozen) * 0.75;
-      blob(c, tw.x, tw.y - 30, 34, 46, P.waterLight, 0.6);
+      if (!lowNow) blob(c, tw.x, tw.y - 30, 34, 46, P.waterLight, 0.6);
       for (let i = 0; i < 5; i += 1) {
         const x = tw.x - 18 + i * 9;
         c.beginPath(); c.moveTo(x, tw.y - 4); c.lineTo(x + 3, tw.y - 22 - (i % 2) * 10); c.lineTo(x + 6, tw.y - 4); c.closePath();
@@ -867,7 +940,7 @@ export function openCampaign(opts) {
     if (e.under) {
       // underground: a mound of earth moving along the road
       const wob = Math.sin(t * 14 + e.seed) * 1.5;
-      blob(c, e.x, e.y, size * 0.55, size * 0.22, P.outline, 0.3);
+      if (!lowNow) blob(c, e.x, e.y, size * 0.55, size * 0.22, P.outline, 0.3);
       c.beginPath(); c.ellipse(e.x, e.y - 3, size * 0.45 + wob, size * 0.2, 0, Math.PI, 0); c.closePath();
       c.fillStyle = rgba(B.roadDark); c.fill(); c.lineWidth = 1.2; c.strokeStyle = rgba(P.outline); c.stroke();
       return;
@@ -877,9 +950,9 @@ export function openCampaign(opts) {
     const anim = e.stun > 0 || e.root > 0 ? 'idle' : held || e.attackT > 0 ? 'attack' : 'walk';
     const phase = e.attackT > 0 ? 1 - e.attackT / 0.4 : 0;
     const y = e.y - e.z;
-    if (e.z > 0) blob(c, e.x, e.y, size * 0.4, size * 0.14, P.outline, 0.3);
+    if (e.z > 0 && !lowNow) blob(c, e.x, e.y, size * 0.4, size * 0.14, P.outline, 0.3);
     const opt = { t, anim, phase, seed: e.seed, facing: e.facing, shadow: e.z <= 0, skin };
-    if (def.boss && e.enraged) blob(c, e.x, y - size * 0.5, size * 0.8, size * 0.8, P.fire, 0.35 + Math.sin(t * 8) * 0.1);
+    if (def.boss && e.enraged && !lowNow) blob(c, e.x, y - size * 0.5, size * 0.8, size * 0.8, P.fire, 0.35 + Math.sin(t * 8) * 0.1);
     drawCharacter(c, art, e.x, y, size, P, opt);
     if (e.flash > 0.05) {
       c.save();
@@ -938,9 +1011,28 @@ export function openCampaign(opts) {
   let raf = 0;
   let last = 0;
   let clock = 0;
-  let afterEnd = 0;
   let stopped = false;
   let crashed = false;
+  // Frame-rate watch: below SLOW_FPS for SLOW_SECONDS in a row (after a
+  // settling-in moment), graphics drop to Low for the rest of the visit.
+  const SLOW_FPS = 40;
+  const SLOW_SECONDS = 3;
+  const fpsWatch = { time: 0, frames: 0, slow: 0, warm: 0, lower: false };
+  // ?debug=1&fps=off: keep the graphics as they are (for measuring High).
+  const watchOff = new URLSearchParams(location.search).get('debug') === '1' && new URLSearchParams(location.search).get('fps') === 'off';
+  function watchFrameRate(raw) {
+    if (watchOff || paused || ended || lowNow || document.visibilityState !== 'visible' || raw > 0.5) return;
+    fpsWatch.warm += raw;
+    fpsWatch.time += raw;
+    fpsWatch.frames += 1;
+    if (fpsWatch.time < 1) return;
+    const fps = fpsWatch.frames / fpsWatch.time;
+    fpsWatch.time = 0;
+    fpsWatch.frames = 0;
+    if (fpsWatch.warm < 2) return;
+    fpsWatch.slow = fps < SLOW_FPS ? fpsWatch.slow + 1 : 0;
+    if (fpsWatch.slow >= SLOW_SECONDS) { fpsWatch.slow = 0; fpsWatch.lower = true; }
+  }
   function frame(now) {
     if (stopped) return;
     raf = requestAnimationFrame(frame);
@@ -948,8 +1040,11 @@ export function openCampaign(opts) {
     // stop the level and offer the way out.
     try {
       if (debugBreak) throw new Error('Debug: broke the loop on purpose.');
-      const dt = Math.min(0.05, (now - (last || now)) / 1000);
+      if (debugSlow) { const until = performance.now() + 30; while (performance.now() < until) { /* a slow phone */ } }
+      const raw = (now - (last || now)) / 1000;
+      const dt = Math.min(0.05, raw);
       last = now;
+      watchFrameRate(raw);
       if (!paused) {
         const slow = slowmo > 0 ? C.slowMo.scale : 1;
         const scale = speed * slow;
@@ -963,15 +1058,15 @@ export function openCampaign(opts) {
           endIn -= dt;
           if (endIn <= 0 && !ended) { ended = true; finishBattle(); }
         }
-        // Once the results are up, let the last effects settle, then stop
-        // the loop: nothing behind the panel needs 60 frames a second.
-        if (ended) {
-          afterEnd += dt;
-          if (afterEnd > 2.5) stopLevel();
-        }
       }
+      if (stopped) return;   // the battle ended this frame and was torn down
       renderHud(dt);
       draw(clock);
+      if (fpsWatch.lower) {
+        // After the frame, never inside it: the change resizes the canvases.
+        fpsWatch.lower = false;
+        if (lowerGraphicsForNow()) say('Graphics lowered to keep the battle smooth. You can switch them back in the pause menu.');
+      }
     } catch (error) {
       crash(error);
     }
@@ -1003,7 +1098,7 @@ export function openCampaign(opts) {
     if (crashed) return;
     crashed = true;
     ended = true;
-    stopLevel();
+    releaseLevel();
     console.error('Kindlekeep campaign stopped:', error);
     try {
       clear(panel);
@@ -1053,6 +1148,20 @@ export function openCampaign(opts) {
   addEventListener('pagehide', onPageHide);
 
   /* --- panels: pause and results --- */
+  function graphicsButton() {
+    const label = () => (graphics() === 'low' ? 'Graphics: Low' : 'Graphics: High');
+    const aria = () => `${label()}. Switch to ${graphics() === 'low' ? 'High' : 'Low'}`;
+    const b = el('button', {
+      class: 'btn-game btn-game--blue btn-game--small', type: 'button', text: label(), 'aria-label': aria(),
+      onclick: () => {
+        setGraphics(graphics() === 'low' ? 'high' : 'low');
+        b.textContent = label();
+        b.setAttribute('aria-label', aria());
+      },
+    });
+    return b;
+  }
+
   function showPanel(kind, result = null) {
     clear(panel);
     panel.hidden = false;
@@ -1063,6 +1172,7 @@ export function openCampaign(opts) {
         el('p', { class: 'camp-panel__sub', text: endless ? `${info.name} · wave ${Math.max(1, S.wave)}` : `${info.name} · wave ${Math.max(1, S.wave)} of ${S.waves}` }),
         el('div', { class: 'camp-panel__actions' }, [
           el('button', { class: 'btn-game', type: 'button', text: 'Keep playing', onclick: resume }),
+          graphicsButton(),
           el('button', {
             class: 'btn-game btn-game--red', type: 'button', text: endless || weekly ? 'End here and keep my score' : 'Leave the battle',
             onclick: () => {
@@ -1070,6 +1180,7 @@ export function openCampaign(opts) {
               // Endless or the Weekly boss keeps what was scored so far.
               ended = true;
               if (endless || weekly || spec.kind === 'daily') { paused = false; panel.hidden = true; finishBattle(true); return; }
+              releaseLevel();
               opts.finish(0).catch(() => null);
               close(null);
             },
@@ -1082,8 +1193,7 @@ export function openCampaign(opts) {
     // results
     const scored = endless || weekly || spec.kind === 'daily';
     const won = S.over === 'won' && !endless;
-    const stars = won && !scored ? battle.stars() : 0;
-    const score = battle.score();
+    const { stars, score } = takeOutcome();
     const starRow = scored
       ? el('div', { class: 'camp-score' }, [
           el('b', { class: 'num', text: score.toLocaleString() }),
@@ -1127,6 +1237,9 @@ export function openCampaign(opts) {
     panel.querySelector('.btn-game:last-child')?.focus();
   }
 
+  // The results are plain HTML: a hero is its ability's mark, not a portrait canvas.
+  const heroBadge = (key) => el('span', { class: 'camp-loot__hero', 'aria-hidden': 'true', text: ABILITY_ICON[key] ?? '⭐' });
+
   function fillLoot(loot, result) {
     clear(loot);
     if (result === 'saving') { loot.append(el('p', { class: 'camp-loot__note', text: 'Counting the loot…' })); return; }
@@ -1153,13 +1266,13 @@ export function openCampaign(opts) {
         loot.append(el('div', { class: 'camp-loot__item' }, [coinEl, el('b', { class: 'num', text: `+${r.amount}` }), el('span', { text: 'gold' })]));
       } else if (r.kind === 'xp') {
         loot.append(el('div', { class: 'camp-loot__item' }, [
-          characterCanvas(r.character, 40, P),
+          heroBadge(r.character),
           el('b', { class: 'num', text: `+${r.amount} XP` }),
           el('span', { text: `${characterInfo(r.character)?.name ?? r.character} · campaign level ${heroLevelFor(r.total)}` }),
         ]));
       } else if (r.kind === 'cards') {
         loot.append(el('div', { class: 'camp-loot__item' }, [
-          characterCanvas(r.character, 40, P),
+          heroBadge(r.character),
           el('b', { class: 'num', text: `×${r.count}` }),
           el('span', { text: `${characterInfo(r.character)?.name ?? r.character} cards` }),
         ]));
@@ -1170,17 +1283,58 @@ export function openCampaign(opts) {
   // The results panel shows at once and every button on it works while the
   // result saves; the save never holds the screen. A save that hangs gives up
   // after SAVE_TIMEOUT_MS with a "Try again".
+  /**
+   * Frees the level before anything else is shown: the canvases, the
+   * sprites, every effect and entity. The results that follow are plain
+   * HTML over a plain background, and nothing of the battle stays in memory
+   * while they're up. Safe to call more than once.
+   */
+  let released = false;
+  function releaseLevel() {
+    stopLevel();
+    if (released) return;
+    released = true;
+    closeMenu();
+    root.classList.add('is-released');
+    releaseCanvases(canvas);
+    if (ground) { releaseCanvases(ground); ground = null; }
+    effects.length = 0;
+    queued.length = 0;
+    pool.length = 0;
+    S.enemies.length = 0;
+    S.projectiles.length = 0;
+    S.soldiers.length = 0;
+    S.zones.length = 0;
+    S.queue.length = 0;
+    S.towers.clear();
+    clear(spotsLayer);
+    clearSprites();
+  }
+
+  // What the battle came to, taken before the teardown (score() reads the
+  // enemies, which are gone after it) and shown and saved from here on.
+  let outcome = null;
+  function takeOutcome() {
+    if (outcome) return outcome;
+    const scored = endless || weekly || spec.kind === 'daily';
+    const score = battle.score();
+    const stars = S.over === 'won' && !scored ? battle.stars() : 0;
+    outcome = { score, stars, sent: scored ? score : stars };
+    return outcome;
+  }
+
   let finalResult = null;
   let saveTry = 0;
   async function finishBattle(early = false) {
     if (early && !S.over) S.over = 'ended';
-    const scored = endless || weekly || spec.kind === 'daily';
+    const { sent } = takeOutcome();
+    releaseLevel();
     const mine = ++saveTry;
     showPanel('results', 'saving');
     let timer = 0;
     try {
       const saved = await Promise.race([
-        opts.finish(scored ? battle.score() : S.over === 'won' ? battle.stars() : 0),
+        opts.finish(sent),
         new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Saving is taking too long. Check the connection and try again.')), SAVE_TIMEOUT_MS); }),
       ]);
       if (closed || mine !== saveTry) return;
@@ -1207,20 +1361,22 @@ export function openCampaign(opts) {
   function close(result, { replay = false, next = false } = {}) {
     if (closed) return;
     closed = true;
-    stopLevel();
+    releaseLevel();
     removeEventListener('pagehide', onPageHide);
+    removeEventListener('kindlekeep:graphics', onGraphics);
     observer.disconnect();
     themeObserver.disconnect();
-    if (ground) { ground.width = 0; ground.height = 0; ground = null; }
-    canvas.width = 0;
-    canvas.height = 0;
+    releaseCanvases(root);   // the hero's portrait in the bar, and anything else
     root.remove();
+    if (window.__campDebug?.state === S) delete window.__campDebug;
     opts.onClose?.(result ?? finalResult, { replay, next });
   }
 
   const observer = new ResizeObserver(layout);
   observer.observe(root);
-  const themeObserver = new MutationObserver(() => { P = readKeepPalette(); skin = worldSkin(P, spec.biome); clearSprites(); paintGround(); });
+  const onGraphics = () => { lowNow = graphics() === 'low'; layout(); };
+  addEventListener('kindlekeep:graphics', onGraphics);
+  const themeObserver = new MutationObserver(() => { if (released) return; P = readKeepPalette(); skin = worldSkin(P, spec.biome); clearSprites(); paintGround(); });
   themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
   layout();
   showBanner(info.name, 'title');

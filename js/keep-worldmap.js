@@ -11,14 +11,14 @@
  * Heroic and Iron.
  */
 
-import { el, clear } from './ui.js?v=55';
-import { BALANCE } from './keep-balance.js?v=55';
-import { WORLDS, LEVELS_PER_WORLD, levelSpec, isBossLevel } from './keep-levels.js?v=55';
-import { readKeepPalette, rgba } from './keep-art.js?v=55';
-import { biome } from './keep-campaign-art.js?v=55';
-import { drawTree } from './keep-world.js?v=55';
-import { blob, texture, seeded, hash2, bucketFor, gameText } from './keep-paint.js?v=55';
-import { keepSound } from './keep-sound.js?v=55';
+import { el, clear } from './ui.js?v=56';
+import { BALANCE } from './keep-balance.js?v=56';
+import { WORLDS, LEVELS_PER_WORLD, levelSpec, isBossLevel } from './keep-levels.js?v=56';
+import { readKeepPalette, rgba } from './keep-art.js?v=56';
+import { biome } from './keep-campaign-art.js?v=56';
+import { drawTree } from './keep-world.js?v=56';
+import { blob, texture, seeded, hash2, bucketFor, gameText, canvasScale, fitScale, releaseCanvases } from './keep-paint.js?v=56';
+import { keepSound } from './keep-sound.js?v=56';
 
 const C = BALANCE.campaign;
 const R = C.rewards;
@@ -39,7 +39,9 @@ function nodeAt(level, w) {
 /** Paints one world's landscape and road onto a canvas `w` × `h` css pixels. */
 function paintSection(canvas, world, w, P) {
   const h = sectionHeight();
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  // A section is a tall pre-rendered layer: 1.5× at most, and under the
+  // per-canvas cap. Only the sections near the screen hold pixels at all.
+  const dpr = fitScale(w, h, canvasScale('layer'));
   canvas.width = Math.round(w * dpr);
   canvas.height = Math.round(h * dpr);
   const c = canvas.getContext('2d');
@@ -184,8 +186,9 @@ export function openWorldMap(opts) {
     for (const e of entries) {
       const s = sections.find((x) => x.section === e.target);
       if (!s) continue;
+      s.near = e.isIntersecting;
       if (e.isIntersecting) {
-        if (s.painted !== width()) { paintSection(s.canvas, s.w, width(), P); s.painted = width(); }
+        if (!root.hidden && s.painted !== width()) { paintSection(s.canvas, s.w, width(), P); s.painted = width(); }
       } else if (s.painted) {
         s.canvas.width = 0; s.canvas.height = 0; s.painted = 0;
       }
@@ -195,6 +198,7 @@ export function openWorldMap(opts) {
 
   const onResize = () => {
     renderNodes();
+    if (root.hidden) return;
     for (const s of sections) if (s.painted) { paintSection(s.canvas, s.w, width(), P); s.painted = width(); }
   };
   const ro = new ResizeObserver(onResize);
@@ -219,6 +223,7 @@ export function openWorldMap(opts) {
     const starGold = Math.round((R.star_gold_base + R.star_gold_per_world * w) * mult);
     const challengeGold = Math.round((R.challenge_gold_base + R.challenge_gold_per_world * w) * mult);
     const ironName = C.towers[spec.ironKind].plural;
+    releaseCanvases(sheet);   // the hero picker's portraits
     clear(sheet);
     sheet.hidden = false;
     sheet.append(
@@ -270,11 +275,22 @@ export function openWorldMap(opts) {
   };
   document.addEventListener('keydown', onKey);
 
+  function repaintNear() {
+    if (root.hidden) return;
+    for (const s of sections) {
+      if (s.near && s.painted !== width()) { paintSection(s.canvas, s.w, width(), P); s.painted = width(); }
+    }
+  }
+  // High/Low graphics changed: repaint the sections on screen at the new size.
+  const onGraphics = () => { for (const s of sections) s.painted = 0; repaintNear(); };
+  addEventListener('kindlekeep:graphics', onGraphics);
+
   function close() {
+    removeEventListener('kindlekeep:graphics', onGraphics);
     io.disconnect();
     ro.disconnect();
     document.removeEventListener('keydown', onKey);
-    for (const s of sections) { s.canvas.width = 0; s.canvas.height = 0; }
+    releaseCanvases(root);   // the sections and the level sheet's portraits
     root.remove();
     opts.onClose?.();
   }
@@ -282,7 +298,18 @@ export function openWorldMap(opts) {
   return {
     close,
     /** Hides the map while a battle is on top, and shows it again after. */
-    hide(on) { root.hidden = on; if (on) sheet.hidden = true; },
+    hide(on) {
+      root.hidden = on;
+      if (on) {
+        // A battle is on top: hold no pixels while it runs.
+        sheet.hidden = true;
+        releaseCanvases(sheet);
+        clear(sheet);
+        for (const s of sections) { s.canvas.width = 0; s.canvas.height = 0; s.painted = 0; }
+      } else {
+        repaintNear();
+      }
+    },
     /** New stars after a battle: redraws the nodes in place, no repaint, no network. */
     update(nextProgress) {
       for (const [k, v] of nextProgress) progress.set(k, v);
@@ -291,6 +318,6 @@ export function openWorldMap(opts) {
       renderNodes();
     },
     root,
-    setPalette() { P = readKeepPalette(); for (const s of sections) s.painted = 0; },
+    setPalette() { P = readKeepPalette(); for (const s of sections) s.painted = 0; repaintNear(); },
   };
 }

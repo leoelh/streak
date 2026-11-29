@@ -81,7 +81,7 @@ One shared app, several **profiles**. A profile is a person (starts with two, mo
 │   ├── games.js            # Game cards, daily challenge, canvas games, turn-based boards
 │   ├── keep.js             # Kindlekeep page: HUD, sheets, build/upgrade/move, heroes, attack, log
 │   ├── keep-scene.js       # Kindlekeep's base on canvas: camera, gestures, render loop
-│   ├── keep-paint.js       # Kindlekeep paint box: outlined shapes, gradients, brush textures, zoom-aware sprite cache
+│   ├── keep-paint.js       # Kindlekeep paint box: shapes, textures, sprite cache, and the canvas memory budget (canvasScale, fitScale, Graphics High/Low)
 │   ├── keep-art.js         # Kindlekeep palette and characters: heroes, the Gloom, soldiers, villagers (animated)
 │   ├── keep-art-buildings.js # Kindlekeep buildings: one drawing per type, still parts as sprites, live parts per frame
 │   ├── keep-world.js       # Kindlekeep landscape and life: ground chunks, river, cliff, trees, villagers, day/night
@@ -538,7 +538,57 @@ A Kingdom Rush-style tower-defence campaign against the Gloom, built so it never
 - **Stopping a level, and getting out of one.** A battle screen has one `stopLevel()` (`keep-campaign.js`): it cancels the animation frame, clears every timer, removes every listener outside the screen and releases captured pointers. It runs when a battle ends (the loop stops 2.5s after the results come up, so nothing renders behind the panel), when it's left, when a frame throws, and on `pagehide`. `close()` calls it, then removes the screen. Every frame is wrapped: an error shows "Something broke" with a way back to the map, never a frozen screen.
 - **The UI never waits on the network.** The results panel shows at once and its buttons work while the result saves; the save gives up after 15s with "Try again" and a toast. "Next level" waits for the save and only appears if the server counted the win (not "too quick"). After a battle, `onClose` puts the map (or the keep) back **synchronously** (`showCampaignHome`) before anything else; every way out of `startCampaign`, failures included, ends there. The keep is `inert` while a battle or the map is up, so a path that forgets to restore it freezes the whole app (that was the bug: a refused "Next level" left the keep inert under a hidden map).
 - **Light on Supabase** (free plan): a battle is two requests, `game_campaign_start` and `game_campaign_finish`, and nothing is saved per frame or per wave. What the finish returns (wallet, XP, cards, the counted stars) is applied locally (`applyCampaignResult`) and the map updates in place (`worldMap.update`); nothing is read back. Opening the keep makes one campaign call (`game_campaign_open`, for the tier); the hub reads the rest once, and again only after 5 minutes. Campaign requests time out after 15s.
-- **`?debug=1`** adds Win, Lose and Break buttons to the battle HUD: end the battle at once (`battle.debugEnd`) or throw in the loop. A win under the level's minimum time is refused by the server as too quick, by design.
+- **`?debug=1`** adds Win, Lose, Break and Slow buttons to the battle HUD: end the battle at once (`battle.debugEnd`), throw in the loop, or burn 30ms a frame (to test the automatic drop to Low). `&fps=off` turns that drop off, for measuring High. `window.__campDebug` (debug only, removed on close) exposes the battle and its entity counts to tests. A win under the level's minimum time is refused by the server as too quick, by design.
+
+#### Kindlekeep memory rules (iPhone)
+
+iOS WebKit kills a page that holds too much ("A problem repeatedly occurred on …/keep.html"), at a fraction of what desktop Chrome allows, and it frees a dropped canvas only when its own GC gets round to it. Every Kindlekeep screen keeps to these rules; a change that breaks one is a crash on a phone, even if Chrome never notices.
+
+- **Canvas sizes go through the budget in `keep-paint.js`.** Never `devicePixelRatio` directly.
+  - `canvasScale('screen')` (at most 2, Low 1.25) for a game canvas: the keep, a raid, a battle, portraits, icons.
+  - `canvasScale('layer')` (at most 1.5, Low 1) for a big pre-rendered layer: a battle's ground, map thumbnails, the world map's sections.
+  - `fitScale(w, h, scale)` keeps any one canvas under `MAX_CANVAS_PIXELS` (4 million), and all of them together stay well under 50 million.
+  - Sprites share one budget (6M device pixels on a phone, 2.5M on Low) and one zoom cap (`maxBucket`).
+- **Nothing pre-renders a whole big map.**
+  - The keep's ground is 256px chunks.
+  - The world map paints only the sections near the screen and releases the rest.
+  - A battle's ground is one screen-sized layer.
+- **A canvas that's done with is zeroed before it's dropped** (`releaseCanvases(node)`). That covers:
+  - every sheet re-render and close (`renderSheet`, `closeSheet`);
+  - the hero modal, the world map's level sheet, and the world map on close;
+  - a battle's canvases, and the keep scene's `destroy`.
+- **Hidden screens hold no pixels.**
+  - `scene.suspend(true)` zeroes the keep's canvas and clears the sprites while a battle, the world map or a raid is on top; resuming repaints.
+  - The world map releases every section while a battle hides it.
+- **Teardown before results (`releaseLevel` in `keep-campaign.js`).** When a battle ends, the outcome is captured first (`takeOutcome`: `score()` reads the enemies). Then everything goes:
+  - the frame loop, timers and listeners (`stopLevel`);
+  - the screen and ground canvases;
+  - the sprites, effects, enemies, projectiles, soldiers, zones and towers;
+  - the build spots.
+
+  Only then do the results show: plain HTML over a CSS backdrop (`.camp.is-released`), hero rewards as badges, not portrait canvases. The next level is built only when "Next level" is tapped. `close()` runs the same teardown, then zeroes everything left in the screen and drops the graphics listener.
+- **Effects are capped** (`fx()` in `keep-campaign.js`): 300 in all (120 on Low), and per kind:
+  - damage numbers 40, coins 40, debris 80, sparks 80, smoke 60, fire 60, heals 30.
+
+  Past a cap the oldest goes first. Low drops smoke and debris entirely, and the glows and shadows under towers and enemies. Every effect goes through `fx()`; never push to `effects` directly.
+- **A frame allocates nothing it can reuse.**
+  - Spent effects are compacted in place.
+  - The draw list is a pool of reused entries, not a closure per thing per frame.
+  - The sim's per-tick lists are pruned in place (`prune` in `keep-td.js`).
+- **No full-screen `backdrop-filter` over a game canvas** (it costs iOS another screen of GPU memory): the battle panel uses a solid scrim.
+- **No `getImageData` or `toDataURL`.**
+- **Graphics: High / Low.**
+  - The switch is in the Campaign hub and the battle's pause menu. It's a device preference (`localStorage 'streak.keep.graphics'`, like the sound), applied live through the `kindlekeep:graphics` event.
+  - Below 40 fps for 3 seconds in a row, a battle drops to Low for the rest of the visit and says so (`lowerGraphicsForNow`).
+- **Measured, not guessed**, in Chromium at 390×844 and DPR 3 with a canvas probe (every canvas through WeakRefs, pixels held, ones dropped unzeroed, timers, listeners, heap after forced GC):
+
+  | | before | after |
+  |---|---|---|
+  | during a battle | 17–19M canvas pixels | 4.5–7.8M |
+  | on the results screen | 17M | 0.2M |
+  | back on the map | 14–19M, plus 10 portraits dropped unzeroed per level | 3.6–7.1M, none dropped unzeroed |
+
+  Twenty levels in a row and 30 Endless waves stay flat. Re-run the probe after any canvas change: memory must stay flat from level to level.
 - **Sound** (`js/keep-sound.js`): synthesised, off by default, the same switch as the Games page.
 - **What it pays is the server's** (`sql/2026-11-kindlekeep-worlds.sql`): `game_campaign_open` (tier, today, week, the rules; settles finished Daily maps and Weekly bosses), `game_campaign_start(profile, mode, world, level, hero)` (unlocks in order per tier; heroic and iron need a win; Endless needs world 1; Daily and Weekly need 1-5; one Daily a day, 3 Weekly attempts), `game_campaign_finish(profile, run, result)` (result = stars, score, waves or damage), `game_campaign_prestige`. New stars pay once ever per tier (gold, and a card per star for one hero you have); replays pay a trickle, 5 a day; every win pays hero XP. Results are checked against the clock: a level won faster than `min_seconds_base + min_seconds_per_index × index`, Endless waves beyond time ÷ `seconds_per_wave`, Weekly damage beyond time × `max_dps`, a Daily score over the cap, all refused or cut. The whole campaign pays about 4,000 gold a tier.
 - **Balance**: every number is `BALANCE.campaign` in `keep-balance.js`: towers and specials, enemies and bosses, worlds, the generator's ramp, the modes, hero XP, abilities, spells, and `rewards`. `rewards` is MIRRORED in `game_campaign_rules`: a battle refuses to start if they differ (`campaignRulesMatch`), so change both and bump `rewards.version`. None of it touches the raid's `game_battle_rules` or `BALANCE.version`.
@@ -618,7 +668,7 @@ Quality floor, not negotiable: responsive to mobile, visible keyboard focus, `pr
 - Ask before adding a dependency. The answer is usually no.
 - Every Supabase call wrapped in try/catch, every failure surfaced as a toast — never a silent no-op or a bare `console.error`.
 - Kindlekeep gold, gems, buildings, heroes, rewards and raids change only through the `game_*` Postgres functions. Never add a write policy to a game table, and never compute a payout in JS (the raid bar's "up to" is a preview; the server decides).
-- Kindlekeep campaign payouts are `BALANCE.campaign.rewards`, mirrored in `game_campaign_rules` and paid only by `game_campaign_finish`; never compute a payout in JS. Levels come from seeds (`keep-levels.js`): change a generator number and every level changes for both profiles, so re-run the bot (every level of a world must stay winnable). A campaign battle is stopped only through `stopLevel()`/`close()`, and after one the app's screens are restored synchronously, before any request. Kindlekeep art is one drawing function per object (a character in `DRAW`, a building in `ART`, a campaign effect in `drawEffect`), colours from `--keep-*` tokens only.
+- Kindlekeep campaign payouts are `BALANCE.campaign.rewards`, mirrored in `game_campaign_rules` and paid only by `game_campaign_finish`; never compute a payout in JS. Levels come from seeds (`keep-levels.js`): change a generator number and every level changes for both profiles, so re-run the bot (every level of a world must stay winnable). A campaign battle is stopped only through `stopLevel()`/`close()`, and after one the app's screens are restored synchronously, before any request. Kindlekeep canvases follow the memory rules above: sizes through `canvasScale`/`fitScale`, zeroed before they're dropped, effects through `fx()`. Kindlekeep art is one drawing function per object (a character in `DRAW`, a building in `ART`, a campaign effect in `drawEffect`), colours from `--keep-*` tokens only.
 - Kindlekeep combat numbers live only in `BALANCE` (`js/keep-balance.js`). The raid rules the server checks are mirrored in `game_battle_rules`: change both together, and bump `BALANCE.version` when old replays would change. `keep-sim.js` stays deterministic: no `Math.random`, no trigonometry, no frame-time maths.
 - Every list has a defined empty state and loading state before it ships.
 - Currency: **one currency per section, fixed.** Trading is entered and stored in **USD**; finances in **MAD**. Neither form offers a choice, and nothing is converted on save. The top-bar toggle (Auto / MAD / USD) is display only — it converts on the fly and must never write to the database; "Auto" is the default and shows each section in its own currency. Every page calls `useCurrency('trading' | 'finances')` once, then formats through the `ui.js` helpers (`formatMoney`, `formatSignedMoney`, `compactMoney`, `compactNumber`), never a bare `Intl.NumberFormat`. The single stored rate means **MAD per 1 USD**.
