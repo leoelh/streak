@@ -14,21 +14,26 @@
  * place this page talks to Supabase.
  */
 
-import { supabase, describeError } from './supabase.js?v=51';
-import { requireSession } from './auth.js?v=51';
-import { requireActiveProfile, listProfiles } from './profiles.js?v=51';
-import { el, clear, toast, setBusy, applyProfileTheme, emptyState, initials, skeletonList } from './ui.js?v=51';
-import { announceWallet, COIN_SVG } from './gold.js?v=51';
-import { deviceTimezone } from './rewards.js?v=51';
+import { supabase, describeError } from './supabase.js?v=52';
+import { requireSession } from './auth.js?v=52';
+import { requireActiveProfile, listProfiles } from './profiles.js?v=52';
+import { el, clear, toast, setBusy, applyProfileTheme, emptyState, initials, skeletonList, fireConfetti } from './ui.js?v=52';
+import { announceWallet, COIN_SVG } from './gold.js?v=52';
+import { deviceTimezone } from './rewards.js?v=52';
 import {
   GAME_NAME, CHARACTERS, RARITIES, BUILDING_INFO, BUILDERS, MAX_CHARACTER_LEVEL, GRID,
   characterInfo, statsAt, levelNow, isBuilding, secondsLeft, formatDuration, gemsToFinish,
   mineStock, formatNumber,
-} from './keep-data.js?v=51';
-import { readKeepPalette, characterCanvas, buildingIcon } from './keep-art.js?v=51';
-import { createBaseScene } from './keep-scene.js?v=51';
-import { BALANCE, buildingAt, troopAt, rulesMatch, DEFENSES } from './keep-balance.js?v=51';
-import { openRaid, shortName } from './keep-battle.js?v=51';
+} from './keep-data.js?v=52';
+import { readKeepPalette, characterCanvas, paintPortrait } from './keep-art.js?v=52';
+import { buildingIcon } from './keep-art-buildings.js?v=52';
+import { createBaseScene } from './keep-scene.js?v=52';
+import { BALANCE, buildingAt, troopAt, rulesMatch, DEFENSES } from './keep-balance.js?v=52';
+import { openRaid, shortName } from './keep-battle.js?v=52';
+import { openCampaign, mapThumbnail } from './keep-campaign.js?v=52';
+import { MAPS } from './keep-maps.js?v=52';
+import { heroStats } from './keep-td.js?v=52';
+import { keepSound } from './keep-sound.js?v=52';
 
 const NOT_SET_UP = new Set(['PGRST202', '42883', '42P01', 'PGRST205']);
 
@@ -50,6 +55,8 @@ const state = {
   raid: null,           // the open raid or replay
   raids: { loaded: false, missing: false, defense: [], attack: [], today: 0, unseen: 0 },
   logView: 'defense',
+  campaign: { loaded: false, missing: false, maps: new Map(), progress: new Map() },
+  battleOpen: false,
 };
 
 let refs = {};
@@ -159,35 +166,62 @@ function coinIcon() {
   return span;
 }
 
+let shownGold = null;
+
 function renderHud() {
   const scouting = state.scouting;
   const buildings = scouting ? scouting.buildings : state.buildings;
   refs.title.textContent = scouting ? `${scouting.profile.name}’s keep` : GAME_NAME;
   refs.sub.textContent = scouting
     ? `Town hall ${townHall(buildings)} · scouting`
-    : `${state.profile.name}’s keep · Town hall ${townHall()}`;
+    : `${state.profile.name} · Town hall ${townHall()}`;
 
   clear(refs.res);
   if (scouting) {
-    refs.res.append(el('span', { class: 'keep-res', title: 'Trophies' }, [el('span', { 'aria-hidden': 'true', text: '🏆 ' }), String(scouting.wallet?.trophies ?? 0)]));
+    refs.res.append(el('span', { class: 'keep-res', title: 'Trophies' }, [el('span', { class: 'keep-res__icon', 'aria-hidden': 'true', text: '🏆' }), el('b', { text: String(scouting.wallet?.trophies ?? 0) })]));
     return;
   }
   const cap = capacity();
+  const gold = state.wallet.gold;
+  const number = el('b', { class: 'num', text: formatNumber(shownGold ?? gold) });
+  const pill = el('span', {
+    class: `keep-res keep-res--gold${gold >= cap ? ' is-full' : ''}`,
+    title: `${formatNumber(gold)} gold. Mines can fill you up to ${formatNumber(cap)}.`,
+    'aria-label': `${formatNumber(gold)} gold, storage ${formatNumber(cap)}`,
+  }, [coinIcon(), number, el('small', { class: 'num', text: `/${formatNumber(cap)}` })]);
   refs.res.append(
-    el('span', {
-      class: `keep-res keep-res--gold${state.wallet.gold >= cap ? ' is-full' : ''}`,
-      title: `${formatNumber(state.wallet.gold)} gold. Mines can fill you up to ${formatNumber(cap)}.`,
-      'aria-label': `${formatNumber(state.wallet.gold)} gold, storage ${formatNumber(cap)}`,
-    }, [coinIcon(), el('b', { class: 'num', text: formatNumber(state.wallet.gold) }), el('small', { class: 'num', text: `/${formatNumber(cap)}` })]),
-    el('span', { class: 'keep-res', 'aria-label': `${state.wallet.gems} gems`, title: 'Gems: finish a build early' }, [
-      el('span', { 'aria-hidden': 'true', text: '💎' }), el('b', { class: 'num', text: formatNumber(state.wallet.gems) }),
+    el('div', { class: 'keep-res-row' }, [pill]),
+    el('div', { class: 'keep-res-row' }, [
+      el('span', { class: 'keep-res', 'aria-label': `${state.wallet.gems} gems`, title: 'Gems: finish a build early' }, [
+        el('span', { class: 'keep-res__icon', 'aria-hidden': 'true', text: '💎' }), el('b', { class: 'num', text: formatNumber(state.wallet.gems) }),
+      ]),
+      el('span', {
+        class: 'keep-res',
+        'aria-label': `${BUILDERS - busyBuilders()} of ${BUILDERS} builders free`,
+        title: 'Builders: one build or upgrade each',
+      }, [el('span', { class: 'keep-res__icon', 'aria-hidden': 'true', text: '🔨' }), el('b', { class: 'num', text: `${BUILDERS - busyBuilders()}/${BUILDERS}` })]),
     ]),
-    el('span', {
-      class: 'keep-res',
-      'aria-label': `${BUILDERS - busyBuilders()} of ${BUILDERS} builders free`,
-      title: 'Builders: one build or upgrade each',
-    }, [el('span', { 'aria-hidden': 'true', text: '🔨' }), el('b', { class: 'num', text: `${BUILDERS - busyBuilders()}/${BUILDERS}` })]),
   );
+  // More gold than last time: the counter bounces and counts up to it.
+  const from = shownGold;
+  shownGold = gold;
+  if (from !== null && gold > from && !reducedMotion()) {
+    pill.classList.add('is-bump');
+    const start = performance.now();
+    const step = (now) => {
+      const k = Math.min(1, (now - start) / 650);
+      number.textContent = formatNumber(from + (gold - from) * (1 - (1 - k) ** 3));
+      if (k < 1 && number.isConnected) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  } else {
+    number.textContent = formatNumber(gold);
+  }
+}
+
+function reducedMotion() {
+  return document.documentElement.dataset.motion === 'system'
+    && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
 function setWallet(wallet) {
@@ -203,13 +237,14 @@ const TABS = [
   { key: 'keep', label: 'Keep', icon: '🏰' },
   { key: 'build', label: 'Build', icon: '🔨' },
   { key: 'heroes', label: 'Heroes', icon: '🛡️' },
+  { key: 'campaign', label: 'Campaign', icon: '🗺️' },
   { key: 'attack', label: 'Attack', icon: '⚔️' },
   { key: 'log', label: 'Log', icon: '📜' },
 ];
 
 function activeTab() {
   if (state.scouting || state.sheet === 'attack' || state.sheet === 'deck') return 'attack';
-  if (state.sheet === 'build' || state.sheet === 'heroes' || state.sheet === 'log') return state.sheet;
+  if (state.sheet === 'build' || state.sheet === 'heroes' || state.sheet === 'log' || state.sheet === 'campaign') return state.sheet;
   return 'keep';
 }
 
@@ -250,6 +285,9 @@ function onTab(key) {
   } else if (key === 'log') {
     if (state.scouting) stopScouting();
     openSheet('log');
+  } else if (key === 'campaign') {
+    if (state.scouting) stopScouting();
+    openSheet('campaign');
   }
   renderTabs();
 }
@@ -315,6 +353,7 @@ function renderSheet() {
   else if (state.sheet === 'attack') renderAttackSheet();
   else if (state.sheet === 'deck') renderDeckSheet();
   else if (state.sheet === 'log') renderLogSheet();
+  else if (state.sheet === 'campaign') renderCampaignSheet();
   const body = refs.sheet.querySelector('.keep-sheet__body');
   if (body) body.scrollTop = scroll;
 }
@@ -469,13 +508,26 @@ function piecesFor(c) {
   return state.charLevels.get(`${info?.rarity}:${c.level + 1}`) ?? null;
 }
 
+/** The biggest of each stat any hero can reach: what the stat bars are measured against. */
+const STAT_MAX = (() => {
+  const m = { health: 1, damage: 1, speed: 1, range: 1 };
+  for (const c of CHARACTERS) {
+    const s = statsAt(c, MAX_CHARACTER_LEVEL);
+    m.health = Math.max(m.health, s.health);
+    m.damage = Math.max(m.damage, s.damage || s.heal * 3);
+    m.speed = Math.max(m.speed, s.speed);
+    m.range = Math.max(m.range, s.range);
+  }
+  return m;
+})();
+
 function heroCard(info, owned) {
   const rarity = RARITIES[info.rarity];
   const cost = owned ? piecesFor(owned) : null;
   const ready = cost && owned.pieces >= cost.pieces;
-  const portrait = characterCanvas(info.key, 76, P, { silhouette: !owned });
+  const portrait = characterCanvas(info.key, 112, P, { silhouette: !owned });
   return el('button', {
-    class: `hero-card${owned ? '' : ' is-locked'}${ready ? ' is-ready' : ''}`,
+    class: `hero-card hero-card--${info.rarity}${owned ? '' : ' is-locked'}${ready ? ' is-ready' : ''}`,
     type: 'button',
     style: `--rarity: var(${rarity.token})`,
     'aria-label': owned
@@ -483,9 +535,14 @@ function heroCard(info, owned) {
       : `Not found yet, ${rarity.label.toLowerCase()}`,
     onclick: () => openHero(info.key),
   }, [
-    owned ? el('span', { class: 'hero-card__level num', text: `Lv ${owned.level}` }) : null,
-    portrait,
+    el('span', { class: 'hero-card__frame' }, [
+      el('span', { class: 'hero-card__glow', 'aria-hidden': 'true' }),
+      portrait,
+      owned ? el('span', { class: 'hero-card__level num', text: `${owned.level}` }) : null,
+      el('span', { class: 'hero-card__gem', 'aria-hidden': 'true' }),
+    ]),
     el('span', { class: 'hero-card__name', text: owned ? info.name : '???' }),
+    el('span', { class: 'hero-card__role', text: owned ? info.role : rarity.label }),
     owned
       ? cost
         ? el('span', { class: 'hero-card__bar', 'aria-hidden': 'true' }, [
@@ -493,22 +550,24 @@ function heroCard(info, owned) {
             el('i', { class: 'num', text: `${owned.pieces}/${cost.pieces}` }),
           ])
         : el('span', { class: 'hero-card__max', text: 'Max level' })
-      : el('span', { class: 'hero-card__rarity', text: rarity.label }),
+      : el('span', { class: 'hero-card__bar is-empty', 'aria-hidden': 'true' }, el('i', { text: 'Not found yet' })),
   ]);
 }
 
 function renderHeroesSheet() {
   const owned = new Map(state.characters.map((c) => [c.character, c]));
   const sorted = [...CHARACTERS].sort((a, b) =>
-    Number(owned.has(b.key)) - Number(owned.has(a.key)) || RARITIES[a.rarity].rank - RARITIES[b.rarity].rank);
+    Number(owned.has(b.key)) - Number(owned.has(a.key)) || RARITIES[b.rarity].rank - RARITIES[a.rarity].rank);
   const body = el('div', { class: 'keep-sheet__body' }, [
     el('div', { class: 'hero-grid' }, sorted.map((info) => heroCard(info, owned.get(info.key)))),
-    el('p', { class: 'faint keep-hint', text: 'Daily chests can hold any hero. Streak chests (3, 7, 14, 30, 60 and 100 days) always bring one you don’t have yet.' }),
+    el('p', { class: 'faint keep-hint', text: 'Daily chests can hold any hero. Streak chests (3, 7, 14, 30, 60 and 100 days) always bring one you don’t have yet. Campaign stars bring cards too.' }),
   ]);
   refs.sheet.append(sheetHead('Heroes', `${owned.size} of ${CHARACTERS.length} found`), body);
 }
 
-function openHero(key) {
+let portraitLoop = 0;
+
+function openHero(key, { celebrate = false } = {}) {
   const info = characterInfo(key);
   const owned = state.characters.find((c) => c.character === key);
   const rarity = RARITIES[info.rarity];
@@ -518,12 +577,18 @@ function openHero(key) {
   const now = statsAt(info, level);
   const next = owned && level < MAX_CHARACTER_LEVEL ? statsAt(info, level + 1) : null;
   const cost = owned ? piecesFor(owned) : null;
+  const camp = heroStats(key, level);
 
-  const stat = (label, value, nextValue, unit = '') => el('div', { class: 'keep-stat' }, [
-    el('dt', { text: label }),
-    el('dd', {}, [
-      el('span', { class: 'num', text: `${value}${unit}` }),
-      nextValue !== undefined && nextValue !== null && nextValue !== value ? el('span', { class: 'keep-stat__next num', text: ` → ${nextValue}${unit}` }) : null,
+  // A stat as a bar: the filled part now, a paler part for the next level.
+  const bar = (label, value, nextValue, max, unit = '') => el('div', { class: 'hero-stat' }, [
+    el('span', { class: 'hero-stat__label', text: label }),
+    el('span', { class: 'hero-stat__track', 'aria-hidden': 'true' }, [
+      nextValue && nextValue !== value ? el('span', { class: 'hero-stat__next', style: `transform: scaleX(${Math.min(1, nextValue / max).toFixed(3)})` }) : null,
+      el('span', { class: 'hero-stat__fill', style: `transform: scaleX(${Math.min(1, value / max).toFixed(3)})` }),
+    ]),
+    el('span', { class: 'hero-stat__value num' }, [
+      `${value}${unit}`,
+      nextValue && nextValue !== value ? el('small', { text: ` → ${nextValue}${unit}` }) : null,
     ]),
   ]);
 
@@ -537,31 +602,59 @@ function openHero(key) {
       class: 'btn btn--primary btn--lg',
       type: 'button',
       disabled: Boolean(short),
-      onclick: (e) => upgradeHero(key, e.currentTarget),
+      onclick: (e) => { keepSound.wake(); upgradeHero(key, e.currentTarget); },
     }, [`Upgrade to level ${level + 1} · `, coinIcon(), ` ${formatNumber(cost.gold)}`]));
   } else {
     actions.append(el('p', { class: 'keep-reason', text: 'At the highest level for now.' }));
   }
   actions.prepend(el('button', { class: 'btn btn--ghost', type: 'button', text: 'Close', onclick: () => dialog.close() }));
 
+  // The portrait breathes and blinks while the card is open.
+  const size = 168;
+  const art = characterCanvas(key, size, P, { silhouette: !owned, className: 'hero-modal__portrait' });
+  cancelAnimationFrame(portraitLoop);
+  if (owned && !reducedMotion()) {
+    const c = art.getContext('2d');
+    const start = performance.now();
+    const loop = (t) => {
+      if (!dialog.open || !art.isConnected) return;
+      c.setTransform(Math.min(window.devicePixelRatio || 1, 3), 0, 0, Math.min(window.devicePixelRatio || 1, 3), 0, 0);
+      paintPortrait(c, key, size, size, P, { t: 0.6 + (t - start) / 1000 });
+      portraitLoop = requestAnimationFrame(loop);
+    };
+    portraitLoop = requestAnimationFrame(loop);
+  }
+
   dialog.style.setProperty('--rarity', `var(${rarity.token})`);
+  dialog.dataset.rarity = info.rarity;
   dialog.append(
-    el('div', { class: 'hero-modal__art' }, characterCanvas(key, 150, P, { silhouette: !owned })),
+    el('div', { class: 'hero-modal__art' }, [
+      el('span', { class: 'hero-modal__rays', 'aria-hidden': 'true' }),
+      art,
+      celebrate ? el('span', { class: 'hero-modal__levelup', text: `Level ${level}!` }) : null,
+    ]),
     el('div', { class: 'modal__body hero-modal__body' }, [
       el('span', { class: 'hero-modal__rarity', text: rarity.label }),
       el('h2', { class: 'modal__title hero-modal__title', id: 'hero-title', text: owned ? info.name : 'Not found yet' }),
       owned ? el('p', { class: 'hero-modal__role', text: `${info.role} · level ${level}` }) : null,
       el('p', { class: 'muted', text: owned ? info.blurb : `A ${rarity.label.toLowerCase()} hero, still out there.` }),
+      owned ? el('div', { class: 'hero-stats' }, [
+        bar('Health', now.health, next?.health, STAT_MAX.health),
+        now.heal ? bar('Heals', now.heal, next?.heal, STAT_MAX.damage / 3) : bar('Damage', now.damage, next?.damage, STAT_MAX.damage),
+        bar('Speed', now.speed, null, STAT_MAX.speed),
+        bar('Range', now.range, null, STAT_MAX.range),
+      ]) : null,
       owned ? el('dl', { class: 'keep-stats' }, [
-        stat('Health', now.health, next?.health),
-        now.heal ? stat('Heals', now.heal, next?.heal, ' a pulse') : stat('Damage', now.damage, next?.damage),
-        stat(now.heal ? 'Pulses every' : 'Hits every', now.hitSpeed, null, 's'),
-        stat('Speed', now.speed, null, ' tiles/s'),
-        stat('Range', now.range, null, ' tiles'),
-        stat('Energy', now.energy, null),
-        stat('Goes for', now.targets, null),
-        now.count > 1 ? stat('Per card', `${now.count} of them`, null) : null,
-        now.flying ? stat('Flies', 'Over walls', null) : null,
+        el('div', { class: 'keep-stat' }, [el('dt', { text: 'Energy' }), el('dd', { class: 'num', text: String(now.energy) })]),
+        el('div', { class: 'keep-stat' }, [el('dt', { text: 'Goes for' }), el('dd', { text: now.targets })]),
+        el('div', { class: 'keep-stat' }, [el('dt', { text: 'Hits every' }), el('dd', { class: 'num', text: `${now.hitSpeed}s` })]),
+      ]) : null,
+      owned && camp.ability ? el('div', { class: 'hero-ability' }, [
+        el('span', { class: 'hero-ability__icon', 'aria-hidden': 'true', text: '✨' }),
+        el('span', { class: 'hero-ability__text' }, [
+          el('b', { text: `Campaign: ${camp.ability.name}` }),
+          el('span', { text: `${camp.ability.blurb} Every ${camp.ability.cooldown}s.` }),
+        ]),
       ]) : null,
       owned && cost ? el('div', { class: 'hero-modal__cards' }, [
         el('span', { class: 'hero-card__bar' }, [
@@ -573,6 +666,13 @@ function openHero(key) {
     actions,
   );
   if (!dialog.open) dialog.showModal();
+  if (celebrate) {
+    dialog.classList.remove('is-levelup');
+    void dialog.offsetWidth;
+    dialog.classList.add('is-levelup');
+    keepSound.play('levelup');
+    fireConfetti({ host: dialog, colours: ['--game-gold', `${rarity.token}`, '--keep-flower-1', '--keep-gem'], count: 40 });
+  }
 }
 
 /* --- attack: pick a keep, scout it, pick troops, raid --- */
@@ -1108,13 +1208,178 @@ async function upgradeHero(key, button) {
     if (i >= 0) state.characters[i] = result.character;
     setWallet(result.wallet);
     toast(`${characterInfo(key).name} is now level ${result.character.level}.`, { type: 'success' });
-    openHero(key);
+    openHero(key, { celebrate: true });
     if (state.sheet === 'heroes') renderSheet();
   } catch (error) {
     setBusy(button, false);
     toast(error.message, { type: 'error' });
   }
 }
+
+/* ============================================================= campaign == */
+
+const HERO_PICK_KEY = 'streak.keep.campaignHero';
+
+async function loadCampaign() {
+  try {
+    const [maps, progress] = await Promise.all([
+      supabase.from('game_campaign_maps').select('*').order('sort'),
+      supabase.from('game_campaign_progress').select('*').eq('profile_id', state.profile.id),
+    ]);
+    if (maps.error || progress.error) {
+      const error = maps.error ?? progress.error;
+      if (NOT_SET_UP.has(error.code)) {
+        state.campaign = { ...state.campaign, loaded: true, missing: true };
+        return;
+      }
+      throw new Error(describeError(error, 'Couldn’t load the campaign.'));
+    }
+    state.campaign = {
+      loaded: true,
+      missing: false,
+      maps: new Map(maps.data.map((m) => [m.key, m])),
+      progress: new Map(progress.data.map((p) => [p.map, p])),
+    };
+  } catch (error) {
+    state.campaign.loaded = true;
+    toast(error.message || 'Couldn’t load the campaign.', { type: 'error' });
+  }
+}
+
+function pickedHero() {
+  const owned = ownedHeroes();
+  let key = null;
+  try { key = localStorage.getItem(HERO_PICK_KEY); } catch { /* a convenience only */ }
+  return owned.find((c) => c.character === key) ?? owned[0] ?? null;
+}
+
+function starsOn(key) {
+  return state.campaign.progress.get(key)?.stars ?? 0;
+}
+
+function renderCampaignSheet() {
+  const C = state.campaign;
+  if (!C.loaded) {
+    loadCampaign().then(() => { if (state.sheet === 'campaign') renderSheet(); });
+    refs.sheet.append(sheetHead('Campaign', 'Loading the maps…'), el('div', { class: 'keep-sheet__body' }, skeletonList(3)));
+    return;
+  }
+  if (C.missing) {
+    refs.sheet.append(sheetHead('Campaign', 'One database step first'), el('div', { class: 'keep-sheet__body' }, emptyState({
+      title: 'The campaign needs one database step',
+      body: 'Run sql/2026-11-kindlekeep-campaign.sql in the Supabase SQL editor, then reload this page.',
+      actionLabel: 'Reload',
+      onAction: () => window.location.reload(),
+    })));
+    return;
+  }
+  const total = MAPS.reduce((n, m) => n + starsOn(m.key), 0);
+  const hero = pickedHero();
+
+  // Who fights alongside the towers.
+  const heroes = ownedHeroes();
+  const picker = el('div', { class: 'camp-pick', role: 'radiogroup', 'aria-label': 'Hero for the battle' }, heroes.map((c) => {
+    const info = characterInfo(c.character);
+    const on = hero?.character === c.character;
+    return el('button', {
+      class: `camp-pick__hero hero-card--${info.rarity}`,
+      type: 'button',
+      role: 'radio',
+      'aria-checked': String(on),
+      style: `--rarity: var(${RARITIES[info.rarity].token})`,
+      onclick: () => {
+        try { localStorage.setItem(HERO_PICK_KEY, c.character); } catch { /* a convenience only */ }
+        renderSheet();
+      },
+    }, [characterCanvas(c.character, 48, P), el('span', { class: 'camp-pick__name', text: shortName(c.character) }), el('span', { class: 'camp-pick__lv num', text: String(c.level) })]);
+  }));
+  const heroInfo = hero ? characterInfo(hero.character) : null;
+  const ability = hero ? heroStats(hero.character, hero.level).ability : null;
+
+  const cards = MAPS.map((m, i) => {
+    const row = C.maps.get(m.key);
+    const stars = starsOn(m.key);
+    const prev = i > 0 ? MAPS[i - 1] : null;
+    const locked = prev && starsOn(prev.key) < 1;
+    const waves = row?.waves ?? 0;
+    const reward = row
+      ? stars >= 3
+        ? `All stars won. Each win pays ${row.win_gold} gold, 3 a day.`
+        : `Each new star pays ${row.star_gold} gold and ${row.star_cards} hero cards.`
+      : '';
+    const thumb = mapThumbnail(m.key, 132, 96, P);
+    return el('article', { class: `camp-card${locked ? ' is-locked' : ''}`, 'aria-label': `${m.name}, ${stars} of 3 stars${locked ? ', locked' : ''}` }, [
+      el('div', { class: 'camp-card__art' }, [thumb, el('span', { class: 'camp-card__n num', text: String(i + 1) })]),
+      el('div', { class: 'camp-card__text' }, [
+        el('h3', { class: 'camp-card__name', text: m.name }),
+        el('span', { class: 'camp-card__stars', 'aria-hidden': 'true' }, [1, 2, 3].map((n) => el('span', { class: n <= stars ? 'is-on' : '', text: '★' }))),
+        el('p', { class: 'camp-card__blurb', text: m.blurb }),
+        el('p', { class: 'camp-card__meta', text: locked ? `Win ${prev.name} to unlock.` : `${waves} waves · ${reward}` }),
+        locked ? null : el('button', {
+          class: 'btn-game btn-game--small',
+          type: 'button',
+          disabled: !hero,
+          onclick: (e) => { keepSound.wake(); startCampaign(m.key, e.currentTarget); },
+        }, stars ? 'Play again' : 'Play'),
+      ]),
+    ]);
+  });
+
+  const body = el('div', { class: 'keep-sheet__body' }, [
+    el('div', { class: 'camp-pick__head' }, [
+      el('span', { class: 'camp-pick__title', text: 'Your hero' }),
+      heroInfo && ability ? el('span', { class: 'camp-pick__ability', text: `${heroInfo.name}: ${ability.name}` }) : null,
+    ]),
+    picker,
+    ...cards,
+    el('p', { class: 'faint keep-hint', text: 'Gold from the campaign is a bonus. Ticking a habit still pays 50, more than a map.' }),
+  ]);
+  refs.sheet.append(sheetHead('Campaign', `${total} of ${MAPS.length * 3} stars`), body);
+}
+
+async function startCampaign(mapKey, button) {
+  const hero = pickedHero();
+  if (!hero) return;
+  if (button) setBusy(button, true, 'Opening…');
+  let run;
+  try {
+    run = await call('game_campaign_start', { p_profile: state.profile.id, p_map: mapKey, p_hero: hero.character }, 'Couldn’t start that battle.');
+  } catch (error) {
+    if (button) setBusy(button, false);
+    toast(error.message, { type: 'error' });
+    return;
+  }
+  if (button?.isConnected) setBusy(button, false);
+  state.battleOpen = true;
+  scene.suspend(true);
+  refs.keep.inert = true;
+  openCampaign({
+    mapKey,
+    heroKey: hero.character,
+    heroLevel: hero.level,
+    flag: state.profile.avatar_color,
+    finish: (stars) => call('game_campaign_finish', { p_profile: state.profile.id, p_run: run.run, p_stars: stars }, 'Couldn’t save the result.'),
+    onClose: async (result, { replay } = {}) => {
+      state.battleOpen = false;
+      refs.keep.inert = false;
+      scene.suspend(false);
+      if (result?.wallet) {
+        setWallet(result.wallet);
+        const p = state.campaign.progress.get(mapKey) ?? { map: mapKey, stars: 0, wins: 0 };
+        state.campaign.progress.set(mapKey, { ...p, stars: Math.max(p.stars, result.best ?? 0) });
+        if ((result.rewards ?? []).some((r) => r.kind === 'cards')) {
+          try {
+            const keep = await loadKeep(state.profile.id);
+            state.characters = keep.characters;
+          } catch { /* the cards are saved; the list catches up on the next open */ }
+        }
+      }
+      if (state.sheet) renderSheet();
+      if (replay) startCampaign(mapKey, null);
+    },
+  });
+}
+
 
 /* ================================================================ scene == */
 
@@ -1245,7 +1510,8 @@ export async function initKeepPage() {
     onMove: moveBuilding,
     onGhost() { if (state.placing) renderPlaceBar(); },
     locked: () => Boolean(state.scouting),
-    bottomInset: () => (refs.sheet.hidden ? 0 : refs.sheet.offsetHeight),
+    // The world runs under the tab bar, and under the sheet when one is open.
+    bottomInset: () => refs.tabs.offsetHeight + 12 + (refs.sheet.hidden ? 0 : refs.sheet.offsetHeight + 8),
   });
   pushScene();
   renderHud();
@@ -1261,7 +1527,7 @@ export async function initKeepPage() {
   window.matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', repaint);
 
   document.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape' || refs.heroModal.open || state.raid) return;
+    if (e.key !== 'Escape' || refs.heroModal.open || state.raid || state.battleOpen) return;
     if (state.placing) cancelPlacing();
     else if (state.sheet) closeSheet();
     else if (state.scouting) { stopScouting(); renderTabs(); }
@@ -1269,7 +1535,7 @@ export async function initKeepPage() {
 
   setInterval(tick, 1000);
   document.addEventListener('visibilitychange', async () => {
-    if (document.visibilityState !== 'visible' || state.scouting || state.raid) return;
+    if (document.visibilityState !== 'visible' || state.scouting || state.raid || state.battleOpen) return;
     // Builds finish while the app is closed; settle them and re-read.
     try {
       state.wallet = await call('game_open', { p_profile: profile.id, p_timezone: deviceTimezone() }, `Couldn’t refresh ${GAME_NAME}.`);

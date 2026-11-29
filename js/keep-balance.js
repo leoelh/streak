@@ -86,6 +86,145 @@ export const BALANCE = {
 
   /** Projectile speeds for troops, in tiles per second. */
   projectiles: { arrow: 14, bomb: 7, spark: 10, ball: 10, orb: 8 },
+
+  /**
+   * The campaign: waves of the Gloom march down a road and the towers stop
+   * them before they reach the keep. Its own units: distances in pixels of
+   * the 400 × 720 map (a tile there is about 40), times in seconds, speeds
+   * in pixels a second, gold in battle gold (spent inside the battle only).
+   * What a win PAYS in real gold and cards is decided by the server
+   * (game_campaign_maps), never here.
+   */
+  campaign: {
+    lives: 20,
+    starLives: { three: 18, two: 10 },   // lives left for 3 or 2 stars; any win is 1
+    sellBack: 0.6,                       // of what was spent on a tower
+    waveGap: 20,                         // seconds between one wave's last enemy out and the next
+    earlyBonusPerSecond: 2,              // battle gold for each second a wave is called early
+    slowMo: { scale: 0.28, seconds: 1.1 },
+    depth: 0.8,                          // ranges are drawn and measured as ellipses this flat
+
+    towers: {
+      archer: {
+        name: 'Archer tower', cost: [70, 110, 160], damage: [9, 15, 24], hitSpeed: [0.75, 0.65, 0.55],
+        range: [120, 132, 148], air: true, ground: true, projectile: 'arrow', speed: 560, type: 'physical',
+      },
+      cannon: {
+        name: 'Cannon', cost: [110, 160, 230], damage: [26, 44, 70], hitSpeed: [2.2, 2.0, 1.8],
+        range: [108, 118, 130], splash: [40, 46, 54], air: false, ground: true, projectile: 'ball', speed: 300, type: 'physical',
+      },
+      mage: {
+        name: 'Mage tower', cost: [100, 150, 220], damage: [20, 34, 56], hitSpeed: [1.4, 1.3, 1.15],
+        range: [112, 124, 138], air: true, ground: true, projectile: 'orb', speed: 380, type: 'magic',
+      },
+      barracks: {
+        name: 'Barracks', cost: [80, 120, 180], soldiers: 3, soldierHp: [70, 110, 160], soldierDamage: [5, 8, 12],
+        hitSpeed: 1.0, respawn: 9, range: 110, type: 'physical',
+      },
+    },
+
+    /** armor and resist take that share off physical and magic damage. */
+    enemies: {
+      gloomling: { name: 'Gloomling', hp: 40, speed: 42, armor: 0, resist: 0, gold: 4, lives: 1, damage: 3, hitSpeed: 1.0, size: 26 },
+      mudbrute: { name: 'Mudbrute', hp: 210, speed: 24, armor: 0.1, resist: 0, gold: 12, lives: 2, damage: 10, hitSpeed: 1.4, size: 38 },
+      shellback: { name: 'Shellback', hp: 120, speed: 30, armor: 0.6, resist: 0, gold: 9, lives: 1, damage: 5, hitSpeed: 1.2, size: 30 },
+      duskbat: { name: 'Duskbat', hp: 55, speed: 52, armor: 0, resist: 0, gold: 6, lives: 1, damage: 0, hitSpeed: 1, size: 28, flying: true },
+      hexer: {
+        name: 'Hexer', hp: 90, speed: 30, armor: 0, resist: 0.5, gold: 10, lives: 1, damage: 4, hitSpeed: 1.2, size: 32,
+        heal: { amount: 14, radius: 70, every: 3 },
+      },
+      tyrant: { name: 'Bog Tyrant', hp: 2200, speed: 17, armor: 0.3, resist: 0.3, gold: 150, lives: 10, damage: 40, hitSpeed: 1.6, size: 66, boss: true },
+    },
+
+    /** A hero's campaign stats come from its raid stats (BALANCE.troops) at its level. */
+    hero: {
+      health: 0.4, damage: 0.3, heal: 0.6, speed: 48, meleeRange: 22, maxRange: 150, tile: 40,
+      aggro: 80, respawn: 14, size: 36,
+    },
+
+    /** Each hero's special: what it does and how long until it's ready again. */
+    abilities: {
+      knight: { name: 'Fire slam', blurb: 'Slams the ground: fire round the knight, enemies thrown back.', cooldown: 14, damage: 60, radius: 62, knockback: 46 },
+      archer: { name: 'Arrow rain', blurb: 'A storm of arrows on the biggest crowd in reach.', cooldown: 16, damage: 15, arrows: 14, radius: 56, range: 230 },
+      scout: { name: 'Kite dive', blurb: 'Dives on the toughest enemy in reach and stuns it.', cooldown: 12, damage: 95, stun: 2, range: 230 },
+      rogue: { name: 'Blade dash', blurb: 'Dashes through up to five enemies in a line.', cooldown: 12, damage: 55, targets: 5, range: 170 },
+      bomber: { name: 'Big fizz', blurb: 'One enormous bomb on the biggest crowd in reach.', cooldown: 18, damage: 120, radius: 72, knockback: 52, range: 210 },
+      healer: { name: 'Lantern glow', blurb: 'Heals every friend near her and slows every enemy.', cooldown: 20, heal: 120, radius: 95, slow: 0.5, slowFor: 4 },
+      giant: { name: 'Boulder toss', blurb: 'Throws a boulder that stuns everything it lands on.', cooldown: 16, damage: 80, radius: 52, stun: 2.5, range: 210 },
+      wizard: { name: 'Chain storm', blurb: 'Lightning that jumps between six enemies.', cooldown: 15, damage: 55, chains: 6, range: 210, hop: 95 },
+      ram: { name: 'Stampede', blurb: 'Charges back up the road, bowling enemies over.', cooldown: 18, damage: 70, length: 210, width: 40, knockback: 70 },
+      golem: { name: 'Root grasp', blurb: 'Roots every enemy round the golem to the spot.', cooldown: 20, damage: 40, radius: 92, root: 3 },
+    },
+
+    spells: {
+      meteor: { name: 'Meteor rain', cooldown: 45, startCooldown: 15, meteors: 6, damage: 90, radius: 46, spread: 58, knockback: 30 },
+      reinforce: { name: 'Reinforcements', cooldown: 22, startCooldown: 6, count: 2, hp: 90, damage: 7, hitSpeed: 1.0, lifetime: 18, range: 70 },
+    },
+
+    /**
+     * Every map: battle gold to start with, how much tougher its enemies
+     * are, and its waves. A wave is groups of [enemy, count, seconds apart,
+     * path, seconds before the group starts].
+     */
+    maps: {
+      meadow: {
+        gold: 260, hp: 1,
+        waves: [
+          [['gloomling', 6, 1.4, 0, 0]],
+          [['gloomling', 10, 1.0, 0, 0]],
+          [['gloomling', 6, 1.2, 0, 0], ['mudbrute', 2, 3, 0, 6]],
+          [['shellback', 4, 2, 0, 0], ['gloomling', 8, 0.9, 0, 3]],
+          [['mudbrute', 4, 3, 0, 0], ['gloomling', 10, 0.8, 0, 2]],
+          [['gloomling', 12, 0.7, 0, 0], ['shellback', 5, 1.6, 0, 4], ['mudbrute', 3, 2.6, 0, 10]],
+        ],
+      },
+      river: {
+        gold: 300, hp: 1.2,
+        waves: [
+          [['gloomling', 8, 1.1, 0, 0]],
+          [['gloomling', 8, 1.0, 0, 0], ['shellback', 3, 2, 0, 6]],
+          [['duskbat', 6, 1.3, 0, 0], ['gloomling', 6, 1, 0, 4]],
+          [['mudbrute', 4, 2.6, 0, 0], ['gloomling', 10, 0.8, 0, 2]],
+          [['hexer', 2, 4, 0, 0], ['shellback', 6, 1.5, 0, 1]],
+          [['duskbat', 10, 0.9, 0, 0], ['mudbrute', 3, 3, 0, 5]],
+          [['gloomling', 16, 0.55, 0, 0], ['hexer', 3, 3, 0, 3], ['shellback', 5, 1.5, 0, 8]],
+          [['mudbrute', 6, 2.2, 0, 0], ['duskbat', 8, 1, 0, 4], ['hexer', 3, 3, 0, 8]],
+        ],
+      },
+      hollows: {
+        gold: 360, hp: 1.35,
+        waves: [
+          [['gloomling', 6, 1.2, 0, 0], ['gloomling', 6, 1.2, 1, 2]],
+          [['shellback', 4, 2, 0, 0], ['gloomling', 8, 1, 1, 0]],
+          [['duskbat', 6, 1.2, 1, 0], ['mudbrute', 3, 3, 0, 2]],
+          [['hexer', 2, 4, 0, 0], ['gloomling', 12, 0.7, 1, 0], ['shellback', 4, 1.8, 0, 4]],
+          [['mudbrute', 5, 2.4, 1, 0], ['duskbat', 8, 0.9, 0, 3]],
+          [['gloomling', 14, 0.6, 0, 0], ['gloomling', 14, 0.6, 1, 0], ['hexer', 3, 3, 0, 6]],
+          [['shellback', 8, 1.3, 1, 0], ['mudbrute', 4, 2.5, 0, 2], ['duskbat', 8, 0.9, 1, 8]],
+          [['hexer', 4, 2.5, 0, 0], ['mudbrute', 6, 2, 1, 0], ['gloomling', 16, 0.5, 0, 4]],
+          [['duskbat', 14, 0.6, 0, 0], ['shellback', 8, 1.2, 1, 2], ['mudbrute', 4, 2.4, 0, 8]],
+          [['mudbrute', 8, 1.8, 0, 0], ['mudbrute', 8, 1.8, 1, 0], ['hexer', 5, 2.5, 0, 6], ['duskbat', 10, 0.8, 1, 8]],
+        ],
+      },
+      ember: {
+        gold: 420, hp: 1.5,
+        waves: [
+          [['gloomling', 10, 0.9, 0, 0]],
+          [['shellback', 6, 1.5, 0, 0], ['gloomling', 8, 0.9, 0, 4]],
+          [['duskbat', 10, 0.9, 0, 0]],
+          [['mudbrute', 5, 2.2, 0, 0], ['hexer', 2, 4, 0, 3]],
+          [['gloomling', 20, 0.45, 0, 0], ['shellback', 6, 1.4, 0, 5]],
+          [['hexer', 4, 2.5, 0, 0], ['mudbrute', 6, 2, 0, 2], ['duskbat', 8, 0.9, 0, 6]],
+          [['shellback', 12, 1, 0, 0], ['hexer', 3, 3, 0, 4]],
+          [['mudbrute', 8, 1.8, 0, 0], ['duskbat', 12, 0.7, 0, 3]],
+          [['gloomling', 24, 0.4, 0, 0], ['mudbrute', 6, 2, 0, 4], ['hexer', 4, 2.4, 0, 8]],
+          [['duskbat', 16, 0.55, 0, 0], ['shellback', 10, 1.1, 0, 3]],
+          [['mudbrute', 10, 1.5, 0, 0], ['hexer', 6, 2, 0, 3], ['gloomling', 20, 0.5, 0, 6]],
+          [['tyrant', 1, 0, 0, 0], ['gloomling', 16, 0.8, 0, 3], ['hexer', 4, 3, 0, 6], ['mudbrute', 6, 2.4, 0, 9]],
+        ],
+      },
+    },
+  },
 };
 
 /* --------------------------------------------------------------- helpers -- */

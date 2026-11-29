@@ -14,12 +14,18 @@
  *   wheel / trackpad: zoom around the pointer; arrows pan, + and − zoom
  */
 
+import { TILE, TILT, readKeepPalette } from './keep-art.js?v=52';
 import {
-  TILE, TILT, HEIGHTS, drawGround, drawScenery, drawBuilding, drawBuildingOverlay, drawRubble, footprint, readKeepPalette,
-} from './keep-art.js?v=51';
+  drawBuilding, drawBuildingOverlay, drawRubble, footprint, heightOf, lightsOf, smokeOf,
+} from './keep-art-buildings.js?v=52';
+import {
+  WORLD_PX, drawGround, drawWater, treesInView, drawTree, villagers, drawCritters, drawSmoke, drawFireflies,
+  drawFog, daylight, drawDaylight, drawGlows, drawHaze,
+} from './keep-world.js?v=52';
+import { beginFrame, bucketFor, clearSprites } from './keep-paint.js?v=52';
 import {
   GRID, HIDDEN_FROM_SCOUTS, levelNow, isBuilding, buildProgress, secondsLeft, formatDuration, mineStock,
-} from './keep-data.js?v=51';
+} from './keep-data.js?v=52';
 
 const PLOT_W = GRID * TILE;
 const PLOT_D = GRID * TILE * TILT;
@@ -47,6 +53,11 @@ export function createBaseScene(canvas, hooks = {}) {
   let lastInput = 0;
   let lastFrame = 0;
   let frameSkip = false;
+  // ?hour=21 previews the keep at that time of day.
+  const params = new URLSearchParams(window.location.search);
+  const hourOverride = params.has('hour') && Number.isFinite(Number(params.get('hour'))) ? Number(params.get('hour')) : null;
+  const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const still = () => document.documentElement.dataset.motion === 'system' && motionQuery.matches;
 
   /* --- geometry --- */
 
@@ -88,7 +99,7 @@ export function createBaseScene(canvas, hooks = {}) {
     }
     for (const b of order) {
       const f = footprint(b, def(b.type));
-      const tall = levelNow(b) === 0 ? HEIGHTS.site : HEIGHTS[b.type] ?? 30;
+      const tall = heightOf(b.type, data.mode === 'attack' ? b.level : levelNow(b));
       if (w.x >= f.x - 2 && w.x <= f.x + f.w + 2 && w.y >= f.y - tall && w.y <= f.y + f.d + 2) return b;
     }
     return null;
@@ -128,7 +139,9 @@ export function createBaseScene(canvas, hooks = {}) {
     const whole = Math.min(css.w / (PLOT_W + 40), (css.h - 30) / (PLOT_D + 130));
     const phone = css.w < 600;
     const s = phone ? Math.min(whole * 1.8, css.w / (11 * TILE)) : whole;
-    cam.min = whole * 0.8;
+    // The furthest out: the world still fills the screen.
+    const W = WORLD_PX;
+    cam.min = Math.max(whole * 0.7, css.w / (W.right - W.left), css.h / (W.bottom - W.top + 40));
     cam.max = Math.max(whole * 3.2, s * 1.8);
     cam.s = s;
     cam.ox = css.w / 2 - (PLOT_W / 2) * s;
@@ -145,9 +158,16 @@ export function createBaseScene(canvas, hooks = {}) {
       cam.oy = Math.min(css.h * 0.65 + m * cam.s, Math.max(css.h * 0.35 - (PLOT_D + m) * cam.s, cam.oy));
       return;
     }
-    // Keep at least the middle of the plot on screen.
-    cam.ox = Math.min(css.w * 0.6, Math.max(css.w * 0.4 - PLOT_W * cam.s, cam.ox));
-    cam.oy = Math.min(css.h * 0.65, Math.max(css.h * 0.35 - PLOT_D * cam.s, cam.oy));
+    // Roam the painted world, never past its edge; if the view is wider than
+    // the world, keep it centred.
+    const W = WORLD_PX;
+    const fitAxis = (o, size, lo, hi) => {
+      const span = (hi - lo) * cam.s;
+      if (span <= size) return size / 2 - ((lo + hi) / 2) * cam.s;
+      return Math.min(-lo * cam.s, Math.max(size - hi * cam.s, o));
+    };
+    cam.ox = fitAxis(cam.ox, css.w, W.left, W.right);
+    cam.oy = fitAxis(cam.oy, css.h, W.top - 40, W.bottom);
   }
 
   function zoomAt(sx, sy, factor) {
@@ -189,8 +209,8 @@ export function createBaseScene(canvas, hooks = {}) {
     const dt = Math.min(0.05, (now - (lastFrame || now)) / 1000);
     lastFrame = now;
     hooks.beforeDraw?.(now);
-    // Idle for a while: every other frame is plenty for a waving flag.
-    const idle = now - lastInput > 2500 && !cam.vx && !cam.vy && !cam.glide && !hooks.busy?.();
+    // With reduced motion the world holds still, so an idle frame can be skipped.
+    const idle = still() && now - lastInput > 2500 && !cam.vx && !cam.vy && !cam.glide && !hooks.busy?.();
     frameSkip = idle ? !frameSkip : false;
     if (frameSkip) return;
 
@@ -218,6 +238,7 @@ export function createBaseScene(canvas, hooks = {}) {
 
   function draw(t) {
     const c = ctx;
+    beginFrame(6);
     c.setTransform(1, 0, 0, 1, 0, 0);
     c.clearRect(0, 0, canvas.width, canvas.height);
     const k = css.dpr * cam.s;
@@ -232,14 +253,18 @@ export function createBaseScene(canvas, hooks = {}) {
     const v = view();
     const now = Date.now();
     const battle = data.mode === 'attack' ? data.battle : null;
+    const calm = still();
+    const tt = calm ? 0.6 : t;          // the clock the scenery moves by
+    const bucket = bucketFor(k);
+    const light = battle ? { tint: null, lights: 0 } : daylight(new Date(), hourOverride);
+    const dark = P.grass[1] < 150;
 
-    drawGround(c, P, v, { grid: Boolean(ghost) });
-    drawScenery(c, P, true, battle ? data.margin ?? 3 : 0);
+    drawGround(c, P, v, bucket, { grid: Boolean(ghost) });
+    drawWater(c, P, v, tt, bucket);
 
     const walls = new Set(data.buildings
       .filter((b) => b.type === 'wall' && b.id !== ghost?.id && !(battle && battle.stateOf(b.id)?.destroyed))
       .map((b) => `${b.x},${b.y}`));
-    const order = drawOrder();
     const options = (b) => {
       const level = levelNow(b, now);
       let building = null;
@@ -253,40 +278,81 @@ export function createBaseScene(canvas, hooks = {}) {
         const amount = mineStock(b, row, now);
         stock = { amount, full: row && amount >= row.capacity };
       }
-      return { t, level, building, stock, walls, flag: data.flag, scale: cam.s, selected: b.id === selectedId };
+      return {
+        t: tt, level, building, stock, walls, flag: data.flag, scale: cam.s, dpr: css.dpr, selected: b.id === selectedId,
+      };
     };
 
-    for (const b of order) {
-      if (!visible(b) || b.id === ghost?.id) continue;
+    // Everything that stands up is drawn back to front: buildings, trees, villagers.
+    const items = [];
+    const glowPoints = [];
+    const smokePoints = [];
+    for (const b of data.buildings) {
+      const d = def(b.type);
+      if (!d || !visible(b) || b.id === ghost?.id) continue;
+      const f = footprint(b, d);
+      if (f.x > v.right + 40 || f.x + f.w < v.left - 40 || f.y - 170 > v.bottom || f.y + f.d < v.top - 20) continue;
       if (battle) {
-        // A raid draws the base as it was snapshotted, and as it falls.
         const st = battle.stateOf(b.id) ?? {};
-        if (st.destroyed) { drawRubble(c, b, def(b.type), P); continue; }
-        const o = { t, level: b.level, walls, flag: data.flag, scale: cam.s };
-        drawBuilding(c, b, def(b.type), P, o);
-        if (st.flash > 0.02) {
-          c.save();
-          c.globalCompositeOperation = 'lighter';
-          c.globalAlpha = Math.min(0.6, st.flash * 0.6);
-          drawBuilding(c, b, def(b.type), P, o);
-          c.restore();
-        }
+        if (st.destroyed) { drawRubble(c, b, d, P); continue; }
+        const o = { t: tt, level: b.level, walls, flag: data.flag, scale: cam.s, dpr: css.dpr, aim: st.aim, attack: st.attack };
+        items.push({
+          y: f.y + f.d,
+          draw: () => {
+            drawBuilding(c, b, d, P, o);
+            if (st.flash > 0.02) {
+              c.save();
+              c.globalCompositeOperation = 'lighter';
+              c.globalAlpha = Math.min(0.6, st.flash * 0.6);
+              drawBuilding(c, b, d, P, o);
+              c.restore();
+            }
+          },
+        });
         continue;
       }
-      drawBuilding(c, b, def(b.type), P, options(b));
+      const o = options(b);
+      items.push({ y: f.y + f.d, draw: () => drawBuilding(c, b, d, P, o) });
+      if (light.lights > 0) glowPoints.push(...lightsOf(b, d, o.level));
+      if (!calm) smokePoints.push(...smokeOf(b, d, o.level));
     }
+    for (const tr of treesInView(v, Boolean(battle))) items.push({ y: tr.y, draw: () => drawTree(c, P, tr, tt, bucket, calm) });
+    if (!battle && !calm) items.push(...villagers(P, t, v));
+    items.sort((a, b) => a.y - b.y);
+    for (const it of items) it.draw(c);
+
     if (ghost) {
       const g = { ...data.buildings.find((b) => b.id === ghost.id), type: ghost.type, x: ghost.x, y: ghost.y };
-      const o = ghost.id ? options(data.buildings.find((b) => b.id === ghost.id)) : { t, level: 1, walls };
+      const o = ghost.id ? options(data.buildings.find((b) => b.id === ghost.id)) : { t: tt, level: 1, walls, scale: cam.s, dpr: css.dpr };
       drawBuilding(c, g, def(ghost.type), P, { ...o, selected: false, ghost: { valid: ghost.valid }, lift: 6 });
     }
-    drawScenery(c, P, false, battle ? data.margin ?? 3 : 0);
+
     if (!battle) {
-      for (const b of order) {
-        if (!visible(b) || b.id === ghost?.id) continue;
+      drawSmoke(c, P, smokePoints, t);
+      if (!calm) drawCritters(c, P, t, v, light.tint === 'night');
+    }
+    drawFog(c, P, v, tt);
+
+    // The time of day, over the whole scene, then the lights that shine through it.
+    if (!battle && (light.tint || light.night)) {
+      c.save();
+      c.setTransform(1, 0, 0, 1, 0, 0);
+      drawDaylight(c, P, canvas.width, canvas.height, light, dark);
+      c.restore();
+      drawGlows(c, P, glowPoints, light.lights, t);
+      if (light.tint === 'night' && !calm) drawFireflies(c, P, t, v);
+    }
+
+    if (!battle) {
+      for (const b of data.buildings) {
+        if (!def(b.type) || !visible(b) || b.id === ghost?.id) continue;
         drawBuildingOverlay(c, b, def(b.type), P, options(b));
       }
     }
+    c.save();
+    c.setTransform(css.dpr, 0, 0, css.dpr, 0, 0);
+    drawHaze(c, P, css.w, css.h);
+    c.restore();
     hooks.afterDraw?.(c, { t, cam, view: v, P });
   }
 
@@ -509,7 +575,7 @@ export function createBaseScene(canvas, hooks = {}) {
       if (selectedId && !data.buildings.some((b) => b.id === selectedId)) selectedId = null;
     },
     get data() { return data; },
-    setPalette(next) { P = next ?? readKeepPalette(); },
+    setPalette(next) { P = next ?? readKeepPalette(); clearSprites(); },
     select(id) { selectedId = id; lastInput = performance.now(); },
     get selectedId() { return selectedId; },
     get ghost() { return ghost; },

@@ -1,0 +1,965 @@
+/**
+ * The campaign screen: a battle on one map, full screen over the keep.
+ *
+ * The battle itself is keep-td.js (pure logic); the drawings are
+ * keep-campaign-art.js, keep-art.js (figures) and keep-art-buildings.js
+ * (towers and the keep). This file is the screen: the canvas and its loop,
+ * the HUD, build spots as real buttons, the build and tower menus, the hero
+ * and spell buttons, the effects and sounds the battle's events turn into,
+ * and the results. What a win pays is asked of the server by the page
+ * (keep.js) through `finish`; nothing here decides gold.
+ */
+
+import { el, clear, prefersReducedMotion, fireConfetti } from './ui.js?v=52';
+import { COIN_SVG } from './gold.js?v=52';
+import { BALANCE } from './keep-balance.js?v=52';
+import { createBattle, towerStats, heroStats } from './keep-td.js?v=52';
+import { prepareMap, MAP_W, MAP_H, mapInfo, MAPS } from './keep-maps.js?v=52';
+import { drawCharacter, characterCanvas, readKeepPalette, rgba } from './keep-art.js?v=52';
+import { drawTowerArt } from './keep-art-buildings.js?v=52';
+import { drawTree } from './keep-world.js?v=52';
+import { beginFrame, bucketFor, clearSprites, blob, gameText } from './keep-paint.js?v=52';
+import {
+  paintMapGround, drawRiverShimmer, drawCrackGlow, drawEntrance, bridgeSpots, drawBridge,
+  drawProjectile, drawEffect, drawRange, drawHealth, drawStatus,
+} from './keep-campaign-art.js?v=52';
+import { keepSound } from './keep-sound.js?v=52';
+import { characterInfo } from './keep-data.js?v=52';
+
+const C = BALANCE.campaign;
+const TOWER_ART = { archer: ['archer', [1, 3, 5]], cannon: ['cannon', [1, 3, 5]], mage: ['magetower', [1, 2, 3]], barracks: ['barracks', [1, 2, 3]] };
+const TOWER_ICON = { archer: '🏹', cannon: '💣', mage: '🔮', barracks: '🛡️' };
+const ABILITY_ICON = {
+  knight: '🔥', archer: '🏹', scout: '🪁', rogue: '🗡️', bomber: '💥', healer: '🏮', giant: '🪨', wizard: '⚡', ram: '🐏', golem: '🌿',
+};
+const SPELL_ICON = { meteor: '☄️', reinforce: '⚔️' };
+const HERO_SIZE = { giant: 44, golem: 46, ram: 40, scout: 40 };
+
+/* ============================================================ thumbnail == */
+
+/** A painted picture of a map's ground, for the campaign list. */
+export function mapThumbnail(key, w, h, P) {
+  const map = prepareMap(key);
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(w * dpr);
+  canvas.height = Math.round(h * dpr);
+  canvas.style.width = `${w}px`;
+  canvas.style.height = `${h}px`;
+  canvas.setAttribute('aria-hidden', 'true');
+  const c = canvas.getContext('2d');
+  // Show the map's middle, cropped to the card's shape.
+  const s = Math.max(w / MAP_W, h / (MAP_H * 0.55));
+  const oy = (h - MAP_H * s) / 2;
+  c.setTransform(s * dpr, 0, 0, s * dpr, ((w - MAP_W * s) / 2) * dpr, oy * dpr);
+  const area = { left: -40, top: -oy / s, right: MAP_W + 40, bottom: (h - oy) / s };
+  paintMapGround(c, P, map, area);
+  for (const b of bridgeSpots(map)) drawBridge(c, P, b);
+  for (const tr of map.trees) drawTree(c, P, tr, 0.4, bucketFor(s * dpr), true);
+  return canvas;
+}
+
+/* =============================================================== screen == */
+
+/**
+ * Opens a battle. opts:
+ *   mapKey, heroKey (or null), heroLevel, flag (the owner's colour)
+ *   finish(stars) -> Promise<result>   asks the server what the battle paid
+ *   onClose(result|null, { replay })    back to the keep (or straight into a replay)
+ */
+export function openCampaign(opts) {
+  const P0 = readKeepPalette();
+  let P = P0;
+  const map = prepareMap(opts.mapKey);
+  const info = mapInfo(opts.mapKey);
+  const battle = createBattle({ mapKey: opts.mapKey, heroKey: opts.heroKey, heroLevel: opts.heroLevel });
+  const S = battle.state;
+  const reduced = prefersReducedMotion();
+  const bridges = bridgeSpots(map);
+
+  /* --- DOM --- */
+  const canvas = el('canvas', { class: 'camp__canvas', 'aria-hidden': 'true' });
+  const spotsLayer = el('div', { class: 'camp__spots' });
+  const menu = el('div', { class: 'camp-menu', hidden: true });
+  const livesEl = el('b', { class: 'num' });
+  const goldEl = el('b', { class: 'num' });
+  const waveEl = el('b', { class: 'num' });
+  const goldPill = el('span', { class: 'camp-pill camp-pill--gold', 'aria-label': 'Battle gold' });
+  const coinSpan = el('span', { class: 'camp-pill__coin', 'aria-hidden': 'true' });
+  coinSpan.innerHTML = COIN_SVG;
+  goldPill.append(coinSpan, goldEl);
+  const speedBtn = el('button', { class: 'camp-btn camp-btn--round', type: 'button', 'aria-label': 'Speed: normal. Play faster', text: '1×' });
+  const soundBtn = el('button', { class: 'camp-btn camp-btn--round', type: 'button' });
+  const pauseBtn = el('button', { class: 'camp-btn camp-btn--round', type: 'button', 'aria-label': 'Pause', text: 'II' });
+  const waveBtn = el('button', { class: 'camp-wave', type: 'button' });
+  const banner = el('div', { class: 'camp-banner', 'aria-live': 'polite' });
+  const hint = el('div', { class: 'camp-hint', role: 'status' });
+  const bar = el('div', { class: 'camp-bar' });
+  const panel = el('div', { class: 'camp-panel', hidden: true });
+
+  const hud = el('header', { class: 'camp-hud' }, [
+    pauseBtn,
+    el('span', { class: 'camp-pill camp-pill--lives', 'aria-label': 'Lives' }, [el('span', { class: 'camp-pill__icon', 'aria-hidden': 'true', text: '❤️' }), livesEl]),
+    goldPill,
+    el('span', { class: 'camp-pill', 'aria-label': 'Wave' }, [el('span', { class: 'camp-pill__icon', 'aria-hidden': 'true', text: '💀' }), waveEl]),
+    el('span', { class: 'camp-hud__gap' }),
+    speedBtn,
+    soundBtn,
+  ]);
+
+  // The hero's button, its ability, and the two spells.
+  let heroBtn = null;
+  let heroBar = null;
+  let abilityBtn = null;
+  if (S.hero) {
+    const hinfo = characterInfo(S.hero.key);
+    heroBar = el('span', { class: 'camp-hero__hp' }, el('span'));
+    heroBtn = el('button', {
+      class: 'camp-hero', type: 'button', 'aria-label': `Select ${hinfo.name}, then tap where to send them`,
+    }, [characterCanvas(S.hero.key, 52, P), heroBar, el('span', { class: 'camp-hero__lv num', text: `${opts.heroLevel}` })]);
+    const ab = S.hero.stats.ability;
+    abilityBtn = el('button', {
+      class: 'camp-skill', type: 'button', 'aria-label': `${ab.name}: ${ab.blurb}`, title: `${ab.name}: ${ab.blurb}`,
+    }, [el('span', { class: 'camp-skill__icon', 'aria-hidden': 'true', text: ABILITY_ICON[S.hero.key] ?? '✨' }), el('span', { class: 'camp-skill__label', text: ab.name })]);
+  }
+  const spellBtns = {};
+  for (const key of ['meteor', 'reinforce']) {
+    const sp = C.spells[key];
+    spellBtns[key] = el('button', {
+      class: 'camp-skill camp-skill--spell', type: 'button', 'aria-pressed': 'false', 'aria-label': `${sp.name}: pick it, then tap where`,
+    }, [el('span', { class: 'camp-skill__icon', 'aria-hidden': 'true', text: SPELL_ICON[key] }), el('span', { class: 'camp-skill__label', text: sp.name })]);
+  }
+  bar.append(...[heroBtn, abilityBtn].filter(Boolean), el('span', { class: 'camp-bar__gap' }), spellBtns.meteor, spellBtns.reinforce);
+
+  const root = el('div', { class: 'camp', role: 'dialog', 'aria-modal': 'true', 'aria-label': `${info.name}: campaign battle` }, [
+    el('div', { class: 'camp__stage' }, [canvas, spotsLayer, menu]),
+    hud, waveBtn, banner, hint, bar, panel,
+  ]);
+  document.body.append(root);
+  const ctx = canvas.getContext('2d');
+
+  // A phone can deliver the tap that opened the battle a second time, onto
+  // whatever is under the finger now. Nothing here answers for a moment.
+  const openedAt = performance.now();
+  root.addEventListener('click', (e) => {
+    if (performance.now() - openedAt < 450) { e.stopPropagation(); e.preventDefault(); }
+  }, true);
+
+  /* --- layout: the 400 × 720 world fitted between the HUD and the bar --- */
+  const view = { s: 1, ox: 0, oy: 0, w: 1, h: 1, dpr: 1 };
+  let ground = null;
+  function layout() {
+    const w = root.clientWidth;
+    const h = root.clientHeight;
+    if (!w || !h) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 3);
+    const top = hud.offsetHeight;
+    const bottom = bar.offsetHeight + 6;
+    const s = Math.min(w / MAP_W, (h - top - bottom) / MAP_H);
+    Object.assign(view, { s, w, h, dpr, ox: (w - MAP_W * s) / 2, oy: top + (h - top - bottom - MAP_H * s) / 2 });
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+    paintGround();
+    placeSpots();
+    if (menuSpot !== null) openMenu(menuSpot);
+  }
+  const area = () => ({ left: -view.ox / view.s - 4, top: -view.oy / view.s - 4, right: (view.w - view.ox) / view.s + 4, bottom: (view.h - view.oy) / view.s + 4 });
+  function paintGround() {
+    ground = document.createElement('canvas');
+    ground.width = canvas.width;
+    ground.height = canvas.height;
+    const g = ground.getContext('2d');
+    g.setTransform(view.s * view.dpr, 0, 0, view.s * view.dpr, view.ox * view.dpr, view.oy * view.dpr);
+    paintMapGround(g, P, map, area());
+  }
+  const toScreen = (x, y) => ({ x: view.ox + x * view.s, y: view.oy + y * view.s });
+  const toWorld = (x, y) => ({ x: (x - view.ox) / view.s, y: (y - view.oy) / view.s });
+
+  /* --- build spots: real buttons over the pads --- */
+  const spotBtns = map.spots.map((s, i) => {
+    const b = el('button', { class: 'camp-spot', type: 'button', onclick: (e) => { e.stopPropagation(); openMenu(i); } });
+    spotsLayer.append(b);
+    return b;
+  });
+  function placeSpots() {
+    map.spots.forEach((s, i) => {
+      const p = toScreen(s.x, s.y - 14);
+      const b = spotBtns[i];
+      b.style.left = `${p.x}px`;
+      b.style.top = `${p.y}px`;
+      b.style.width = `${64 * view.s}px`;
+      b.style.height = `${64 * view.s}px`;
+    });
+    labelSpots();
+  }
+  function labelSpots() {
+    map.spots.forEach((s, i) => {
+      const t = S.towers.get(i);
+      spotBtns[i].setAttribute('aria-label', t ? `${towerStats(t.kind, t.level).name}, level ${t.level}. Open its menu` : `Empty build spot ${i + 1}. Build a tower`);
+      spotBtns[i].classList.toggle('is-built', Boolean(t));
+    });
+  }
+
+  /* --- the build / tower menu --- */
+  let menuSpot = null;
+  let rallyFor = null;
+  function openMenu(i) {
+    cancelTargeting();
+    deselectHero();
+    menuSpot = i;
+    clear(menu);
+    const tower = S.towers.get(i);
+    // `price` is what it costs (null for free); affordability is checked live.
+    const opt = (pos, icon, label, cost, action, { disabled = false, reason = '', tone = '', price = null } = {}) => {
+      const b = el('button', {
+        class: `camp-menu__opt camp-menu__opt--${pos}${tone ? ` is-${tone}` : ''}`,
+        type: 'button',
+        'aria-label': `${label}${cost !== null ? `, ${cost} gold` : ''}`,
+        'aria-disabled': disabled || (price !== null && S.gold < price) ? 'true' : 'false',
+        title: disabled && reason ? reason : label,
+        onclick: (e) => {
+          e.stopPropagation();
+          keepSound.wake();
+          if (disabled) { say(reason); keepSound.play('click'); return; }
+          if (price !== null && S.gold < price) { say(`You need ${price - S.gold} more gold.`); keepSound.play('click'); return; }
+          action();
+        },
+      }, [el('span', { class: 'camp-menu__icon', 'aria-hidden': 'true', text: icon }),
+        cost !== null ? el('span', { class: 'camp-menu__cost num', text: String(cost) }) : el('span', { class: 'camp-menu__cost', text: label })]);
+      if (price !== null) b.dataset.price = String(price);
+      menu.append(b);
+      return b;
+    };
+    if (!tower) {
+      const kinds = ['archer', 'barracks', 'mage', 'cannon'];
+      const where = ['top', 'left', 'right', 'bottom'];
+      kinds.forEach((kind, k) => {
+        const st = towerStats(kind, 1);
+        opt(where[k], TOWER_ICON[kind], st.name, st.cost, () => act(battle.build(i, kind)), { price: st.cost });
+      });
+      menu.dataset.title = 'Build';
+    } else {
+      const st = towerStats(tower.kind, tower.level);
+      if (st.nextCost) {
+        opt('top', '⬆️', `Upgrade to level ${tower.level + 1}`, st.nextCost, () => act(battle.upgrade(i)), { price: st.nextCost, tone: 'up' });
+      } else {
+        opt('top', '⭐', 'Fully upgraded', null, () => {}, { disabled: true, reason: 'Already at its best.' });
+      }
+      opt('bottom', '💰', `Sell for ${Math.round(tower.spent * C.sellBack)} gold`, Math.round(tower.spent * C.sellBack), () => act(battle.sell(i)), { tone: 'sell' });
+      if (tower.kind === 'barracks') {
+        opt('left', '🚩', 'Move the rally point', null, () => { rallyFor = i; closeMenu(); say('Tap the road where the soldiers should stand.'); });
+      }
+      menu.dataset.title = `${st.name} · level ${tower.level}`;
+    }
+    const at = toScreen(map.spots[i].x, map.spots[i].y - 18);
+    menu.style.left = `${at.x}px`;
+    menu.style.top = `${at.y}px`;
+    menu.hidden = false;
+    menu.querySelector('.camp-menu__opt')?.focus({ preventScroll: true });
+    keepSound.play('click');
+  }
+  function closeMenu() {
+    menuSpot = null;
+    menu.hidden = true;
+  }
+  function act(result) {
+    if (!result.ok) { if (result.reason) say(result.reason); return; }
+    closeMenu();
+    labelSpots();
+  }
+
+  /* --- hero and spells --- */
+  let heroSelected = false;
+  let targeting = null;   // 'meteor' | 'reinforce'
+  function selectHero() {
+    if (!S.hero || S.hero.dead > 0) { if (S.hero) say(`Back in ${Math.ceil(S.hero.dead)}s.`); return; }
+    cancelTargeting();
+    closeMenu();
+    heroSelected = !heroSelected;
+    heroBtn.setAttribute('aria-pressed', String(heroSelected));
+    if (heroSelected) say('Tap where to send your hero.');
+  }
+  function deselectHero() {
+    heroSelected = false;
+    heroBtn?.setAttribute('aria-pressed', 'false');
+  }
+  function startTargeting(key) {
+    closeMenu();
+    deselectHero();
+    if (targeting === key) { cancelTargeting(); return; }
+    const sp = S.spells[key];
+    if (sp.ready > 0) { say(`${C.spells[key].name} is ready in ${Math.ceil(sp.ready)}s.`); return; }
+    targeting = key;
+    for (const [k, b] of Object.entries(spellBtns)) b.setAttribute('aria-pressed', String(k === key));
+    say(key === 'meteor' ? 'Tap where the meteors should fall.' : 'Tap the road where help should land.');
+  }
+  function cancelTargeting() {
+    targeting = null;
+    rallyFor = null;
+    for (const b of Object.values(spellBtns)) b.setAttribute('aria-pressed', 'false');
+  }
+  heroBtn?.addEventListener('click', () => { keepSound.wake(); selectHero(); });
+  abilityBtn?.addEventListener('click', () => {
+    keepSound.wake();
+    const r = battle.useAbility();
+    if (!r.ok && r.reason) say(r.reason);
+  });
+  for (const key of Object.keys(spellBtns)) spellBtns[key].addEventListener('click', () => { keepSound.wake(); startTargeting(key); });
+
+  let hintTimer = 0;
+  function say(text) {
+    hint.textContent = text;
+    hint.classList.add('is-on');
+    clearTimeout(hintTimer);
+    hintTimer = setTimeout(() => hint.classList.remove('is-on'), 2400);
+  }
+
+  /* --- taps on the map --- */
+  let down = null;
+  canvas.addEventListener('pointerdown', (e) => {
+    if (performance.now() - openedAt < 450) return;
+    down = { x: e.clientX, y: e.clientY };
+    keepSound.wake();
+  });
+  canvas.addEventListener('pointerup', (e) => {
+    if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 12) { down = null; return; }
+    down = null;
+    const r = canvas.getBoundingClientRect();
+    const w = toWorld(e.clientX - r.left, e.clientY - r.top);
+    tapAt(w);
+  });
+  function tapAt(w) {
+    if (S.over) return;
+    if (targeting) {
+      const r = battle.castSpell(targeting, w.x, w.y);
+      if (r.ok) cancelTargeting(); else if (r.reason) say(r.reason);
+      return;
+    }
+    if (rallyFor !== null) {
+      const r = battle.setRally(rallyFor, w.x, w.y);
+      if (r.ok) { effects.push({ kind: 'marker', x: w.x, y: w.y, life: 0.8, max: 0.8, color: P.roofAlt }); rallyFor = null; }
+      else say(r.reason ?? 'Pick a spot nearer the barracks.');
+      return;
+    }
+    if (heroSelected) {
+      battle.moveHero(w.x, w.y);
+      deselectHero();
+      return;
+    }
+    if (S.hero && S.hero.dead <= 0 && Math.hypot(w.x - S.hero.x, w.y - S.hero.y + 14) < 26) { selectHero(); return; }
+    closeMenu();
+  }
+
+  /* --- the HUD --- */
+  waveBtn.addEventListener('click', () => {
+    keepSound.wake();
+    const r = battle.callWave();
+    if (!r.ok && r.reason) say(r.reason);
+  });
+  let speed = 1;
+  speedBtn.addEventListener('click', () => {
+    speed = speed === 1 ? 2 : 1;
+    speedBtn.textContent = `${speed}×`;
+    speedBtn.setAttribute('aria-label', speed === 1 ? 'Speed: normal. Play faster' : 'Speed: double. Play at normal speed');
+    speedBtn.classList.toggle('is-on', speed === 2);
+  });
+  const renderSound = () => {
+    soundBtn.textContent = keepSound.on ? '🔊' : '🔇';
+    soundBtn.setAttribute('aria-label', keepSound.on ? 'Sound on. Turn it off' : 'Sound off. Turn it on');
+    soundBtn.setAttribute('aria-pressed', String(keepSound.on));
+  };
+  soundBtn.addEventListener('click', () => { keepSound.set(!keepSound.on); renderSound(); });
+  renderSound();
+  pauseBtn.addEventListener('click', () => (paused ? resume() : pause()));
+
+  let shown = { lives: null, gold: null, wave: null, waveBtn: '' };
+  let goldShown = S.gold;
+  function renderHud(dt) {
+    // Gold counts toward the real number rather than jumping.
+    if (goldShown !== S.gold) {
+      const diff = S.gold - goldShown;
+      goldShown = Math.abs(diff) < 1 ? S.gold : goldShown + diff * Math.min(1, dt * 10);
+    }
+    const g = Math.round(goldShown);
+    if (shown.gold !== g) { goldEl.textContent = String(g); shown.gold = g; }
+    if (!menu.hidden) {
+      for (const b of menu.querySelectorAll('[data-price]')) {
+        const poor = S.gold < Number(b.dataset.price);
+        if ((b.getAttribute('aria-disabled') === 'true') !== poor) b.setAttribute('aria-disabled', String(poor));
+      }
+    }
+    if (shown.lives !== S.lives) {
+      if (shown.lives !== null && S.lives < shown.lives) { livesEl.parentElement.classList.remove('is-hurt'); void livesEl.offsetWidth; livesEl.parentElement.classList.add('is-hurt'); }
+      livesEl.textContent = String(S.lives); shown.lives = S.lives;
+    }
+    const w = `${Math.max(1, S.wave)}/${S.waves}`;
+    if (shown.wave !== w) { waveEl.textContent = w; shown.wave = w; }
+
+    // The wave button: start, then a countdown with the early bonus.
+    let label = '';
+    let state = 'hidden';
+    if (!S.over && S.wave === 0) { label = 'Start the battle'; state = 'start'; waveBtn.removeAttribute('aria-label'); }
+    else if (!S.over && !S.queue.length && S.wave < S.waves && battle.nextWaveIn() !== null) {
+      const secs = Math.ceil(battle.nextWaveIn());
+      label = `${secs}s · +${battle.earlyBonus()}`;
+      waveBtn.setAttribute('aria-label', `Call the next wave now for ${battle.earlyBonus()} bonus gold. It comes by itself in ${secs} seconds`);
+      state = 'next';
+    }
+    if (shown.waveBtn !== `${state}:${label}`) {
+      shown.waveBtn = `${state}:${label}`;
+      waveBtn.hidden = state === 'hidden';
+      waveBtn.dataset.state = state;
+      clear(waveBtn).append(
+        el('span', { class: 'camp-wave__icon', 'aria-hidden': 'true', text: state === 'start' ? '⚔️' : '💀' }),
+        el('span', { text: label }),
+      );
+    }
+
+    // cooldowns
+    const cd = (btn, left, total) => {
+      const k = total ? Math.max(0, Math.min(1, left / total)) : 0;
+      btn.style.setProperty('--cd', k.toFixed(3));
+      btn.classList.toggle('is-ready', k === 0);
+      btn.dataset.secs = k > 0 ? String(Math.ceil(left)) : '';
+    };
+    if (S.hero) {
+      cd(abilityBtn, S.hero.dead > 0 ? S.hero.ability ?? 0 : S.hero.ability ?? 0, S.hero.abilityTotal);
+      heroBar.firstChild.style.transform = `scaleX(${Math.max(0, S.hero.hp / S.hero.max).toFixed(3)})`;
+      heroBtn.classList.toggle('is-down', S.hero.dead > 0);
+      heroBtn.dataset.secs = S.hero.dead > 0 ? String(Math.ceil(S.hero.dead)) : '';
+    }
+    for (const key of Object.keys(spellBtns)) cd(spellBtns[key], S.spells[key].ready, S.spells[key].total);
+  }
+
+  /* --- effects --- */
+  const effects = [];
+  let shake = 0;
+  let slowmo = 0;
+  const goldTarget = () => {
+    const r = coinSpan.getBoundingClientRect();
+    const rr = root.getBoundingClientRect();
+    return toWorld(r.left + r.width / 2 - rr.left, r.top + r.height / 2 - rr.top);
+  };
+  function puff(x, y, n, size, color, spread = 14) {
+    for (let i = 0; i < n; i += 1) {
+      effects.push({ kind: 'smoke', x: x + (Math.random() - 0.5) * spread, y: y + (Math.random() - 0.5) * spread * 0.6, vx: (Math.random() - 0.5) * 20, vy: -10 - Math.random() * 20, life: 0.8 + Math.random() * 0.6, max: 1.4, size, color });
+    }
+  }
+  function explosion(x, y, r, big) {
+    effects.push({ kind: 'flash', x, y: y - 6, life: 0.35, max: 0.35, size: r * 1.3 });
+    effects.push({ kind: 'ring', x, y, life: 0.45, max: 0.45, size: r * 1.4, color: P.fireCore });
+    for (let i = 0; i < (big ? 10 : 5); i += 1) {
+      effects.push({ kind: 'fire', x: x + (Math.random() - 0.5) * r * 0.8, y: y - Math.random() * 10, vx: (Math.random() - 0.5) * 30, vy: -20 - Math.random() * 30, life: 0.4 + Math.random() * 0.3, max: 0.7, size: 8 + Math.random() * (big ? 12 : 6) });
+    }
+    if (!reduced) {
+      for (let i = 0; i < (big ? 12 : 6); i += 1) {
+        const a = Math.random() * Math.PI * 2;
+        const v = 60 + Math.random() * 120;
+        effects.push({ kind: 'debris', x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v * 0.6, z: 4, vz: 80 + Math.random() * 140, life: 0.9, max: 0.9, size: 1.6 + Math.random() * 2.4, spin: Math.random() - 0.5, color: Math.random() < 0.5 ? P.stoneDark : P.dirtDark });
+      }
+      for (let i = 0; i < (big ? 14 : 6); i += 1) {
+        const a = Math.random() * Math.PI * 2;
+        const v = 80 + Math.random() * 160;
+        effects.push({ kind: 'spark', x, y: y - 8, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 40, life: 0.35, max: 0.35 });
+      }
+    }
+    puff(x, y - 6, big ? 8 : 4, big ? 20 : 12, P.stoneDark, r);
+    shake = Math.max(shake, big ? 7 : 3);
+  }
+  function number(x, y, amount, type, armored) {
+    const color = type === 'magic' ? P.flower3 : armored ? P.stone : P.white;
+    effects.push({ kind: 'text', x: x + (Math.random() - 0.5) * 10, y, life: 0.9, max: 0.9, text: String(amount), size: Math.min(20, 10 + amount / 10), color });
+  }
+  function coins(x, y, gold) {
+    const n = Math.min(6, 1 + Math.round(gold / 6));
+    for (let i = 0; i < n; i += 1) {
+      const a = -Math.PI / 2 + (Math.random() - 0.5) * 1.6;
+      const v = 40 + Math.random() * 50;
+      effects.push({ kind: 'coin', x, y, vx: Math.cos(a) * v, vy: 0, z: 6, vz: 120 + Math.random() * 80, life: 1.1 + i * 0.05, max: 1.1 + i * 0.05, fly: null });
+    }
+  }
+
+  function react(ev) {
+    switch (ev.type) {
+      case 'shot':
+        keepSound.play(ev.kind === 'ball' ? 'cannon' : ev.kind === 'orb' || ev.kind === 'spark' || ev.kind === 'light' ? 'magic' : 'arrow', { gap: 0.06, volume: 0.6 });
+        if (ev.kind === 'ball') { puff(ev.x, ev.y, 3, 9, P.stoneLight, 6); shake = Math.max(shake, 1.2); }
+        if (ev.kind === 'orb') effects.push({ kind: 'flash', x: ev.x, y: ev.y, life: 0.2, max: 0.2, size: 14, color: P.magic });
+        break;
+      case 'hit':
+        number(ev.x, ev.y, ev.amount, ev.type, ev.armored);
+        break;
+      case 'impact':
+        if (ev.kind === 'orb' || ev.kind === 'spark' || ev.kind === 'light') {
+          effects.push({ kind: 'flash', x: ev.x, y: ev.y, life: 0.25, max: 0.25, size: 18, color: ev.kind === 'light' ? P.glow : P.magic });
+          effects.push({ kind: 'ring', x: ev.x, y: ev.y + 10, life: 0.3, max: 0.3, size: 20, color: P.magic });
+        } else {
+          for (let i = 0; i < 3; i += 1) effects.push({ kind: 'spark', x: ev.x, y: ev.y, vx: (Math.random() - 0.5) * 120, vy: -Math.random() * 90, life: 0.22, max: 0.22, color: P.white });
+        }
+        keepSound.play('hit', { gap: 0.05, volume: 0.5 });
+        break;
+      case 'explode':
+        explosion(ev.x, ev.y, ev.r, ev.big);
+        keepSound.play(ev.big ? 'boom' : 'cannon', { gap: 0.08 });
+        if (ev.big) shake = Math.max(shake, 9);
+        break;
+      case 'death':
+        coins(ev.x, ev.y - 10, ev.gold);
+        puff(ev.x, ev.y - 8, ev.boss ? 14 : 5, ev.boss ? 26 : 11, P.gloomDark, ev.boss ? 40 : 12);
+        effects.push({ kind: 'text', x: ev.x, y: ev.y - 30, life: 1, max: 1, text: `+${ev.gold}`, size: 13, color: P.gold });
+        keepSound.play('death', { gap: 0.05, volume: 0.6 });
+        if (ev.boss) { explosion(ev.x, ev.y, 70, true); shake = 14; }
+        break;
+      case 'leak':
+        keepSound.play('leak');
+        shake = Math.max(shake, 4);
+        effects.push({ kind: 'text', x: ev.x, y: ev.y - 26, life: 1.2, max: 1.2, text: `−${ev.lives} ❤`, size: 16, color: P.btnRed });
+        break;
+      case 'wave':
+        showBanner(ev.boss ? 'The Bog Tyrant comes!' : `Wave ${ev.n}`, ev.boss ? 'boss' : '');
+        keepSound.play('wave');
+        break;
+      case 'early':
+        effects.push({ kind: 'text', x: MAP_W / 2, y: 90, life: 1.3, max: 1.3, text: `+${ev.gold} gold`, size: 18, color: P.gold });
+        keepSound.play('coin');
+        break;
+      case 'build':
+      case 'upgrade':
+        puff(ev.x, ev.y, 8, 16, P.dirtLight, 40);
+        effects.push({ kind: 'ring', x: ev.x, y: ev.y, life: 0.5, max: 0.5, size: 44, color: P.btnGold });
+        keepSound.play(ev.type);
+        break;
+      case 'sell':
+        puff(ev.x, ev.y, 8, 16, P.dirtLight, 40);
+        coins(ev.x, ev.y - 20, ev.gold / 4);
+        keepSound.play('sell');
+        break;
+      case 'ability':
+        if (ev.r) {
+          effects.push({ kind: 'ring', x: ev.x, y: ev.y, life: 0.6, max: 0.6, size: ev.r * 1.25, color: ev.key === 'healer' ? P.leafLight : ev.key === 'golem' ? P.leaf : P.fire });
+          if (ev.key === 'knight') explosion(ev.x, ev.y, ev.r, true);
+          if (ev.key === 'golem') puff(ev.x, ev.y, 10, 16, P.leafDark, ev.r);
+        }
+        if (ev.key === 'scout' || ev.key === 'rogue') effects.push({ kind: 'charge', x: ev.from.x, y: ev.from.y, x2: ev.x, y2: ev.y, life: 0.3, max: 0.3 });
+        keepSound.play('ability');
+        shake = Math.max(shake, 4);
+        break;
+      case 'lightning':
+        effects.push({ kind: 'bolt', chain: ev.chain, life: 0.35, max: 0.35 });
+        keepSound.play('zap');
+        break;
+      case 'charge':
+        effects.push({ kind: 'charge', x: ev.x1, y: ev.y1, x2: ev.x2, y2: ev.y2, life: 0.4, max: 0.4 });
+        puff(ev.x2, ev.y2, 6, 14, P.dirtLight, 30);
+        break;
+      case 'throw':
+        keepSound.play('arrow');
+        break;
+      case 'spell':
+        keepSound.play(ev.key === 'meteor' ? 'meteor' : 'build');
+        if (ev.key === 'reinforce') effects.push({ kind: 'ring', x: ev.x, y: ev.y, life: 0.6, max: 0.6, size: 40, color: P.roofAlt });
+        break;
+      case 'heal':
+        for (let i = 0; i < 8; i += 1) effects.push({ kind: 'heal', x: ev.x + (Math.random() - 0.5) * 60, y: ev.y - Math.random() * 20, life: 0.9, max: 0.9 });
+        keepSound.play('heal');
+        break;
+      case 'hex':
+        effects.push({ kind: 'ring', x: ev.x, y: ev.y, life: 0.5, max: 0.5, size: ev.r, color: P.magic });
+        break;
+      case 'clash':
+        for (let i = 0; i < 2; i += 1) effects.push({ kind: 'spark', x: ev.x, y: ev.y, vx: (Math.random() - 0.5) * 140, vy: -Math.random() * 100, life: 0.2, max: 0.2, color: P.white });
+        keepSound.play('clash', { gap: 0.08, volume: 0.5 });
+        if (ev.heavy) shake = Math.max(shake, 2);
+        break;
+      case 'heroDown':
+        puff(ev.x, ev.y, 6, 14, P.stoneLight);
+        say('Your hero is down. Back soon.');
+        break;
+      case 'heroBack':
+        effects.push({ kind: 'ring', x: ev.x, y: ev.y, life: 0.6, max: 0.6, size: 36, color: P.btnGold });
+        break;
+      case 'heroMove':
+        effects.push({ kind: 'marker', x: ev.x, y: ev.y, life: 0.8, max: 0.8 });
+        break;
+      case 'poof':
+        puff(ev.x, ev.y, 4, 10, P.stoneLight);
+        break;
+      case 'lastKill':
+        if (!reduced) slowmo = C.slowMo.seconds;
+        break;
+      case 'won':
+        endIn = 1.6;
+        showBanner('Victory!', 'win');
+        keepSound.play('win');
+        break;
+      case 'lost':
+        endIn = 1.2;
+        showBanner('The keep has fallen', 'lose');
+        keepSound.play('lose');
+        break;
+      default: break;
+    }
+  }
+
+  let bannerTimer = 0;
+  function showBanner(text, tone) {
+    banner.textContent = text;
+    banner.dataset.tone = tone;
+    banner.classList.remove('is-on');
+    void banner.offsetWidth;
+    banner.classList.add('is-on');
+    clearTimeout(bannerTimer);
+    bannerTimer = setTimeout(() => banner.classList.remove('is-on'), 2200);
+  }
+
+  function stepEffects(dt) {
+    const target = goldTarget();
+    for (const e of effects) {
+      e.life -= dt;
+      if (e.kind === 'coin') {
+        if (e.fly) {
+          e.fly.t = Math.min(1, e.fly.t + dt * 2.2);
+          const k = e.fly.t * e.fly.t;
+          e.x = e.fly.x + (target.x - e.fly.x) * k;
+          e.y = e.fly.y + (target.y - e.fly.y) * k - Math.sin(e.fly.t * Math.PI) * 40;
+          e.z = 0;
+          if (e.fly.t >= 1) {
+            e.life = 0;
+            goldPill.classList.remove('is-bump'); void goldPill.offsetWidth; goldPill.classList.add('is-bump');
+            keepSound.play('coin', { gap: 0.07, volume: 0.5 });
+          }
+          continue;
+        }
+        e.x += e.vx * dt;
+        e.vx *= 0.96;
+        e.z += e.vz * dt;
+        e.vz -= 520 * dt;
+        if (e.z < 0) { e.z = 0; e.vz = -e.vz * 0.4; }
+        if (e.life < e.max - 0.55) { e.fly = { x: e.x, y: e.y - e.z, t: 0 }; e.life = 1; }
+        continue;
+      }
+      if (e.vx !== undefined) { e.x += e.vx * dt; e.y += (e.vy ?? 0) * dt; }
+      if (e.kind === 'debris') {
+        e.z += e.vz * dt;
+        e.vz -= 600 * dt;
+        if (e.z < 0) { e.z = 0; e.vz = -e.vz * 0.35; e.vx *= 0.6; e.vy *= 0.6; }
+      }
+      if (e.kind === 'spark') e.vy += 400 * dt;
+    }
+    for (let i = effects.length - 1; i >= 0; i -= 1) if (effects[i].life <= 0) effects.splice(i, 1);
+  }
+
+  /* --- drawing --- */
+  function draw(t) {
+    const c = ctx;
+    beginFrame(4);
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.clearRect(0, 0, canvas.width, canvas.height);
+    let sx = 0;
+    let sy = 0;
+    if (shake > 0.1 && !reduced) {
+      sx = (Math.random() - 0.5) * shake;
+      sy = (Math.random() - 0.5) * shake;
+    }
+    if (ground) c.drawImage(ground, sx * view.dpr, sy * view.dpr);
+    const k = view.s * view.dpr;
+    c.setTransform(k, 0, 0, k, (view.ox + sx) * view.dpr, (view.oy + sy) * view.dpr);
+    const bucket = bucketFor(k);
+
+    drawRiverShimmer(c, P, map.river, t);
+    for (const b of bridges) drawBridge(c, P, b);
+    if (map.cracks.length) drawCrackGlow(c, P, map.cracks, t);
+
+    // ranges under everything that stands up
+    if (menuSpot !== null) {
+      const tw = S.towers.get(menuSpot);
+      const s = map.spots[menuSpot];
+      if (tw) {
+        const st = towerStats(tw.kind, tw.level);
+        drawRange(c, P, s.x, s.y, tw.kind === 'barracks' ? C.towers.barracks.range : st.range, C.depth, P.white);
+        if (tw.rally) drawRange(c, P, tw.rally.x, tw.rally.y, 14, C.depth, P.roofAlt);
+      }
+    }
+    if (rallyFor !== null) {
+      const s = map.spots[rallyFor];
+      drawRange(c, P, s.x, s.y, C.towers.barracks.range, C.depth, P.roofAlt);
+    }
+    if (heroSelected && S.hero) drawRange(c, P, S.hero.x, S.hero.y, 16, C.depth, P.btnGold);
+
+    const items = [];
+    const A = area();
+    for (const tr of map.trees) {
+      if (tr.x < A.left - 40 || tr.x > A.right + 40 || tr.y < A.top - 10 || tr.y > A.bottom + 70) continue;
+      items.push({ y: tr.y, draw: () => drawTree(c, P, tr, t, bucket, reduced) });
+    }
+    items.push({ y: map.gate.y + 30, draw: () => drawGate(c, t, k) });
+    for (const tw of S.towers.values()) items.push({ y: tw.y + 18, draw: () => drawTower(c, tw, t, k) });
+    for (const e of S.enemies) items.push({ y: e.y + (C.enemies[e.kind].flying ? 30 : 0), draw: () => drawEnemy(c, e, t) });
+    for (const s of S.soldiers) if (!s.dead) items.push({ y: s.y, draw: () => drawSoldier(c, s, t) });
+    if (S.hero) items.push({ y: S.hero.y, draw: () => drawHero(c, S.hero, t) });
+    items.sort((a, b) => a.y - b.y);
+    for (const it of items) it.draw();
+
+    for (const p of S.projectiles) drawProjectile(c, P, p);
+    for (const e of effects) drawEffect(c, P, e);
+    drawEntrance(c, P, map, t, area(), S.wave === 0 || (battle.nextWaveIn() !== null && battle.nextWaveIn() < 8));
+
+    if (slowmo > 0 && !reduced) {
+      // a soft vignette while time slows
+      c.setTransform(1, 0, 0, 1, 0, 0);
+      const g = c.createRadialGradient(canvas.width / 2, canvas.height / 2, canvas.width * 0.3, canvas.width / 2, canvas.height / 2, canvas.width * 0.9);
+      g.addColorStop(0, rgba(P.outline, 0));
+      g.addColorStop(1, rgba(P.outline, 0.35 * Math.min(1, slowmo * 2)));
+      c.fillStyle = g;
+      c.fillRect(0, 0, canvas.width, canvas.height);
+    }
+  }
+
+  function drawGate(c, t, k) {
+    c.save();
+    c.translate(map.gate.x, map.gate.y);
+    c.scale(0.62, 0.62);
+    drawTowerArt(c, 'townhall', { x: -64, y: -50, w: 128, d: 99.84 }, P, 4, { t, flag: opts.flag ?? rgba(P.accent), scale: k * 0.62 / view.dpr, dpr: view.dpr });
+    c.restore();
+  }
+
+  function drawTower(c, tw, t, k) {
+    const [type, levels] = TOWER_ART[tw.kind];
+    const level = levels[tw.level - 1];
+    c.save();
+    c.translate(tw.x, tw.y);
+    c.scale(0.72, 0.72);
+    const attack = tw.attackT > 0 ? 1 - tw.attackT / 0.5 : null;
+    drawTowerArt(c, type, { x: -32, y: -30, w: 64, d: 49.92 }, P, level, {
+      t, scale: k * 0.72 / view.dpr, dpr: view.dpr, aim: tw.aim, recoil: tw.recoil, attack,
+    });
+    c.restore();
+  }
+
+  function drawEnemy(c, e, t) {
+    const def = C.enemies[e.kind];
+    const size = def.size;
+    const held = e.blocker && e.attackT > 0;
+    const anim = e.stun > 0 || e.root > 0 ? 'idle' : held || e.attackT > 0 ? 'attack' : 'walk';
+    const phase = e.attackT > 0 ? 1 - e.attackT / 0.4 : 0;
+    const y = e.y - e.z;
+    if (e.z > 0) blob(c, e.x, e.y, size * 0.4, size * 0.14, P.outline, 0.3);
+    const opt = { t, anim, phase, seed: e.seed, facing: e.facing, shadow: e.z <= 0 };
+    drawCharacter(c, e.kind, e.x, y, size, P, opt);
+    if (e.flash > 0.05) {
+      c.save();
+      c.globalCompositeOperation = 'lighter';
+      c.globalAlpha = e.flash * 0.65;
+      drawCharacter(c, e.kind, e.x, y, size, P, { ...opt, shadow: false });
+      c.restore();
+    }
+    drawStatus(c, P, e, e.x, y, t, size);
+    const barY = y - size * (def.flying ? 1.55 : 1.12);
+    drawHealth(c, P, e.x, barY, e.hp, e.max, def.boss ? 52 : 22, def.boss ? P.btnRed : null);
+  }
+
+  function drawSoldier(c, s, t) {
+    const drop = s.drop > 0 ? s.drop * 90 : 0;
+    const anim = s.attackT > 0 ? 'attack' : s.moving ? 'walk' : 'idle';
+    drawCharacter(c, s.kind, s.x, s.y - drop, 24, P, { t, anim, phase: s.attackT > 0 ? 1 - s.attackT / 0.45 : 0, seed: s.id, facing: s.facing });
+    if (s.flash > 0.05) {
+      c.save(); c.globalCompositeOperation = 'lighter'; c.globalAlpha = s.flash * 0.5;
+      drawCharacter(c, s.kind, s.x, s.y - drop, 24, P, { t, seed: s.id, facing: s.facing, shadow: false });
+      c.restore();
+    }
+    drawHealth(c, P, s.x, s.y - 30, s.hp, s.max, 18, P.positive);
+  }
+
+  function drawHero(c, h, t) {
+    const size = HERO_SIZE[h.key] ?? 36;
+    if (h.dead > 0) {
+      // a little grave marker with the time until it's back
+      c.beginPath(); c.moveTo(h.x - 7, h.y); c.lineTo(h.x - 7, h.y - 14); c.arc(h.x, h.y - 14, 7, Math.PI, 0); c.lineTo(h.x + 7, h.y); c.closePath();
+      c.fillStyle = rgba(P.stone); c.fill(); c.lineWidth = 1.4; c.strokeStyle = rgba(P.outline); c.stroke();
+      gameText(c, String(Math.ceil(h.dead)), h.x, h.y - 26, 12, rgba(P.white), P);
+      return;
+    }
+    // a gold ring marks the hero
+    c.save();
+    c.beginPath(); c.ellipse(h.x, h.y, 17, 8, 0, 0, Math.PI * 2);
+    c.lineWidth = heroSelected ? 3 : 2;
+    c.strokeStyle = rgba(P.btnGold, heroSelected ? 0.95 : 0.6);
+    c.stroke();
+    c.restore();
+    const anim = h.attackT > 0 ? 'attack' : h.moving ? 'walk' : 'idle';
+    drawCharacter(c, h.key, h.x, h.y, size, P, { t, anim, phase: h.attackT > 0 ? 1 - h.attackT / 0.5 : 0, seed: 3, facing: h.facing });
+    if (h.flash > 0.05) {
+      c.save(); c.globalCompositeOperation = 'lighter'; c.globalAlpha = h.flash * 0.5;
+      drawCharacter(c, h.key, h.x, h.y, size, P, { t, seed: 3, facing: h.facing, shadow: false });
+      c.restore();
+    }
+    drawHealth(c, P, h.x, h.y - size * 1.12, h.hp, h.max, 28, P.positive);
+  }
+
+  /* --- the loop --- */
+  let paused = false;
+  let endIn = null;
+  let ended = false;
+  let raf = 0;
+  let last = 0;
+  let clock = 0;
+  function frame(now) {
+    raf = requestAnimationFrame(frame);
+    const dt = Math.min(0.05, (now - (last || now)) / 1000);
+    last = now;
+    if (!paused) {
+      const slow = slowmo > 0 ? C.slowMo.scale : 1;
+      const scale = speed * slow;
+      battle.step(dt * scale);
+      slowmo = Math.max(0, slowmo - dt);
+      for (const ev of battle.drain()) react(ev);
+      stepEffects(dt * scale);
+      clock += dt * scale;
+      shake *= 0.86 ** (dt * 60);
+      if (endIn !== null) {
+        endIn -= dt;
+        if (endIn <= 0 && !ended) { ended = true; finishBattle(); }
+      }
+    }
+    renderHud(dt);
+    draw(clock);
+  }
+
+  /* --- pause --- */
+  function pause() {
+    if (paused || ended) return;
+    paused = true;
+    pauseBtn.setAttribute('aria-label', 'Resume');
+    showPanel('pause');
+  }
+  function resume() {
+    paused = false;
+    pauseBtn.setAttribute('aria-label', 'Pause');
+    panel.hidden = true;
+    last = 0;
+  }
+  const onHide = () => { if (document.visibilityState !== 'visible') pause(); };
+  document.addEventListener('visibilitychange', onHide);
+  const onKey = (e) => {
+    if (e.key !== 'Escape') return;
+    e.preventDefault();
+    if (menuSpot !== null) { closeMenu(); spotBtns[menuSpot ?? 0]?.focus(); return; }
+    if (targeting || rallyFor !== null || heroSelected) { cancelTargeting(); deselectHero(); return; }
+    if (ended) return;
+    if (paused) resume(); else pause();
+  };
+  document.addEventListener('keydown', onKey);
+
+  /* --- panels: pause and results --- */
+  function showPanel(kind, result = null) {
+    clear(panel);
+    panel.hidden = false;
+    panel.dataset.kind = kind;
+    if (kind === 'pause') {
+      panel.append(el('div', { class: 'camp-panel__card' }, [
+        el('h2', { class: 'camp-panel__title', text: 'Paused' }),
+        el('p', { class: 'camp-panel__sub', text: `${info.name} · wave ${Math.max(1, S.wave)} of ${S.waves}` }),
+        el('div', { class: 'camp-panel__actions' }, [
+          el('button', { class: 'btn-game', type: 'button', text: 'Keep playing', onclick: resume }),
+          el('button', {
+            class: 'btn-game btn-game--red', type: 'button', text: 'Leave the battle',
+            onclick: () => {
+              // Leaving counts as a loss: the run closes and pays nothing.
+              ended = true;
+              opts.finish(0).catch(() => null);
+              close(null);
+            },
+          }),
+        ]),
+      ]));
+      panel.querySelector('button')?.focus();
+      return;
+    }
+    // results
+    const won = S.over === 'won';
+    const stars = won ? battle.stars() : 0;
+    const starRow = el('div', { class: 'camp-stars', 'aria-label': `${stars} of 3 stars` },
+      [1, 2, 3].map((n) => el('span', { class: `camp-star${n <= stars ? ' is-on' : ''}`, style: `--i: ${n}`, text: '★', 'aria-hidden': 'true' })));
+    const loot = el('div', { class: 'camp-loot', 'aria-live': 'polite' });
+    const card = el('div', { class: `camp-panel__card camp-panel__card--${won ? 'win' : 'lose'}` }, [
+      el('h2', { class: 'camp-panel__title', text: won ? 'Victory!' : 'Defeat' }),
+      starRow,
+      el('p', { class: 'camp-panel__sub', text: won ? `${S.lives} of ${C.lives} lives kept · ${S.stats.kills} of the Gloom beaten` : `Reached wave ${S.wave} of ${S.waves}. More towers near the bends help.` }),
+      loot,
+      el('div', { class: 'camp-panel__actions' }, [
+        el('button', { class: 'btn-game btn-game--blue', type: 'button', text: won ? 'Play again' : 'Try again', onclick: () => close(result, { replay: true }) }),
+        el('button', { class: 'btn-game', type: 'button', text: 'Back to the keep', onclick: () => close(result) }),
+      ]),
+    ]);
+    panel.append(card);
+    fillLoot(loot, result);
+    if (won && result && result !== 'saving' && !result.error) fireConfetti({ host: root, colours: ['--game-gold', '--keep-btn-green', '--keep-flower-1', '--keep-gem', '--accent'], count: 30 + stars * 15 });
+    panel.querySelector('.btn-game:last-child')?.focus();
+  }
+
+  function fillLoot(loot, result) {
+    clear(loot);
+    if (result === 'saving') { loot.append(el('p', { class: 'camp-loot__note', text: 'Counting the loot…' })); return; }
+    if (result?.error) {
+      loot.append(el('p', { class: 'camp-loot__note is-bad', text: result.error }),
+        el('button', { class: 'btn-game btn-game--gold btn-game--small', type: 'button', text: 'Try again', onclick: () => finishBattle() }));
+      return;
+    }
+    const rewards = result?.rewards ?? [];
+    if (!rewards.length) {
+      const why = result?.reason === 'too_quick' ? 'That battle was too quick to count.'
+        : S.over === 'won' ? 'No gold this time: today’s paid replays are used up. New stars still pay.' : 'Nothing won this time.';
+      loot.append(el('p', { class: 'camp-loot__note', text: why }));
+      return;
+    }
+    for (const r of rewards) {
+      if (r.kind === 'gold') {
+        const coinEl = el('span', { class: 'camp-loot__coin', 'aria-hidden': 'true' });
+        coinEl.innerHTML = COIN_SVG;
+        loot.append(el('div', { class: 'camp-loot__item' }, [coinEl, el('b', { class: 'num', text: `+${r.amount}` }), el('span', { text: 'gold' })]));
+      } else if (r.kind === 'cards') {
+        loot.append(el('div', { class: 'camp-loot__item' }, [
+          characterCanvas(r.character, 40, P),
+          el('b', { class: 'num', text: `×${r.count}` }),
+          el('span', { text: `${characterInfo(r.character)?.name ?? r.character} cards` }),
+        ]));
+      }
+    }
+  }
+
+  let finalResult = null;
+  async function finishBattle() {
+    const won = S.over === 'won';
+    showPanel('results', 'saving');
+    try {
+      finalResult = await opts.finish(won ? battle.stars() : 0);
+      showPanel('results', finalResult);
+    } catch (error) {
+      showPanel('results', { error: error.message || 'Couldn’t save the result. Check the connection and try again.' });
+    }
+  }
+
+  function close(result, { replay = false } = {}) {
+    cancelAnimationFrame(raf);
+    document.removeEventListener('visibilitychange', onHide);
+    document.removeEventListener('keydown', onKey);
+    observer.disconnect();
+    themeObserver.disconnect();
+    root.remove();
+    opts.onClose?.(result ?? finalResult, { replay });
+  }
+
+  const observer = new ResizeObserver(layout);
+  observer.observe(root);
+  const themeObserver = new MutationObserver(() => { P = readKeepPalette(); clearSprites(); paintGround(); });
+  themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+  layout();
+  showBanner(info.name, 'title');
+  say(S.hero ? 'Tap a build spot for towers. Tap your hero, then a spot, to move them.' : 'Tap a build spot to build a tower.');
+  raf = requestAnimationFrame(frame);
+  waveBtn.focus({ preventScroll: true });
+
+  return { close: () => close(null), state: S, battle };
+}
+
+export { MAPS, heroStats };

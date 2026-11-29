@@ -1,0 +1,1121 @@
+/**
+ * Kindlekeep's buildings, painted.
+ *
+ * The view is 3/4 top-down: a building stands on its ground rect (TILE wide,
+ * TILE×TILT deep per tile) and rises toward the top of the screen. Every box
+ * shows a lit top face and a front face shaded left to right (the sun is
+ * top-left), with brick, plank or tile texture, a dark outline, and a soft
+ * shadow cast to the bottom-right.
+ *
+ * Each type is one object in ART with:
+ *   height(level)            how tall it stands, for hit tests and labels
+ *   draw(c, f, P, level, b)  the still parts, painted once into a sprite
+ *   live(c, f, P, level, o)  the moving parts, every frame (flags, wheels…)
+ *   lights(f, level)         window positions that glow at night
+ *   smoke(f, level)          chimney tops
+ * so a building is one function to change, and each level looks clearly
+ * bigger and grander than the one before.
+ */
+
+import { TILE, TILT, drawCharacter, coin } from './keep-art.js?v=52';
+import {
+  TAU, rgba, mix, shade, rrect, circle, ellipse, poly, pathOf, line, paint, litGrad, texture,
+  blob, sprite, drawSprite, bucketFor, seeded, gameText,
+} from './keep-paint.js?v=52';
+
+const LW = 1.4;   // outline width in world pixels
+
+/** Ground rect of a building in world pixels. */
+export function footprint(b, def) {
+  return { x: b.x * TILE, y: b.y * TILE * TILT, w: def.width * TILE, d: def.height * TILE * TILT };
+}
+
+/* ============================================================ primitives == */
+
+/**
+ * A box on the ground rect (x, y, w, d), h tall. face: 'brick' | 'plank' |
+ * 'stone' | null for the front face's texture.
+ */
+function box(c, P, x, y, w, d, h, color, { top = null, face = null, r = 2.5, seed = 1, lw = LW } = {}) {
+  // front face
+  const fy = y + d - h;
+  c.beginPath();
+  c.moveTo(x, fy);
+  c.lineTo(x + w, fy);
+  c.lineTo(x + w, y + d - r);
+  c.quadraticCurveTo(x + w, y + d, x + w - r, y + d);
+  c.lineTo(x + r, y + d);
+  c.quadraticCurveTo(x, y + d, x, y + d - r);
+  c.closePath();
+  const g = c.createLinearGradient(x, 0, x + w, 0);
+  g.addColorStop(0, rgba(shade(P, color, -0.08)));
+  g.addColorStop(1, rgba(shade(P, color, 0.3)));
+  c.fillStyle = g;
+  c.fill();
+  if (face) {
+    c.save();
+    c.clip();
+    if (face === 'brick') bricks(c, P, x, fy, w, h, color, seed);
+    else if (face === 'plank') planks(c, P, x, fy, w, h, color, seed);
+    else if (face === 'stone') stones(c, P, x, fy, w, h, color, seed);
+    c.restore();
+  }
+  // a band of shade where the face meets the ground
+  c.save();
+  c.beginPath(); c.rect(x, y + d - Math.min(5, h * 0.3), w, Math.min(5, h * 0.3));
+  c.fillStyle = rgba(P.outline, 0.16);
+  c.fill();
+  c.restore();
+  c.beginPath();
+  c.moveTo(x, fy);
+  c.lineTo(x + w, fy);
+  c.lineTo(x + w, y + d - r);
+  c.quadraticCurveTo(x + w, y + d, x + w - r, y + d);
+  c.lineTo(x + r, y + d);
+  c.quadraticCurveTo(x, y + d, x, y + d - r);
+  c.closePath();
+  c.lineWidth = lw; c.lineJoin = 'round'; c.strokeStyle = rgba(P.outline); c.stroke();
+  // top face
+  const topColor = top ?? shade(P, color, -0.2);
+  rrect(c, x, y - h, w, d, r);
+  paint(c, litGrad(c, x, y - h, w, d, topColor, P, { light: 0.18, dark: 0.08 }), P, lw);
+}
+
+function bricks(c, P, x, y, w, h, color, seed) {
+  const rnd = seeded(seed * 31 + 7);
+  const bh = 4.6;
+  const bw = 9;
+  c.fillStyle = rgba(shade(P, color, 0.38));
+  c.fillRect(x, y, w, h);
+  for (let row = 0; row * bh < h; row += 1) {
+    const off = row % 2 ? bw / 2 : 0;
+    for (let bx = x - off; bx < x + w; bx += bw) {
+      const tone = (rnd() - 0.5) * 0.18;
+      const lightness = -0.02 - (1 - (bx - x) / w) * 0.12 + tone;
+      c.fillStyle = rgba(shade(P, color, lightness >= 0 ? lightness : lightness));
+      rrect(c, bx + 0.6, y + row * bh + 0.6, bw - 1.2, bh - 1.2, 1);
+      c.fill();
+    }
+  }
+}
+
+function stones(c, P, x, y, w, h, color, seed) {
+  const rnd = seeded(seed * 17 + 3);
+  c.fillStyle = rgba(shade(P, color, 0.35));
+  c.fillRect(x, y, w, h);
+  let row = 0;
+  for (let sy = y; sy < y + h; sy += 6.5, row += 1) {
+    let sx = x - (row % 2 ? 5 : 0);
+    while (sx < x + w) {
+      const sw = 8 + rnd() * 8;
+      const tone = (rnd() - 0.5) * 0.2 - (1 - (sx - x) / w) * 0.1;
+      c.fillStyle = rgba(shade(P, color, tone));
+      rrect(c, sx + 0.7, sy + 0.7, sw - 1.4, 5.1, 2.2);
+      c.fill();
+      sx += sw;
+    }
+  }
+}
+
+function planks(c, P, x, y, w, h, color, seed) {
+  const rnd = seeded(seed * 13 + 5);
+  for (let px = x; px < x + w; px += 5.5) {
+    const tone = (rnd() - 0.5) * 0.16 + ((px - x) / w) * 0.2 - 0.06;
+    c.fillStyle = rgba(shade(P, color, tone));
+    c.fillRect(px, y, 5.5, h);
+    line(c, px, y, px, y + h, rgba(P.outline, 0.35), 0.7);
+    if (rnd() < 0.3) circle(c, px + 2.7, y + rnd() * h, 0.7, rgba(P.outline, 0.4));
+  }
+}
+
+/** An upright cylinder: ground centre (cx, gy), radii rx, ry, h tall. */
+function cylinder(c, P, cx, gy, rx, ry, h, color, { face = null, top = null, seed = 1, lw = LW } = {}) {
+  c.beginPath();
+  c.moveTo(cx - rx, gy - h);
+  c.lineTo(cx - rx, gy);
+  c.ellipse(cx, gy, rx, ry, 0, Math.PI, 0, true);
+  c.lineTo(cx + rx, gy - h);
+  c.closePath();
+  const g = c.createLinearGradient(cx - rx, 0, cx + rx, 0);
+  g.addColorStop(0, rgba(shade(P, color, -0.05)));
+  g.addColorStop(0.3, rgba(shade(P, color, -0.22)));
+  g.addColorStop(1, rgba(shade(P, color, 0.36)));
+  c.fillStyle = g;
+  c.fill();
+  if (face) {
+    c.save();
+    c.clip();
+    if (face === 'brick') bricks(c, P, cx - rx, gy - h - ry, rx * 2, h + ry * 2, color, seed);
+    else if (face === 'stone') stones(c, P, cx - rx, gy - h - ry, rx * 2, h + ry * 2, color, seed);
+    else if (face === 'plank') planks(c, P, cx - rx, gy - h - ry, rx * 2, h + ry * 2, color, seed);
+    // roundness: darken toward both edges over the texture
+    const rg = c.createLinearGradient(cx - rx, 0, cx + rx, 0);
+    rg.addColorStop(0, rgba(P.outline, 0.08));
+    rg.addColorStop(0.3, rgba(P.white, 0.1));
+    rg.addColorStop(0.75, rgba(P.outline, 0.08));
+    rg.addColorStop(1, rgba(P.outline, 0.35));
+    c.fillStyle = rg;
+    c.fillRect(cx - rx, gy - h - ry, rx * 2, h + ry * 2);
+    c.restore();
+  }
+  c.beginPath();
+  c.moveTo(cx - rx, gy - h);
+  c.lineTo(cx - rx, gy);
+  c.ellipse(cx, gy, rx, ry, 0, Math.PI, 0, true);
+  c.lineTo(cx + rx, gy - h);
+  c.lineWidth = lw; c.strokeStyle = rgba(P.outline); c.stroke();
+  c.beginPath();
+  c.ellipse(cx, gy - h, rx, ry, 0, 0, TAU);
+  paint(c, litGrad(c, cx - rx, gy - h - ry, rx * 2, ry * 2, top ?? shade(P, color, -0.2), P), P, lw);
+}
+
+/** A cone roof over (cx, by): a base ellipse rx × ry, rising h. */
+function cone(c, P, cx, by, rx, ry, h, color, { trim = null, tiles = true } = {}) {
+  c.beginPath();
+  c.moveTo(cx - rx, by);
+  c.lineTo(cx, by - h);
+  c.lineTo(cx + rx, by);
+  c.ellipse(cx, by, rx, ry, 0, 0, Math.PI, false);
+  c.closePath();
+  const g = c.createLinearGradient(cx - rx, 0, cx + rx, 0);
+  g.addColorStop(0, rgba(shade(P, color, -0.2)));
+  g.addColorStop(0.45, rgba(color));
+  g.addColorStop(1, rgba(shade(P, color, 0.35)));
+  c.fillStyle = g;
+  c.fill();
+  if (tiles) {
+    c.save();
+    c.clip();
+    c.strokeStyle = rgba(P.outline, 0.3);
+    c.lineWidth = 0.9;
+    for (let k = 1; k <= 4; k += 1) {
+      const t = k / 5;
+      c.beginPath();
+      c.ellipse(cx, by - h * t, rx * (1 - t), ry * (1 - t), 0, 0, Math.PI);
+      c.stroke();
+    }
+    c.restore();
+  }
+  c.beginPath();
+  c.moveTo(cx - rx, by);
+  c.lineTo(cx, by - h);
+  c.lineTo(cx + rx, by);
+  c.ellipse(cx, by, rx, ry, 0, 0, Math.PI, false);
+  c.closePath();
+  c.lineWidth = LW; c.lineJoin = 'round'; c.strokeStyle = rgba(P.outline); c.stroke();
+  line(c, cx - rx * 0.12, by - h * 0.86, cx - rx * 0.55, by - h * 0.12, rgba(P.white, 0.35), 1.4);
+  if (trim) {
+    c.strokeStyle = rgba(trim);
+    c.lineWidth = 1.8;
+    c.beginPath(); c.ellipse(cx, by, rx, ry, 0, 0, Math.PI); c.stroke();
+    circle(c, cx, by - h, 2.6, rgba(trim));
+  }
+}
+
+/**
+ * A hipped roof over the box top at (x, top, w, d): eaves overhang `o`,
+ * ridge `rh` above. Tile rows on the front slope; straw for thatch.
+ */
+function hipRoof(c, P, x, top, w, d, rh, color, { o = 4, straw = false, trim = null } = {}) {
+  const eF = top + d + o * 0.7;
+  const eB = top - o * 0.5;
+  const rY = top + d * 0.42 - rh;
+  const rL = x + Math.min(w * 0.3, d * 0.6);
+  const rR = x + w - Math.min(w * 0.3, d * 0.6);
+  const L = x - o;
+  const R = x + w + o;
+  // back slope (the part above the ridge)
+  pathOf(c, [[L, eB], [R, eB], [rR, rY], [rL, rY]]);
+  paint(c, rgba(shade(P, color, -0.22)), P, LW);
+  // the two hip ends
+  pathOf(c, [[L, eB], [rL, rY], [L, eF]]);
+  paint(c, rgba(shade(P, color, -0.08)), P, LW);
+  pathOf(c, [[R, eB], [rR, rY], [R, eF]]);
+  paint(c, rgba(shade(P, color, 0.3)), P, LW);
+  // front slope
+  pathOf(c, [[L, eF], [R, eF], [rR, rY], [rL, rY]]);
+  const g = c.createLinearGradient(0, rY, 0, eF);
+  g.addColorStop(0, rgba(shade(P, color, -0.1)));
+  g.addColorStop(1, rgba(shade(P, color, 0.18)));
+  c.fillStyle = g;
+  c.fill();
+  c.save();
+  c.clip();
+  if (straw) {
+    const rnd = seeded(Math.round(x * 7 + top));
+    for (let i = 0; i < w * 1.4; i += 1) {
+      const px = L + rnd() * (R - L);
+      const py = rY + rnd() * (eF - rY);
+      line(c, px, py, px + (rnd() - 0.5) * 2, py + 3 + rnd() * 3, rgba(rnd() < 0.5 ? P.white : P.outline, 0.18), 0.8);
+    }
+  } else {
+    // scalloped tile rows
+    const rows = Math.max(3, Math.round((eF - rY) / 5));
+    for (let k = 1; k <= rows; k += 1) {
+      const t = k / rows;
+      const yy = rY + (eF - rY) * t;
+      const xl = rL + (L - rL) * t;
+      const xr = rR + (R - rR) * t;
+      c.strokeStyle = rgba(P.outline, 0.32);
+      c.lineWidth = 0.9;
+      c.beginPath();
+      for (let sx = xl; sx < xr - 1; sx += 5) {
+        c.moveTo(sx, yy);
+        c.quadraticCurveTo(sx + 2.5, yy + 2.2, sx + 5, yy);
+      }
+      c.stroke();
+    }
+  }
+  c.restore();
+  pathOf(c, [[L, eF], [R, eF], [rR, rY], [rL, rY]]);
+  c.lineWidth = LW; c.strokeStyle = rgba(P.outline); c.stroke();
+  line(c, rL, rY, rR, rY, rgba(P.white, 0.55), 1.6);
+  if (trim) line(c, L, eF, R, eF, rgba(trim), 2);
+  return { ridgeY: rY, ridgeL: rL, ridgeR: rR, eaveFront: eF };
+}
+
+/** Crenellations along the front edge of a box top at (x, top, w, d). */
+function crenels(c, P, x, top, w, d, color, { size = 5, h = 5 } = {}) {
+  const n = Math.max(2, Math.round(w / (size * 2)));
+  const step = w / n;
+  for (let i = 0; i < n; i += 1) {
+    // back row first, then the front row over it
+    box(c, P, x + i * step + step * 0.2, top - 1, step * 0.6, 3, h, color, { r: 1, lw: 1.1 });
+  }
+  for (let i = 0; i < n; i += 1) {
+    box(c, P, x + i * step + step * 0.2, top + d - 3, step * 0.6, 3, h, color, { r: 1, lw: 1.1 });
+  }
+}
+
+function archWindow(c, P, x, y, w, h, { frame = P.stoneLight } = {}) {
+  c.beginPath();
+  c.moveTo(x, y + h);
+  c.lineTo(x, y + w / 2);
+  c.arc(x + w / 2, y + w / 2, w / 2, Math.PI, 0);
+  c.lineTo(x + w, y + h);
+  c.closePath();
+  const g = c.createLinearGradient(0, y, 0, y + h);
+  g.addColorStop(0, rgba(P.outline, 0.95));
+  g.addColorStop(1, rgba(mix(P.outline, P.glow, 0.35)));
+  paint(c, g, P, LW * 0.8);
+  line(c, x + w / 2, y + 1, x + w / 2, y + h, rgba(frame, 0.8), 0.9);
+  line(c, x, y + h * 0.58, x + w, y + h * 0.58, rgba(frame, 0.8), 0.9);
+  c.fillStyle = rgba(frame);
+  c.fillRect(x - 1, y + h - 0.5, w + 2, 1.6);
+}
+
+function door(c, P, cx, by, w, h) {
+  c.beginPath();
+  c.moveTo(cx - w / 2, by);
+  c.lineTo(cx - w / 2, by - h + w / 2);
+  c.arc(cx, by - h + w / 2, w / 2, Math.PI, 0);
+  c.lineTo(cx + w / 2, by);
+  c.closePath();
+  paint(c, rgba(P.woodDark), P, LW);
+  c.save(); c.clip();
+  for (let px = cx - w / 2; px < cx + w / 2; px += 3.2) line(c, px, by - h, px, by, rgba(P.outline, 0.4), 0.7);
+  c.restore();
+  line(c, cx - w / 2 + 1, by - h * 0.35, cx + w / 2 - 1, by - h * 0.35, rgba(P.steel), 1.2);
+  circle(c, cx + w * 0.25, by - h * 0.5, 0.9, rgba(P.gold));
+}
+
+function banner(c, P, x, y, w, h, color, emblem = P.gold) {
+  pathOf(c, [[x, y], [x + w, y], [x + w, y + h], [x + w / 2, y + h - w * 0.45], [x, y + h]]);
+  paint(c, rgba(color), P, LW * 0.8);
+  circle(c, x + w / 2, y + h * 0.42, w * 0.22, rgba(emblem));
+  line(c, x - 1, y, x + w + 1, y, rgba(P.woodDark), 1.6);
+}
+
+/** A soft shadow cast to the bottom-right of a footprint. */
+function castShadow(c, P, f, h, inset = 3) {
+  const x = f.x + inset;
+  const w = f.w - inset * 2;
+  const reach = Math.min(18, 6 + h * 0.12);
+  blob(c, x + w / 2 + reach * 0.6, f.y + f.d * 0.55 + reach * 0.35, w * 0.62 + reach * 0.4, f.d * 0.55 + reach * 0.2, P.outline, 0.42);
+}
+
+/** Trodden earth and pebbles round a building's feet, so it sits in the grass. */
+function groundPatch(c, P, f, { tone = P.dirt, inset = 1, seed = 1 } = {}) {
+  const rnd = seeded(seed);
+  c.beginPath();
+  c.ellipse(f.x + f.w / 2, f.y + f.d / 2 + 1, f.w / 2 - inset + 2, f.d / 2 - inset + 3, 0, 0, TAU);
+  c.fillStyle = rgba(shade(P, tone, 0.05), 0.55);
+  c.fill();
+  for (let i = 0; i < 6; i += 1) {
+    const a = rnd() * TAU;
+    ellipse(c, f.x + f.w / 2 + Math.cos(a) * f.w * 0.46, f.y + f.d / 2 + Math.sin(a) * f.d * 0.5, 1.6, 1.1, rgba(P.stoneDark, 0.8));
+  }
+}
+
+/* ============================================================== the art == */
+
+const ART = {};
+
+/* --- town hall: a longhouse that grows into a castle --------------------- */
+
+ART.townhall = {
+  height: (level) => [66, 84, 98, 112, 150][level - 1] ?? 66,
+  /** One place for the hall's measurements: drawing, flag, windows and smoke all read it. */
+  geom(f, level) {
+    const { x, y, w, d } = f;
+    const base = y - 3;   // the plinth's top
+    if (level === 1) {
+      const hx = x + 22; const hw = w - 44; const hd = d - 42; const hy = base + 16; const H = 28;
+      const roofTop = hy - H;
+      return { hx, hw, hd, hy, H, roofX: hx, roofW: hw, roofTop, rh: 24, ridgeY: roofTop + hd * 0.42 - 24, chimney: { x: hx + hw - 18, y: hy - 22 } };
+    }
+    const hx = x + 24; const hw = w - 48;
+    const hd = level >= 4 ? d - 50 : d - 44;
+    const hy = base + (level >= 4 ? 22 : 18);
+    const H = level === 2 ? 30 : level === 3 ? 34 : 40;
+    const roofTop = hy - H - (level >= 4 ? 5 : 0);
+    const rh = level >= 4 ? 26 : 22;
+    return {
+      hx, hw, hd, hy, H, roofX: hx + (level >= 4 ? 4 : 0), roofW: hw - (level >= 4 ? 8 : 0), roofTop, rh,
+      ridgeY: roofTop + hd * 0.42 - rh, chimney: { x: hx + hw - 20, y: hy - H - 14 - (level >= 4 ? 4 : 0) },
+    };
+  },
+  windows(g, level) {
+    const front = g.hy + g.hd;
+    if (level === 1) return [[g.hx + 8, front - 22, 8, 10], [g.hx + g.hw - 16, front - 22, 8, 10]];
+    const xs = level >= 4 ? [g.hx + 7, g.hx + 20, g.hx + g.hw - 27, g.hx + g.hw - 14] : [g.hx + 8, g.hx + g.hw - 16];
+    return xs.map((wx) => [wx, front - g.H + 8, 7, 11]);
+  },
+  draw(c, f, P, level) {
+    const { x, y, w, d } = f;
+    castShadow(c, P, f, this.height(level));
+    groundPatch(c, P, f, { seed: 11 });
+    const stone = P.stone;
+    box(c, P, x + 3, y + 4, w - 6, d - 7, 7, P.stoneDark, { face: 'stone', top: mix(P.dirtLight, P.stoneLight, 0.4), seed: 2 });
+    const base = y - 3;
+    const g = this.geom(f, level);
+    const front = g.hy + g.hd;
+
+    if (level === 1) {
+      box(c, P, g.hx, g.hy, g.hw, g.hd, g.H, P.wood, { face: 'plank', seed: 3 });
+      door(c, P, g.hx + g.hw / 2, front, 13, 18);
+      for (const [wx, wy, ww, wh] of this.windows(g, level)) archWindow(c, P, wx, wy, ww, wh, { frame: P.woodLight });
+      box(c, P, g.chimney.x, g.chimney.y, 9, 7, 16, P.stoneDark, { face: 'stone', seed: 4 });
+      hipRoof(c, P, g.roofX, g.roofTop, g.roofW, g.hd, g.rh, P.dirtLight, { o: 6, straw: true });
+      return;
+    }
+
+    // From level 4 a crenellated curtain wall runs along the back.
+    if (level >= 4) {
+      box(c, P, x + 8, base + 4, w - 16, 10, 16, stone, { face: 'brick', seed: 5 });
+      crenels(c, P, x + 8, base + 4 - 16, w - 16, 10, stone);
+    }
+    const towers = level >= 3;
+    const tower = ([tx, ty], k) => {
+      const th = level >= 4 ? 40 : 30;
+      cylinder(c, P, tx, ty, 10, 6.5, th, stone, { face: 'stone', seed: 6 + k });
+      archWindow(c, P, tx - 2.5, ty - th * 0.62, 5, 7);
+      cone(c, P, tx, ty - th, 13, 7.5, level >= 5 ? 30 : 24, level >= 4 ? P.roofAlt : P.roof, { trim: level >= 5 ? P.gold : null });
+    };
+    if (towers) [[x + 16, base + 12], [x + w - 16, base + 12]].forEach(tower);
+
+    box(c, P, g.hx, g.hy, g.hw, g.hd, g.H, stone, { face: 'brick', seed: 7 });
+    door(c, P, g.hx + g.hw / 2, front, level >= 3 ? 16 : 13, level >= 3 ? 22 : 18);
+    for (const [wx, wy, ww, wh] of this.windows(g, level)) archWindow(c, P, wx, wy, ww, wh);
+    if (level >= 3) {
+      banner(c, P, g.hx + 3, front - g.H + 2, 7, 16, P.roof);
+      banner(c, P, g.hx + g.hw - 10, front - g.H + 2, 7, 16, P.roof);
+    }
+    if (level >= 4) crenels(c, P, g.hx - 2, g.hy - g.H, g.hw + 4, g.hd, stone, { size: 4.5, h: 5 });
+    box(c, P, g.chimney.x, g.chimney.y, 9, 7, 16, P.stoneDark, { face: 'stone', seed: 8 });
+    hipRoof(c, P, g.roofX, g.roofTop, g.roofW, g.hd, g.rh, P.roof, { o: 5, trim: level >= 5 ? P.gold : null });
+
+    // Level 5: a spire rising behind the ridge.
+    if (level >= 5) {
+      const sx = g.hx + g.hw / 2;
+      cylinder(c, P, sx, g.ridgeY + 6, 9, 5.5, 36, P.stoneLight, { face: 'stone', seed: 9 });
+      archWindow(c, P, sx - 2.5, g.ridgeY - 20, 5, 8);
+      cone(c, P, sx, g.ridgeY - 30, 13, 7, 34, P.roofAlt, { trim: P.gold });
+    }
+    if (towers) [[x + 16, y + d - 14], [x + w - 16, y + d - 14]].forEach((p, k) => tower(p, k + 2));
+    // the gate in front
+    if (level >= 4) {
+      box(c, P, x + w / 2 - 14, y + d - 14, 28, 9, 24, stone, { face: 'brick', seed: 10 });
+      door(c, P, x + w / 2, y + d - 5, 13, 18);
+      crenels(c, P, x + w / 2 - 14, y + d - 14 - 24, 28, 9, stone, { size: 3.5, h: 4 });
+    }
+  },
+  flagAt(f, level) {
+    const g = this.geom(f, level);
+    const top = level >= 5 ? g.ridgeY - 64 : g.ridgeY;
+    return { x: g.roofX + g.roofW / 2, y: top - 28 };
+  },
+  lights(f, level) {
+    const g = this.geom(f, level);
+    return this.windows(g, level).map(([wx, wy, ww, wh]) => ({ x: wx + ww / 2, y: wy + wh * 0.55, r: 7 }));
+  },
+  smoke(f, level) {
+    const g = this.geom(f, level);
+    return [{ x: g.chimney.x + 4.5, y: g.chimney.y - 16 + 2 }];
+  },
+  live(c, f, P, level, o) {
+    const at = this.flagAt(f, level);
+    flag(c, P, at.x, at.y, o.flag ?? rgba(P.accent), o.t, level >= 4 ? 1.25 : 1);
+  },
+};
+
+/* --- gold mine: a rock with a tunnel, a winding wheel and a cart ---------- */
+
+ART.goldmine = {
+  height: (level) => 40 + level * 4,
+  draw(c, f, P, level) {
+    const { x, y, w, d } = f;
+    castShadow(c, P, f, 30);
+    groundPatch(c, P, f, { tone: P.dirtDark, seed: 21 });
+    const rock = mix(P.cliff, P.dirt, 0.25);
+    const mound = (mx, my, rx, ry, tone) => {
+      c.beginPath();
+      c.ellipse(mx, my, rx, ry, 0, Math.PI, 0);
+      c.quadraticCurveTo(mx + rx, my + ry * 0.25, mx, my + ry * 0.25);
+      c.quadraticCurveTo(mx - rx, my + ry * 0.25, mx - rx, my);
+      paint(c, litGrad(c, mx - rx, my - ry, rx * 2, ry, tone, P, { light: 0.3, dark: 0.3 }), P, LW);
+      c.save(); c.beginPath(); c.ellipse(mx, my, rx, ry, 0, Math.PI, 0); c.closePath(); texture(c, 'stone', P, 1); c.restore();
+    };
+    const big = 1 + (level - 1) * 0.08;
+    mound(x + w * 0.42, y + d * 0.55, 27 * big, 30 * big, rock);
+    if (level >= 3) mound(x + w * 0.8, y + d * 0.5, 13, 16, shade(P, rock, 0.1));
+    // gold veins
+    const rnd = seeded(level * 5 + 1);
+    for (let i = 0; i < 2 + level * 2; i += 1) {
+      const vx = x + w * 0.42 + (rnd() - 0.5) * 36 * big;
+      const vy = y + d * 0.55 - 6 - rnd() * 22 * big;
+      poly(c, [[vx, vy - 2.4], [vx + 2, vy], [vx, vy + 2.4], [vx - 2, vy]], rgba(P.gold));
+      circle(c, vx - 0.6, vy - 0.8, 0.6, rgba(P.white));
+    }
+    // the tunnel mouth with its timber frame
+    const tx = x + w * 0.38; const ty = y + d * 0.62;
+    c.beginPath(); c.moveTo(tx - 9, ty); c.lineTo(tx - 9, ty - 10); c.arc(tx, ty - 10, 9, Math.PI, 0); c.lineTo(tx + 9, ty); c.closePath();
+    paint(c, rgba(P.outline), P, LW);
+    const beam = level >= 5 ? P.gold : P.wood;
+    c.beginPath(); rrect(c, tx - 12, ty - 22, 4, 22, 1); paint(c, rgba(beam), P, LW);
+    c.beginPath(); rrect(c, tx + 8, ty - 22, 4, 22, 1); paint(c, rgba(beam), P, LW);
+    c.beginPath(); rrect(c, tx - 14, ty - 25, 28, 5, 1.5); paint(c, rgba(shade(P, beam, 0.15)), P, LW);
+    // rails out of the tunnel
+    line(c, tx - 4, ty, tx - 2, y + d + 2, rgba(P.steel), 1.2);
+    line(c, tx + 4, ty, tx + 7, y + d + 2, rgba(P.steel), 1.2);
+    for (let k = 0; k < 4; k += 1) line(c, tx - 5, ty + 3 + k * 4, tx + 7, ty + 3 + k * 4, rgba(P.woodDark), 1.4);
+    // the headframe for the wheel
+    const hx = x + w * 0.78; const hy = y + d * 0.62;
+    line(c, hx - 8, hy, hx, hy - 30, rgba(P.outline), 3.4);
+    line(c, hx + 8, hy, hx, hy - 30, rgba(P.outline), 3.4);
+    line(c, hx - 8, hy, hx, hy - 30, rgba(beam), 2);
+    line(c, hx + 8, hy, hx, hy - 30, rgba(beam), 2);
+    if (level >= 3) {
+      // a lantern on the frame
+      line(c, tx + 12, ty - 22, tx + 15, ty - 18, rgba(P.outline), 1);
+      c.beginPath(); rrect(c, tx + 13, ty - 18, 5, 6, 1.5); paint(c, rgba(P.glow), P, 1);
+    }
+  },
+  wheelAt(f) { return { x: f.x + f.w * 0.78, y: f.y + f.d * 0.62 - 30 }; },
+  lights(f, level) {
+    return level >= 3 ? [{ x: f.x + f.w * 0.38 + 15.5, y: f.y + f.d * 0.62 - 15, r: 8 }] : [];
+  },
+  smoke: () => [],
+  live(c, f, P, level, o) {
+    // the winding wheel turns while the cart rolls in and out
+    const at = this.wheelAt(f);
+    const spin = o.t * 2.2;
+    const r = 9 + level * 0.4;
+    c.beginPath(); c.arc(at.x, at.y, r, 0, TAU); c.lineWidth = 3.2; c.strokeStyle = rgba(P.outline); c.stroke();
+    c.lineWidth = 2; c.strokeStyle = rgba(level >= 5 ? P.gold : P.woodLight); c.stroke();
+    for (let k = 0; k < 6; k += 1) {
+      const a = spin + (k * TAU) / 6;
+      line(c, at.x, at.y, at.x + Math.cos(a) * r, at.y + Math.sin(a) * r, rgba(level >= 5 ? P.goldDeep : P.wood), 1.2);
+    }
+    circle(c, at.x, at.y, 2.2, rgba(P.steel));
+    line(c, at.x, at.y, f.x + f.w * 0.38 + 2, f.y + f.d * 0.62 - 6, rgba(P.outline, 0.6), 0.6);
+    // the cart: rolls out of the tunnel, waits, rolls back
+    const cycle = (o.t * 0.25 + f.x * 0.01) % 1;
+    const k = cycle < 0.35 ? cycle / 0.35 : cycle < 0.6 ? 1 : cycle < 0.95 ? 1 - (cycle - 0.6) / 0.35 : 0;
+    const e = k * k * (3 - 2 * k);
+    const cx = f.x + f.w * 0.38 + 1.5 + e * 3;
+    const cy = f.y + f.d * 0.62 + 2 + e * (f.d * 0.38 - 4);
+    if (cy > f.y + f.d * 0.62 + 4 || e > 0.05) mineCart(c, P, cx, cy, level);
+  },
+};
+
+function mineCart(c, P, x, y, level) {
+  c.beginPath(); c.moveTo(x - 9, y - 9); c.lineTo(x + 9, y - 9); c.lineTo(x + 7, y); c.lineTo(x - 7, y); c.closePath();
+  paint(c, rgba(level >= 4 ? P.goldDeep : P.steel), P, LW);
+  circle(c, x - 4, y + 1, 2.4, rgba(P.outline));
+  circle(c, x + 4, y + 1, 2.4, rgba(P.outline));
+  // gold heaped in it
+  c.beginPath(); c.ellipse(x, y - 9, 8, 4.5, 0, Math.PI, 0); paint(c, rgba(P.gold), P, 1);
+  circle(c, x - 3, y - 11, 1, rgba(P.white, 0.9));
+}
+
+/* --- vault: a strongbox that becomes a domed treasury -------------------- */
+
+ART.vault = {
+  height: (level) => [30, 34, 38, 50, 58][level - 1] ?? 30,
+  draw(c, f, P, level) {
+    const { x, y, w, d } = f;
+    castShadow(c, P, f, this.height(level));
+    groundPatch(c, P, f, { tone: P.dirt, seed: 31 });
+    const mat = level === 1 ? P.wood : P.stone;
+    const H = level === 1 ? 22 : 26;
+    box(c, P, x + 6, y + 8, w - 12, d - 14, H, mat, { face: level === 1 ? 'plank' : 'brick', seed: 32 });
+    const front = y + 8 + d - 14;
+    // iron bands
+    const bands = level >= 3 ? 3 : level === 1 ? 2 : 0;
+    for (let i = 0; i < bands; i += 1) {
+      const bx = x + 9 + i * ((w - 22) / Math.max(1, bands - 1));
+      c.beginPath(); rrect(c, bx, front - H, 3.2, H, 1); paint(c, rgba(level >= 5 ? P.gold : P.steel), P, 0.9);
+      for (let r = 0; r < 3; r += 1) circle(c, bx + 1.6, front - H + 4 + r * 7, 0.8, rgba(P.white, 0.8));
+    }
+    // the door: round and armoured
+    const dx = x + w / 2; const dy = front - H * 0.45;
+    c.beginPath(); c.arc(dx, dy, 9, 0, TAU); paint(c, rgba(level >= 4 ? mix(P.steel, P.gold, 0.3) : P.steel), P, LW);
+    c.beginPath(); c.arc(dx, dy, 6, 0, TAU); paint(c, rgba(shade(P, P.steel, 0.2)), P, 1);
+    for (let k = 0; k < 4; k += 1) {
+      const a = (k * TAU) / 4 + 0.4;
+      line(c, dx, dy, dx + Math.cos(a) * 5, dy + Math.sin(a) * 5, rgba(P.gold), 1.4);
+    }
+    circle(c, dx, dy, 1.8, rgba(P.gold));
+    if (level >= 4) {
+      // a dome on the roof
+      const cx = x + w / 2; const cy = y + 8 - H + (d - 14) / 2;
+      const dome = level >= 5 ? P.gold : P.roofAlt;
+      c.beginPath(); c.ellipse(cx, cy + 3, 17, 10, 0, Math.PI, 0); c.closePath();
+      const g = c.createRadialGradient(cx - 6, cy - 6, 0, cx, cy, 20);
+      g.addColorStop(0, rgba(shade(P, dome, -0.45)));
+      g.addColorStop(1, rgba(shade(P, dome, 0.2)));
+      paint(c, g, P, LW);
+      line(c, cx - 10, cy - 1, cx - 4, cy - 6, rgba(P.white, 0.55), 1.4);
+      if (level >= 5) {
+        poly(c, [[cx, cy - 17], [cx + 4, cy - 11], [cx, cy - 5], [cx - 4, cy - 11]], rgba(P.gem));
+        pathOf(c, [[cx, cy - 17], [cx + 4, cy - 11], [cx, cy - 5], [cx - 4, cy - 11]]);
+        c.lineWidth = 1; c.strokeStyle = rgba(P.outline); c.stroke();
+      }
+    } else {
+      // a steep little roof: wood, then slate, then slate with gold
+      const roof = level === 1 ? P.woodDark : P.roofAlt;
+      hipRoof(c, P, x + 6, y + 8 - H - (level >= 3 ? 4 : 0), w - 12, d - 14, 16 + level * 2, roof, { o: 3, trim: level >= 3 ? P.gold : null });
+      coin(c, x + w / 2, y + 8 - H - (level >= 3 ? 4 : 0) + (d - 14) * 0.42 - 16 - level * 2 - 3, 3.6, P);
+    }
+  },
+  lights: () => [],
+  smoke: () => [],
+};
+
+/* --- archer tower --------------------------------------------------------- */
+
+ART.archer = {
+  height: (level) => [66, 74, 82, 90, 100][level - 1] ?? 66,
+  geometry(f, level) {
+    const body = 36 + level * 5;
+    return { cx: f.x + f.w / 2, gy: f.y + f.d * 0.62, body, top: f.y + f.d * 0.62 - 6 - body };
+  },
+  draw(c, f, P, level) {
+    const { x, y, w, d } = f;
+    castShadow(c, P, f, this.height(level));
+    groundPatch(c, P, f, { seed: 41 });
+    const g = this.geometry(f, level);
+    box(c, P, x + 8, y + 9, w - 16, d - 14, 6, P.stoneDark, { face: 'stone', seed: 42 });
+    // the shaft: logs, then stone below and wood above, then all stone
+    const stoneLow = level >= 3;
+    if (level <= 2) {
+      for (const dx of [-12, 12]) line(c, g.cx + dx, g.gy - 2, g.cx + dx * 0.7, g.top + 4, rgba(P.outline), 5.4);
+      for (const dx of [-12, 12]) line(c, g.cx + dx, g.gy - 2, g.cx + dx * 0.7, g.top + 4, rgba(P.wood), 3.4);
+      line(c, g.cx - 11, g.gy - 10, g.cx + 9, g.top + 14, rgba(P.woodDark), 2.2);
+      line(c, g.cx + 11, g.gy - 10, g.cx - 9, g.top + 14, rgba(P.woodDark), 2.2);
+      box(c, P, g.cx - 10, g.gy - 26, 20, 8, g.body - 20, P.wood, { face: 'plank', seed: 43 });
+    } else {
+      cylinder(c, P, g.cx, g.gy - 4, 14, 8, g.body * (stoneLow && level < 4 ? 0.55 : 0.95), P.stone, { face: 'stone', seed: 44 });
+      if (level === 3) cylinder(c, P, g.cx, g.gy - 4 - g.body * 0.55, 12, 7, g.body * 0.4, P.wood, { face: 'plank', seed: 45 });
+      archWindow(c, P, g.cx - 3, g.gy - g.body * 0.5, 6, 9);
+      if (level >= 4) banner(c, P, g.cx + 4, g.gy - g.body * 0.7, 7, 15, P.roof);
+    }
+    // the platform
+    box(c, P, g.cx - 19, g.top - 2, 38, 18, 6, P.woodDark, { face: 'plank', seed: 46 });
+  },
+  front(c, f, P, level) {
+    // the front rail and roof, drawn over the archer
+    const g = this.geometry(f, level);
+    const rail = level >= 4 ? P.stone : P.wood;
+    box(c, P, g.cx - 20, g.top + 9, 40, 4, 7, rail, { face: level >= 4 ? 'brick' : 'plank', seed: 47 });
+    if (level >= 2) {
+      for (const dx of [-17, 17]) {
+        line(c, g.cx + dx, g.top + 10, g.cx + dx, g.top - 26, rgba(P.outline), 3.2);
+        line(c, g.cx + dx, g.top + 10, g.cx + dx, g.top - 26, rgba(P.woodDark), 1.8);
+      }
+      cone(c, P, g.cx, g.top - 24, 24, 11, 22 + level * 2, level >= 5 ? P.roofAlt : P.roof, { trim: level >= 5 ? P.gold : null });
+    }
+  },
+  lights(f, level) {
+    const g = this.geometry(f, level);
+    return level >= 3 ? [{ x: g.cx, y: g.gy - g.body * 0.5 + 5, r: 6 }] : [];
+  },
+  smoke: () => [],
+  live(c, f, P, level, o) {
+    const g = this.geometry(f, level);
+    drawCharacter(c, 'archer', g.cx, g.top + 8, 30, P, { shadow: false, t: o.t, seed: f.x, facing: Math.sin(o.t * 0.3 + f.x) > 0 ? 1 : -1, anim: o.attack ? 'attack' : 'idle', phase: o.attack ?? 0 });
+    // The rail and roof are part of the still sprite's "front" layer.
+  },
+};
+
+/* --- cannon ---------------------------------------------------------------- */
+
+ART.cannon = {
+  height: (level) => 32 + level * 3,
+  draw(c, f, P, level) {
+    const { x, y, w, d } = f;
+    castShadow(c, P, f, 22);
+    groundPatch(c, P, f, { seed: 51 });
+    const cx = x + w / 2; const gy = y + d * 0.62;
+    cylinder(c, P, cx, gy, w / 2 - 5, d / 2 - 5, 9 + level, level >= 4 ? P.stoneDark : P.stone, { face: 'stone', seed: 52 });
+    // crenels round the rim (the back half; the front half goes over the barrel)
+    const top = gy - 9 - level;
+    for (let k = 0; k < 6; k += 1) {
+      const a = Math.PI + (k / 5) * Math.PI;
+      box(c, P, cx + Math.cos(a) * (w / 2 - 9) - 3, top + Math.sin(a) * (d / 2 - 8) - 2, 6, 3, 4, P.stone, { r: 1, lw: 1 });
+    }
+    if (level >= 3) {
+      for (const sx of [-1, 1]) {
+        c.beginPath(); c.ellipse(cx + sx * 20, gy + 2, 7, 4.5, 0, 0, TAU); paint(c, rgba(P.dirtLight), P, LW);
+      }
+    }
+  },
+  front(c, f, P, level) {
+    const { x, y, w, d } = f;
+    const cx = x + w / 2; const gy = y + d * 0.62;
+    const top = gy - 9 - level;
+    for (let k = 0; k < 5; k += 1) {
+      const a = (k / 4) * Math.PI;
+      box(c, P, cx + Math.cos(a) * (w / 2 - 9) - 3, top + Math.sin(a) * (d / 2 - 8) - 2, 6, 3, 4, P.stone, { r: 1, lw: 1 });
+    }
+  },
+  lights: () => [],
+  smoke: () => [],
+  live(c, f, P, level, o) {
+    const cx = f.x + f.w / 2; const cy = f.y + f.d * 0.62 - 12 - level;
+    const angle = o.aim ?? (-0.6 + Math.sin(o.t * 0.6 + f.x) * 0.8);
+    const recoil = o.recoil ?? 0;
+    // the carriage
+    c.beginPath(); rrect(c, cx - 11, cy - 2, 22, 10, 3); paint(c, rgba(P.woodDark), P, LW);
+    circle(c, cx - 9, cy + 7, 4.4, rgba(P.outline));
+    circle(c, cx - 9, cy + 7, 3.2, rgba(P.wood));
+    circle(c, cx + 9, cy + 7, 4.4, rgba(P.outline));
+    circle(c, cx + 9, cy + 7, 3.2, rgba(P.wood));
+    // the barrel, foreshortened as it turns toward or away from you
+    c.save();
+    c.translate(cx, cy - 2);
+    c.rotate(angle);
+    const len = 22 + level * 2.5 - recoil * 5;
+    const metal = level >= 5 ? P.goldDeep : level >= 4 ? mix(P.outline, P.steel, 0.35) : mix(P.outline, P.steel, 0.2);
+    c.beginPath(); rrect(c, -6, -6.5, len, 13, 6);
+    const g = c.createLinearGradient(0, -6.5, 0, 6.5);
+    g.addColorStop(0, rgba(shade(P, metal, -0.35)));
+    g.addColorStop(1, rgba(shade(P, metal, 0.25)));
+    paint(c, g, P, LW);
+    c.beginPath(); c.ellipse(len - 4, 0, 3.5, 7.5, 0, 0, TAU); paint(c, rgba(shade(P, metal, -0.2)), P, LW);
+    circle(c, len - 3, 0, 3, rgba(P.outline));
+    if (level >= 2) line(c, 4, -6.5, 4, 6.5, rgba(level >= 5 ? P.gold : P.steel), 2);
+    c.restore();
+  },
+};
+
+/* --- mage tower ------------------------------------------------------------- */
+
+ART.magetower = {
+  height: (level) => [96, 110, 124][level - 1] ?? 96,
+  geometry(f, level) {
+    const body = 44 + level * 8;
+    return { cx: f.x + f.w / 2, gy: f.y + f.d * 0.62, body };
+  },
+  draw(c, f, P, level) {
+    const { x, y, w, d } = f;
+    castShadow(c, P, f, this.height(level));
+    groundPatch(c, P, f, { tone: P.dirtDark, seed: 61 });
+    const g = this.geometry(f, level);
+    box(c, P, x + 12, y + 12, w - 24, d - 19, 5, P.stoneDark, { face: 'stone', top: P.stone, seed: 62 });
+    const stone = mix(P.stone, P.magic, 0.18);
+    cylinder(c, P, g.cx, g.gy - 3, 14, 8, g.body, stone, { face: 'stone', seed: 63 });
+    // a band of runes glowing round the middle
+    c.save();
+    c.beginPath(); c.rect(g.cx - 14, g.gy - 3 - g.body * 0.55, 28, 5);
+    c.fillStyle = rgba(P.magic, 0.55); c.fill();
+    for (let k = 0; k < 5; k += 1) circle(c, g.cx - 10 + k * 5, g.gy - 0.5 - g.body * 0.55, 1, rgba(P.white, 0.9));
+    c.restore();
+    archWindow(c, P, g.cx - 3, g.gy - g.body * 0.85, 6, 10);
+    door(c, P, g.cx, g.gy + 4, 9, 13);
+    cone(c, P, g.cx, g.gy - 3 - g.body, 19, 9.5, 30 + level * 4, P.fish2, { trim: level >= 3 ? P.gold : null });
+  },
+  lights(f, level) {
+    const g = this.geometry(f, level);
+    return [{ x: g.cx, y: g.gy - g.body * 0.85 + 5, r: 7 }];
+  },
+  smoke: () => [],
+  live(c, f, P, level, o) {
+    const g = this.geometry(f, level);
+    const top = g.gy - 3 - g.body - (30 + level * 4);
+    const bob = Math.sin(o.t * 2.2 + f.x) * 3;
+    const oy = top - 12 + bob;
+    const r = 5 + level;
+    blob(c, g.cx, oy, r * 3.2, r * 3.2, P.magic, 0.55);
+    c.beginPath();
+    c.moveTo(g.cx, oy - r * 1.4); c.lineTo(g.cx + r, oy); c.lineTo(g.cx, oy + r * 1.4); c.lineTo(g.cx - r, oy); c.closePath();
+    const gr = c.createLinearGradient(g.cx - r, oy - r, g.cx + r, oy + r);
+    gr.addColorStop(0, rgba(P.white));
+    gr.addColorStop(0.5, rgba(P.waterLight));
+    gr.addColorStop(1, rgba(P.magic));
+    paint(c, gr, P, 1.1);
+    // little crystals orbiting from level 2
+    for (let k = 0; k < level - 1; k += 1) {
+      const a = o.t * 1.6 + (k * TAU) / Math.max(1, level - 1);
+      const ox = g.cx + Math.cos(a) * 15;
+      const oy2 = oy + Math.sin(a) * 6;
+      poly(c, [[ox, oy2 - 3.5], [ox + 2.4, oy2], [ox, oy2 + 3.5], [ox - 2.4, oy2]], rgba(P.magic));
+    }
+  },
+};
+
+/* --- walls ----------------------------------------------------------------- */
+
+ART.wall = {
+  height: (level) => 14 + level * 2,
+  draw(c, f, P, level, b, joins = 0) {
+    const { x, y, w, d } = f;
+    const h = 11 + level * 2;
+    const tone = level === 1 ? P.wood : level >= 4 ? mix(P.stone, P.cliffDark, 0.45) : P.stone;
+    const face = level === 1 ? 'plank' : level === 2 ? 'stone' : 'brick';
+    blob(c, x + w / 2 + 5, y + d / 2 + 4, w * 0.6, d * 0.6, P.outline, 0.3);
+    // joins to the right (1) and below (2), drawn before the post
+    if (joins & 1) box(c, P, x + w / 2, y + 7, w, d - 13, h - 3, tone, { face, r: 1.5, seed: 71 });
+    if (joins & 2) box(c, P, x + 8, y + d / 2, w - 16, d, h - 3, tone, { face, r: 1.5, seed: 72 });
+    if (level === 1) {
+      // a palisade post: a sharpened log
+      for (const dx of [5, 13, 21]) {
+        const px = x + dx; const top = y + d - 7 - h - 5;
+        c.beginPath(); c.moveTo(px, y + d - 5); c.lineTo(px, top + 5); c.lineTo(px + 3.5, top); c.lineTo(px + 7, top + 5); c.lineTo(px + 7, y + d - 5); c.closePath();
+        paint(c, litGrad(c, px, top, 7, h, P.wood, P), P, LW);
+      }
+      line(c, x + 4, y + d - 12, x + w - 4, y + d - 12, rgba(P.woodDark), 2);
+      return;
+    }
+    box(c, P, x + 4, y + 3, w - 8, d - 6, h, tone, { face, r: 2, seed: 73 });
+    if (level >= 3) {
+      // a capstone, a little wider than the wall
+      box(c, P, x + 2.5, y + 1.5, w - 5, d - 3, 3.2, shade(P, tone, -0.12), { r: 1.6, top: shade(P, tone, -0.3), seed: 74 });
+    }
+    if (level >= 4) {
+      for (const dx of [9, 16, 23]) {
+        pathOf(c, [[x + dx - 1.8, y + 6 - h - 3], [x + dx, y + 6 - h - 10], [x + dx + 1.8, y + 6 - h - 3]]);
+        paint(c, rgba(P.steel), P, 0.9);
+      }
+    }
+    if (level >= 5) line(c, x + 5, y + d - 3 - h + 3, x + w - 5, y + d - 3 - h + 3, rgba(P.gold), 1.8);
+  },
+  lights: () => [],
+  smoke: () => [],
+};
+
+/* --- spike trap (only its owner sees it) --------------------------------------- */
+
+ART.trap = {
+  height: () => 4,
+  draw(c, f, P, level) {
+    const { x, y, w, d } = f;
+    c.globalAlpha = 0.8;
+    c.beginPath(); rrect(c, x + 5, y + 4, w - 10, d - 8, 3); paint(c, rgba(P.dirtDark), P, 1);
+    for (let i = 0; i < 3 + level; i += 1) {
+      const sx = x + 9 + (i % 3) * 7;
+      const sy = y + 9 + Math.floor(i / 3) * 6;
+      pathOf(c, [[sx - 2.4, sy + 2], [sx, sy - 5], [sx + 2.4, sy + 2]]);
+      paint(c, rgba(P.steel), P, 0.8);
+    }
+    c.globalAlpha = 1;
+  },
+  lights: () => [],
+  smoke: () => [],
+};
+
+/* --- barracks (the campaign's soldier tower) ----------------------------------- */
+
+ART.barracks = {
+  height: (level) => 50 + level * 6,
+  draw(c, f, P, level) {
+    const { x, y, w, d } = f;
+    castShadow(c, P, f, this.height(level));
+    groundPatch(c, P, f, { seed: 81 });
+    const mat = level === 1 ? P.wood : P.stone;
+    const H = 22 + level * 3;
+    box(c, P, x + 8, y + 10, w - 16, d - 16, H, mat, { face: level === 1 ? 'plank' : 'brick', seed: 82 });
+    const front = y + 10 + d - 16;
+    door(c, P, x + w / 2, front, 12, 16);
+    // crossed spears over the door
+    line(c, x + w / 2 - 10, front - 26, x + w / 2 + 10, front - 12, rgba(P.woodDark), 1.8);
+    line(c, x + w / 2 + 10, front - 26, x + w / 2 - 10, front - 12, rgba(P.woodDark), 1.8);
+    c.beginPath(); c.arc(x + w / 2, front - 19, 4.5, 0, TAU); paint(c, rgba(P.roofAlt), P, 1);
+    hipRoof(c, P, x + 8, y + 10 - H, w - 16, d - 16, 14 + level * 2, level >= 3 ? P.roofAlt : P.roof, { o: 4, trim: level >= 3 ? P.gold : null });
+  },
+  lights: () => [],
+  smoke: () => [],
+  live(c, f, P, level, o) {
+    flag(c, P, f.x + f.w - 12, f.y - 18 - level * 5, rgba(P.roofAlt), o.t, 0.8);
+  },
+};
+
+/* --- the campaign's keep at the end of the road --------------------------- */
+
+ART.gate = {
+  height: () => 80,
+  draw(c, f, P) {
+    ART.townhall.draw(c, f, P, 4);
+  },
+  lights: (f) => ART.townhall.lights(f, 4),
+  smoke: (f) => ART.townhall.smoke(f, 4),
+  live(c, f, P, level, o) { ART.townhall.live(c, f, P, 4, o); },
+};
+
+/* ================================================================ flags == */
+
+export function flag(c, P, x, y, color, t, size = 1) {
+  const s = size;
+  line(c, x, y + 30 * s, x, y, rgba(P.outline), 2.8 * s);
+  line(c, x, y + 30 * s, x, y, rgba(P.woodDark), 1.6 * s);
+  circle(c, x, y - 1, 1.8 * s, rgba(P.gold));
+  c.beginPath();
+  c.moveTo(x + 1, y + 1);
+  for (let k = 0; k <= 6; k += 1) {
+    const px = x + 1 + k * 3.6 * s;
+    const py = y + 1 + Math.sin(t * 5 - k * 0.9) * 1.6 * s * (k / 6);
+    c.lineTo(px, py);
+  }
+  for (let k = 6; k >= 0; k -= 1) {
+    const px = x + 1 + k * 3.6 * s;
+    const py = y + 12 * s + Math.sin(t * 5 - k * 0.9) * 1.6 * s * (k / 6) - (k / 6) * 2 * s;
+    c.lineTo(px, py);
+  }
+  c.closePath();
+  paint(c, color, P, 1.1);
+}
+
+/* ============================================================ composite == */
+
+/** How tall each building stands at its top level, for labels on raids. */
+export const HEIGHTS = {
+  townhall: 120, goldmine: 50, vault: 46, archer: 84, cannon: 42, magetower: 110, wall: 22, trap: 4, site: 26, barracks: 64,
+};
+
+export function heightOf(type, level) {
+  if (level === 0) return HEIGHTS.site;
+  return ART[type]?.height(Math.max(1, level)) ?? HEIGHTS[type] ?? 30;
+}
+
+/** Where a building's windows glow at night, and chimney tops. */
+export function lightsOf(b, def, level) {
+  if (level === 0) return [];
+  return ART[b.type]?.lights(footprint(b, def), level) ?? [];
+}
+export function smokeOf(b, def, level) {
+  if (level === 0) return [];
+  return ART[b.type]?.smoke(footprint(b, def), level) ?? [];
+}
+
+/** A building still on its first build: earth, planks, posts and a crane. */
+function site(c, f, P) {
+  const { x, y, w, d } = f;
+  groundPatch(c, P, f, { tone: P.dirtDark, seed: 91 });
+  c.beginPath(); rrect(c, x + 4, y + 4, w - 8, d - 8, 6);
+  paint(c, rgba(P.dirt), P, LW);
+  for (let i = 0; i < 3; i += 1) {
+    c.beginPath(); rrect(c, x + 8, y + d - 14 - i * 4, w * 0.4, 3.4, 1.4);
+    paint(c, rgba(i % 2 ? P.woodLight : P.wood), P, 1);
+  }
+  // a little pile of stones
+  for (let i = 0; i < 5; i += 1) {
+    c.beginPath(); c.ellipse(x + w - 16 + (i % 3) * 5, y + d - 10 - Math.floor(i / 3) * 4, 3, 2.2, 0, 0, TAU);
+    paint(c, rgba(P.stone), P, 0.9);
+  }
+}
+
+function scaffold(c, f, P, h) {
+  const { x, y, w, d } = f;
+  const col = rgba(P.woodDark);
+  for (const px of [x + 7, x + w - 7]) {
+    line(c, px, y + d - 4, px, y + d - 6 - h, rgba(P.outline), 3);
+    line(c, px, y + d - 4, px, y + d - 6 - h, col, 1.8);
+  }
+  for (const k of [0.35, 0.75]) {
+    line(c, x + 5, y + d - 6 - h * k, x + w - 5, y + d - 6 - h * k, rgba(P.outline), 3);
+    line(c, x + 5, y + d - 6 - h * k, x + w - 5, y + d - 6 - h * k, rgba(P.woodLight), 1.8);
+  }
+  line(c, x + 7, y + d - 4, x + w - 7, y + d - 6 - h * 0.75, col, 1.2);
+}
+
+const PAD = 16;
+
+function boundsFor(type, def, level) {
+  const w = def.width * TILE;
+  const d = def.height * TILE * TILT;
+  const top = (level === 0 ? HEIGHTS.site : heightOf(type, level)) + 34;
+  return { x: -PAD, y: -top, w: w + PAD * 2 + 8, h: top + d + PAD + 6 };
+}
+
+/** The still parts of a building, as a sprite anchored at its footprint's corner. */
+function buildingSprite(b, def, P, level, bucket, joins, layer = 'body') {
+  const key = `bld:${P.id}:${b.type}:${level}:${joins}:${layer}`;
+  const art = ART[b.type];
+  return sprite(key, bucket, boundsFor(b.type, def, level), (c) => {
+    const f = { x: 0, y: 0, w: def.width * TILE, d: def.height * TILE * TILT };
+    if (layer === 'front') { art?.front?.(c, f, P, level); return; }
+    if (level === 0) site(c, f, P);
+    else art?.draw(c, f, P, level, b, joins);
+  });
+}
+
+/**
+ * Draws one building.
+ * o: { t, level, building: {progress, label}|null, selected, lift, ghost: {valid}|null,
+ *      walls: Set('x,y'), stock, flag, scale (device px per world px), aim, attack }
+ */
+export function drawBuilding(c, b, def, P, o) {
+  const f = footprint(b, def);
+  const level = o.level ?? b.level;
+  const lift = o.lift ?? 0;
+  const bucket = bucketFor((o.scale ?? 1) * (o.dpr ?? 1));
+
+  if (o.ghost) {
+    c.fillStyle = rgba(o.ghost.valid ? P.positive : P.negative, 0.3);
+    rrect(c, f.x + 1, f.y + 1, f.w - 2, f.d - 2, 6);
+    c.fill();
+    c.strokeStyle = rgba(o.ghost.valid ? P.positive : P.negative, 0.95);
+    c.lineWidth = 2;
+    c.stroke();
+  } else if (o.selected) {
+    c.save();
+    c.fillStyle = rgba(P.white, 0.2);
+    c.beginPath();
+    c.ellipse(f.x + f.w / 2, f.y + f.d / 2, f.w * 0.62, f.d * 0.66, 0, 0, TAU);
+    c.fill();
+    c.strokeStyle = rgba(P.white, 0.95);
+    c.lineWidth = 2.5;
+    c.setLineDash([6, 5]);
+    c.lineDashOffset = -(o.t * 18) % 11;
+    c.stroke();
+    c.setLineDash([]);
+    c.restore();
+  }
+
+  let joins = 0;
+  if (b.type === 'wall' && o.walls) {
+    if (o.walls.has(`${b.x + 1},${b.y}`)) joins |= 1;
+    if (o.walls.has(`${b.x},${b.y + 1}`)) joins |= 2;
+  }
+
+  c.save();
+  if (o.ghost) c.globalAlpha = 0.85;
+  c.translate(f.x, f.y - lift);
+  const local = { ...f, x: 0, y: 0 };
+  drawSprite(c, buildingSprite(b, def, P, level, bucket, joins), 0, 0);
+  const art = ART[b.type];
+  if (level > 0 && art?.live) art.live(c, local, P, level, o);
+  if (level > 0 && art?.front) drawSprite(c, buildingSprite(b, def, P, level, bucket, joins, 'front'), 0, 0);
+  if (o.building && level > 0 && b.type !== 'wall') scaffold(c, local, P, heightOf(b.type, level) * 0.55);
+  if (o.building && level === 0) scaffold(c, local, P, 24);
+  c.restore();
+}
+
+/** Labels that float over a building: a build timer, or gold waiting in a mine. */
+export function drawBuildingOverlay(c, b, def, P, o) {
+  const f = footprint(b, def);
+  const h = heightOf(b.type, o.level) + 10;
+  const cx = f.x + f.w / 2;
+  const top = f.y - h;
+  const k = 1 / Math.max(0.6, o.scale ?? 1);   // keep labels a readable size at any zoom
+
+  if (o.building) {
+    const bw = Math.max(46, Math.min(f.w, 72)) * Math.min(1.4, k);
+    const bh = 8 * Math.min(1.4, k);
+    c.fillStyle = rgba(P.outline, 0.85);
+    rrect(c, cx - bw / 2 - 1.5, top - bh - 1.5, bw + 3, bh + 3, (bh + 3) / 2); c.fill();
+    c.fillStyle = rgba(P.outline, 0.5);
+    rrect(c, cx - bw / 2, top - bh, bw, bh, bh / 2); c.fill();
+    c.fillStyle = rgba(P.gold);
+    rrect(c, cx - bw / 2 + 1, top - bh + 1, Math.max(bh - 2, (bw - 2) * o.building.progress), bh - 2, (bh - 2) / 2); c.fill();
+    c.fillStyle = rgba(P.white, 0.45);
+    rrect(c, cx - bw / 2 + 2, top - bh + 1.5, Math.max(0, (bw - 4) * o.building.progress), (bh - 2) * 0.35, 2); c.fill();
+    gameText(c, o.building.label, cx, top - bh - 9 * Math.min(1.4, k), 11.5 * Math.min(1.4, k), rgba(P.white), P);
+  } else if (o.stock && o.stock.amount > 0) {
+    const bob = Math.sin(o.t * 3 + f.x) * 2;
+    const r = 11 * Math.min(1.5, k);
+    const y = top - r + bob;
+    c.beginPath(); c.arc(cx, y, r + 3, 0, TAU);
+    c.fillStyle = rgba(o.stock.full ? P.btnRed ?? P.accent : P.white);
+    c.fill();
+    c.lineWidth = 1.6; c.strokeStyle = rgba(P.outline); c.stroke();
+    poly(c, [[cx - 4, y + r + 1], [cx + 4, y + r + 1], [cx, y + r + 7]], rgba(o.stock.full ? P.btnRed ?? P.accent : P.white));
+    coin(c, cx, y, r * 0.72, P);
+    if (o.stock.amount >= 1) gameText(c, String(o.stock.amount), cx, y + r + 13, 11 * Math.min(1.5, k), rgba(P.white), P);
+  }
+}
+
+/** What a building leaves when a raid knocks it down: scorched ground and stones. */
+export function drawRubble(c, b, def, P) {
+  const f = footprint(b, def);
+  const { x, y, w, d } = f;
+  if (b.type === 'trap') {
+    ellipse(c, x + w / 2, y + d / 2, w * 0.4, d * 0.4, rgba(P.outline, 0.35));
+    return;
+  }
+  ellipse(c, x + w / 2, y + d / 2, w * 0.5, d * 0.48, rgba(P.outline, 0.3));
+  const stones = b.type === 'wall' ? 3 : 5 + def.width * 2;
+  for (let i = 0; i < stones; i += 1) {
+    const a = ((i * 2.399) % 6.283);
+    const r = ((i * 0.37) % 1) * 0.36 + 0.06;
+    const sx = x + w / 2 + Math.cos(a) * w * r;
+    const sy = y + d / 2 + Math.sin(a) * d * r;
+    const size = 2 + ((i * 7) % 5);
+    c.beginPath(); c.ellipse(sx, sy, size, size * 0.72, 0, 0, TAU);
+    paint(c, rgba(i % 3 ? P.stoneDark : P.stone), P, 0.9);
+  }
+  if (b.type !== 'wall') {
+    line(c, x + w * 0.3, y + d * 0.35, x + w * 0.55, y + d * 0.55, rgba(P.outline), 3.4);
+    line(c, x + w * 0.3, y + d * 0.35, x + w * 0.55, y + d * 0.55, rgba(P.woodDark), 2.2);
+    line(c, x + w * 0.62, y + d * 0.3, x + w * 0.45, y + d * 0.62, rgba(P.outline), 3);
+    line(c, x + w * 0.62, y + d * 0.3, x + w * 0.45, y + d * 0.62, rgba(P.wood), 1.8);
+  }
+}
+
+/** A small picture of a building type, for the Build list. */
+export function buildingIcon(type, def, px, P, level = 1) {
+  const dpr = Math.min(window.devicePixelRatio || 1, 3);
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(px * dpr);
+  canvas.height = Math.round(px * dpr);
+  canvas.style.width = `${px}px`;
+  canvas.style.height = `${px}px`;
+  canvas.setAttribute('aria-hidden', 'true');
+  const c = canvas.getContext('2d');
+  const w = def.width * TILE;
+  const d = def.height * TILE * TILT;
+  const tall = heightOf(type, level) + 8;
+  const k = px / Math.max(w + 18, d + tall + 12);
+  c.setTransform(dpr * k, 0, 0, dpr * k, 0, 0);
+  c.translate((px / k - w) / 2, tall + 4 + ((px / k) - (d + tall + 8)) / 2);
+  drawBuilding(c, { type, x: 0, y: 0 }, def, P, { t: 0.5, level, walls: new Set(), scale: k, dpr });
+  return canvas;
+}
+
+/** The still art of a type at a level, drawn straight onto a context (the campaign's towers). */
+export function drawTowerArt(c, type, f, P, level, o) {
+  const art = ART[type];
+  if (!art) return;
+  const def = { width: Math.round(f.w / TILE), height: Math.round(f.d / (TILE * TILT)) };
+  const bucket = bucketFor((o.scale ?? 1) * (o.dpr ?? 1));
+  c.save();
+  c.translate(f.x, f.y);
+  drawSprite(c, buildingSprite({ type }, def, P, level, bucket, 0), 0, 0);
+  const local = { ...f, x: 0, y: 0 };
+  art.live?.(c, local, P, level, o);
+  if (art.front) drawSprite(c, buildingSprite({ type }, def, P, level, bucket, 0, 'front'), 0, 0);
+  c.restore();
+}
+
+export { ART as BUILDING_ART };

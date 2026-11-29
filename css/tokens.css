@@ -10,6 +10,8 @@
      titles). Body is quiet and legible. Mono is the number face — every
      figure in the app is set in it so columns line up. */
   --font-display: 'Bricolage Grotesque', 'Segoe UI Variable Display', system-ui, sans-serif;
+  /* Kindlekeep's titles, buttons and HUD numbers: round, heavy, game-like. */
+  --font-game: 'Lilita One', 'Bricolage Grotesque', system-ui, sans-serif;
   --font-body: 'Public Sans', 'Segoe UI', system-ui, -apple-system, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, 'Cascadia Mono', 'Consolas', monospace;
 
@@ -237,6 +239,69 @@
   --game-stone-dark:  #aab2c2;
   --game-skin:        #f4cba3;
 
+  /* Kindlekeep's painted world (round 3 art): a spring meadow by day.
+     The outline is a warm aubergine, not black, so the drawings read as
+     painted rather than vector. Canvas reads these through readKeepPalette. */
+  --keep-outline:       #3a2630;
+  --keep-grass-light:   #b4de6a;
+  --keep-grass:         #86c34e;
+  --keep-grass-dark:    #5a9a3c;
+  --keep-grass-deep:    #3b7233;
+  --keep-meadow:        #9fd25a;
+  --keep-dirt-light:    #e8c080;
+  --keep-dirt:          #c08a50;
+  --keep-dirt-dark:     #8a5a34;
+  --keep-cliff-light:   #bdb6cc;
+  --keep-cliff:         #8a83a0;
+  --keep-cliff-dark:    #5b5573;
+  --keep-water-light:   #86e0f2;
+  --keep-water:         #3aa6d8;
+  --keep-water-deep:    #22709f;
+  --keep-foam:          #f2fdff;
+  --keep-roof:          #e0592f;
+  --keep-roof-dark:     #a53a1f;
+  --keep-roof-alt:      #4f78b8;
+  --keep-roof-alt-dark: #2f4f86;
+  --keep-stone-light:   #ede7dd;
+  --keep-stone:         #c9c0b2;
+  --keep-stone-dark:    #8f8576;
+  --keep-wood-light:    #dca062;
+  --keep-wood:          #b06f37;
+  --keep-wood-dark:     #74431f;
+  --keep-leaf-light:    #a6dd5c;
+  --keep-leaf:          #5fae3f;
+  --keep-leaf-dark:     #2f7a37;
+  --keep-leaf-autumn:   #f0a83a;
+  --keep-pine:          #3f8f5a;
+  --keep-pine-dark:     #22603f;
+  --keep-flower-1:      #ff6f91;
+  --keep-flower-2:      #ffd447;
+  --keep-flower-3:      #b18cff;
+  --keep-fog:           #f4f9ff;
+  --keep-glow:          #ffd56e;
+  --keep-night:         #1b2456;
+  --keep-dusk:          #ff8a4c;
+  --keep-dawn:          #ffb3c4;
+  --keep-gloom:         #7b5aa6;
+  --keep-gloom-dark:    #42305e;
+  --keep-mud:           #8a6540;
+  --keep-shell:         #3c9a8c;
+  --keep-eye:           #ffe85c;
+  --keep-magic:         #9b7bff;
+  --keep-fire:          #ff7a2f;
+  --keep-fire-core:     #ffe9a8;
+  --keep-gem:           #5fd6ff;
+  --keep-btn-green:      #6cc63f;
+  --keep-btn-green-dark: #3a8a22;
+  --keep-btn-blue:       #4a9be8;
+  --keep-btn-blue-dark:  #2563a8;
+  --keep-btn-gold:       #ffc933;
+  --keep-btn-gold-dark:  #c98600;
+  --keep-btn-red:        #ea5a43;
+  --keep-btn-red-dark:   #a3301f;
+  --keep-hud:           #2a1f2e;
+  --keep-hud-text:      #fff7e6;
+
   /* Card rarity. References, not values: each follows its token through
      the theme switch without a dark-mode copy of its own. */
   --rarity-common:    var(--neutral);
@@ -354,6 +419,67 @@
   --game-stone:       #8d96aa;
   --game-stone-dark:  #5f677a;
   --game-skin:        #dcae88;
+
+  /* Kindlekeep at dusk. */
+  --keep-outline:       #140e1a;
+  --keep-grass-light:   #73a157;
+  --keep-grass:         #538447;
+  --keep-grass-dark:    #3a633e;
+  --keep-grass-deep:    #254231;
+  --keep-meadow:        #62914e;
+  --keep-dirt-light:    #a8865f;
+  --keep-dirt:          #7f5f42;
+  --keep-dirt-dark:     #4f3828;
+  --keep-cliff-light:   #77718f;
+  --keep-cliff:         #524c6b;
+  --keep-cliff-dark:    #322d47;
+  --keep-water-light:   #58aed0;
+  --keep-water:         #2c72a0;
+  --keep-water-deep:    #173e63;
+  --keep-foam:          #cdeaf6;
+  --keep-roof:          #bf4b2c;
+  --keep-roof-dark:     #7d2e1c;
+  --keep-roof-alt:      #4064a0;
+  --keep-roof-alt-dark: #263e66;
+  --keep-stone-light:   #b9b3bd;
+  --keep-stone:         #8e8896;
+  --keep-stone-dark:    #5c5664;
+  --keep-wood-light:    #ab774b;
+  --keep-wood:          #845530;
+  --keep-wood-dark:     #4f3018;
+  --keep-leaf-light:    #74a350;
+  --keep-leaf:          #487d3e;
+  --keep-leaf-dark:     #26512f;
+  --keep-leaf-autumn:   #c98a35;
+  --keep-pine:          #306d4b;
+  --keep-pine-dark:     #18402e;
+  --keep-flower-1:      #e0637f;
+  --keep-flower-2:      #e8c04a;
+  --keep-flower-3:      #9a7ae0;
+  --keep-fog:           #9fa9d4;
+  --keep-glow:          #ffcf66;
+  --keep-night:         #0b1030;
+  --keep-dusk:          #c8603a;
+  --keep-dawn:          #c98aa0;
+  --keep-gloom:         #8f6fbd;
+  --keep-gloom-dark:    #34264b;
+  --keep-mud:           #6c4e34;
+  --keep-shell:         #34887b;
+  --keep-eye:           #ffe85c;
+  --keep-magic:         #a990ff;
+  --keep-fire:          #ff7a2f;
+  --keep-fire-core:     #ffe1a0;
+  --keep-gem:           #5fd6ff;
+  --keep-btn-green:      #5db536;
+  --keep-btn-green-dark: #2f721c;
+  --keep-btn-blue:       #4389d6;
+  --keep-btn-blue-dark:  #1f528f;
+  --keep-btn-gold:       #f2bb2a;
+  --keep-btn-gold-dark:  #a86f00;
+  --keep-btn-red:        #d9533e;
+  --keep-btn-red-dark:   #8c2a1b;
+  --keep-hud:           #120c18;
+  --keep-hud-text:      #fff3df;
 }
 
 /* No explicit choice yet (pre-login, or "System") — follow the OS.
@@ -462,6 +588,67 @@
     --game-stone:       #8d96aa;
     --game-stone-dark:  #5f677a;
     --game-skin:        #dcae88;
+
+    /* Kindlekeep at dusk. */
+    --keep-outline:       #140e1a;
+    --keep-grass-light:   #73a157;
+    --keep-grass:         #538447;
+    --keep-grass-dark:    #3a633e;
+    --keep-grass-deep:    #254231;
+    --keep-meadow:        #62914e;
+    --keep-dirt-light:    #a8865f;
+    --keep-dirt:          #7f5f42;
+    --keep-dirt-dark:     #4f3828;
+    --keep-cliff-light:   #77718f;
+    --keep-cliff:         #524c6b;
+    --keep-cliff-dark:    #322d47;
+    --keep-water-light:   #58aed0;
+    --keep-water:         #2c72a0;
+    --keep-water-deep:    #173e63;
+    --keep-foam:          #cdeaf6;
+    --keep-roof:          #bf4b2c;
+    --keep-roof-dark:     #7d2e1c;
+    --keep-roof-alt:      #4064a0;
+    --keep-roof-alt-dark: #263e66;
+    --keep-stone-light:   #b9b3bd;
+    --keep-stone:         #8e8896;
+    --keep-stone-dark:    #5c5664;
+    --keep-wood-light:    #ab774b;
+    --keep-wood:          #845530;
+    --keep-wood-dark:     #4f3018;
+    --keep-leaf-light:    #74a350;
+    --keep-leaf:          #487d3e;
+    --keep-leaf-dark:     #26512f;
+    --keep-leaf-autumn:   #c98a35;
+    --keep-pine:          #306d4b;
+    --keep-pine-dark:     #18402e;
+    --keep-flower-1:      #e0637f;
+    --keep-flower-2:      #e8c04a;
+    --keep-flower-3:      #9a7ae0;
+    --keep-fog:           #9fa9d4;
+    --keep-glow:          #ffcf66;
+    --keep-night:         #0b1030;
+    --keep-dusk:          #c8603a;
+    --keep-dawn:          #c98aa0;
+    --keep-gloom:         #8f6fbd;
+    --keep-gloom-dark:    #34264b;
+    --keep-mud:           #6c4e34;
+    --keep-shell:         #34887b;
+    --keep-eye:           #ffe85c;
+    --keep-magic:         #a990ff;
+    --keep-fire:          #ff7a2f;
+    --keep-fire-core:     #ffe1a0;
+    --keep-gem:           #5fd6ff;
+    --keep-btn-green:      #5db536;
+    --keep-btn-green-dark: #2f721c;
+    --keep-btn-blue:       #4389d6;
+    --keep-btn-blue-dark:  #1f528f;
+    --keep-btn-gold:       #f2bb2a;
+    --keep-btn-gold-dark:  #a86f00;
+    --keep-btn-red:        #d9533e;
+    --keep-btn-red-dark:   #8c2a1b;
+    --keep-hud:           #120c18;
+    --keep-hud-text:      #fff3df;
   }
 }
 
