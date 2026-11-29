@@ -57,7 +57,7 @@ One shared app, several **profiles**. A profile is a person (starts with two, mo
 ├── backtest.html
 ├── settings.html
 ├── manifest.json           # Installable app (Add to Home Screen): name, icons, colours
-├── sw.js                   # Service worker: network first, offline fallback only. Never caches Supabase
+├── sw.js                   # Service worker: network first (pages revalidated past the browser cache), offline fallback only. Never caches Supabase
 ├── sql/                    # Standalone migrations, run in the Supabase editor
 ├── css/
 │   ├── tokens.css          # Design tokens only — colors, type, spacing, radii

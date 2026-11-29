@@ -37,10 +37,25 @@ self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET') return;
   if (new URL(request.url).origin !== self.location.origin) return;
+  if (request.cache === 'only-if-cached' && request.mode !== 'same-origin') return;
+
+  // GitHub Pages lets the browser keep a page for 10 minutes, so right after
+  // a push the old page (and the old script versions it names) could still
+  // load. Pages and unstamped files always ask the server first ("no-cache"
+  // revalidates: an unchanged file is a quick 304). Files stamped ?v=N never
+  // change once published, so they may come from the browser's cache.
+  const url = new URL(request.url);
+  const stamped = url.searchParams.has('v');
+  const live = request.mode === 'navigate'
+    ? fetch(request.url, { cache: 'no-cache', credentials: 'same-origin' })
+    : stamped ? fetch(request) : fetch(new Request(request, { cache: 'no-cache' }));
 
   event.respondWith(
-    fetch(request)
+    live
       .then((response) => {
+        // Safari refuses a page a service worker hands back after following
+        // a redirect (/streak → /streak/): send the browser there itself.
+        if (request.mode === 'navigate' && response.redirected) return Response.redirect(response.url, 302);
         if (response.ok) {
           const copy = response.clone();
           caches.open(CACHE).then((cache) => cache.put(request, copy));
