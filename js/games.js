@@ -5,7 +5,8 @@
  *  - Turn-based (tic-tac-toe, Connect 4) against another profile. Every move
  *    is a row update in game_matches, so a game can sit for hours between
  *    moves. Whoever is waiting gets a dot on the Games tab (turns.js) and a
- *    line in the chat.
+ *    line in the bell (notifications.js). Never in the chat: the chat holds
+ *    only what people type.
  *  - Solo (spear fishing, archery) for a high score, drawn on a canvas.
  *    Each also has a daily round built from a seed of the date, so everyone
  *    gets the same fish and the same targets, once.
@@ -20,19 +21,20 @@
  * rather than a dimmed copy.
  */
 
-import { supabase, describeError } from './supabase.js?v=57';
-import { requireSession, signOut, goTo, PICKER_PAGE } from './auth.js?v=57';
-import { requireActiveProfile, listProfiles } from './profiles.js?v=57';
+import { supabase, describeError } from './supabase.js?v=58';
+import { requireSession, signOut, goTo, PICKER_PAGE } from './auth.js?v=58';
+import { requireActiveProfile, listProfiles } from './profiles.js?v=58';
 import {
   el, clear, toast, topbar, emptyState, skeletonList, setBusy,
   todayISO, formatDate, initials, applyProfileTheme, prefersReducedMotion,
   fireConfetti, streakMark, countUp,
-} from './ui.js?v=57';
-import { refreshTurnDot } from './turns.js?v=57';
-import { mountGreeting } from './greetings.js?v=57';
-import { GAME_NAME as KEEP_NAME, CHARACTERS } from './keep-data.js?v=57';
-import { readKeepPalette, drawCharacter, coin } from './keep-art.js?v=57';
-import { drawBuilding } from './keep-art-buildings.js?v=57';
+} from './ui.js?v=58';
+import { refreshTurnDot } from './turns.js?v=58';
+import { notify } from './notifications.js?v=58';
+import { mountGreeting } from './greetings.js?v=58';
+import { GAME_NAME as KEEP_NAME, CHARACTERS } from './keep-data.js?v=58';
+import { readKeepPalette, drawCharacter, coin } from './keep-art.js?v=58';
+import { drawBuilding } from './keep-art-buildings.js?v=58';
 
 /* ------------------------------------------------------------- catalogue -- */
 
@@ -464,12 +466,33 @@ async function resignMatch(match, loserId) {
   return data;
 }
 
-/** The automatic line in the chat. A failure here never undoes the move. */
-async function sendGameMessage(senderId, recipientId, body) {
-  const { error } = await supabase
-    .from('messages')
-    .insert({ sender_id: senderId, recipient_id: recipientId, body });
-  if (error) throw fail(error, 'The move saved, but the chat message didn’t send.');
+/**
+ * A match's news, to the other player's bell. Each new line about a match
+ * replaces their unread ones about it, so a long game leaves one line, not
+ * one per move. A failure here never undoes the move.
+ */
+function tellMatch(match, from, to, event) {
+  return notify(to, 'match', { match: match.id, game: match.game, event, by: from }, { replaceMatch: match.id });
+}
+
+/**
+ * A solo round's news, to every other profile's bell: a daily score to
+ * beat, and a record taken from them. Never in the chat.
+ */
+function tellSolo({ me, key, score, daily, date, previous, others, bests, todays }) {
+  const jobs = [];
+  for (const o of others) {
+    if (daily) {
+      const theirs = todays[o.id] && roundSettled(todays[o.id]) ? todays[o.id].score : null;
+      jobs.push(notify(o.id, 'daily_score', { game: key, by: me.id, score, date, mine: theirs }, { key: `daily_score:${key}:${date}:${me.id}` }));
+    }
+    // Only when the record changes hands: beating them again from above isn't news.
+    const best = bests[o.id];
+    if (best !== null && best !== undefined && score > best && (previous === null || previous <= best)) {
+      jobs.push(notify(o.id, 'record', { game: key, by: me.id, score }));
+    }
+  }
+  return Promise.all(jobs);
 }
 
 /* ------------------------------------------------------------ board logic -- */
@@ -1808,6 +1831,12 @@ function playSolo(key, { daily: startDaily = false } = {}) {
         : daily ? `You beat ${names} today` : `Higher than ${names}’s best`;
     }
     const celebrate = newBest || firstScore || (beatsAll && saved);
+    if (saved) {
+      tellSolo({
+        me, key, score, daily, date, previous, others: state.others,
+        bests: Object.fromEntries(state.others.map((o) => [o.id, state.bests[key][o.id] ?? null])), todays,
+      }).catch((error) => toast(error.message, { type: 'error' }));
+    }
 
     const scoreNode = el('span', { class: 'game-panel__score', text: '0' });
     const compare = el('div', { class: 'game-panel__compare', role: 'list', 'aria-label': daily ? 'Today’s scores' : 'Best scores' }, [
@@ -3722,7 +3751,7 @@ function openMatch(first) {
         status.dataset.tone = 'mine';
       } else {
         status.textContent = `Waiting for ${them?.name ?? 'them'}…`;
-        note.textContent = 'Your move is saved and they’ve had a message. Close this whenever you like.';
+        note.textContent = 'Your move is saved and they’ve been notified. Close this whenever you like.';
       }
       actions.append(el('button', { class: 'btn btn--ghost btn--sm', type: 'button', text: 'Resign', onclick: resign }));
     } else {
@@ -3755,9 +3784,8 @@ function openMatch(first) {
     }
   }
 
-  function tell(body) {
-    const to = opponentOf(match, me.id);
-    sendGameMessage(me.id, to, body).catch((error) => toast(error.message, { type: 'error' }));
+  function tell(event, about = match) {
+    tellMatch(about, me.id, opponentOf(about, me.id), event).catch((error) => toast(error.message, { type: 'error' }));
   }
 
   async function play(target) {
@@ -3774,11 +3802,10 @@ function openMatch(first) {
       const saved = await writeMove(previous, next);
       match = saved;
       replaceMatch(saved);
-      const g = GAMES[saved.game].title;
-      if (saved.status === 'won') tell(`${me.name} won at ${g} 🏆 Rematch?`);
-      else if (saved.status === 'draw') tell(`${g} ended in a draw 🤝`);
-      else if (previous.move_count === 0) tell(`${me.name} started a game of ${g} — your turn 🎯`);
-      else tell(`${me.name} played — your turn in ${g} 🎯`);
+      if (saved.status === 'won') tell('won', saved);
+      else if (saved.status === 'draw') tell('draw', saved);
+      else if (previous.move_count === 0) tell('start', saved);
+      else tell('move', saved);
       refreshTurnDot();
       busy = false;
       paint();
@@ -3819,7 +3846,7 @@ function openMatch(first) {
       const saved = await resignMatch(match, me.id);
       match = saved;
       replaceMatch(saved);
-      tell(`${me.name} resigned — you win ${GAMES[saved.game].title} 🏆`);
+      tell('resigned', saved);
       refreshTurnDot();
       paint();
       celebrate(saved, true);
@@ -3852,7 +3879,7 @@ function openMatch(first) {
           status: 'active',
           rematch_of: match.id,
         });
-        if (existing.turn !== me.id) tell(`${me.name} wants a rematch — your turn in ${GAMES[match.game].title} 🎯`);
+        if (existing.turn !== me.id) tell('rematch', existing);
       }
       replaceMatch(existing);
       match = existing;
@@ -3880,6 +3907,35 @@ function openMatch(first) {
 }
 
 /* ------------------------------------------------------------------ init -- */
+
+/** Opens what a link points at: a match, a solo game, today's round, the daily board. */
+async function openFromLink(href) {
+  const url = new URL(href, window.location.href);
+  const params = url.searchParams;
+  const id = params.get('match');
+  if (id) {
+    let match = state.matches.find((m) => m.id === id);
+    if (!match) {
+      match = await fetchMatch(id).catch(() => null);
+      if (match) replaceMatch(match);
+    }
+    if (match) openMatch(match);
+    else toast('That game isn’t there any more.', { type: 'info' });
+  } else if (SOLO.includes(params.get('daily'))) {
+    const key = params.get('daily');
+    const mine = (groupDaily(state.daily).get(todayISO())?.[key] ?? {})[state.profile.id];
+    if (mine) {
+      refs.daily.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'start' });
+      toast(`You’ve had today’s ${GAMES[key].title.toLowerCase()} try. Tomorrow brings a new one.`, { type: 'info' });
+    } else {
+      playSolo(key, { daily: true });
+    }
+  } else if (SOLO.includes(params.get('play'))) {
+    playSolo(params.get('play'));
+  } else if (url.hash === '#daily') {
+    refs.daily.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'start' });
+  }
+}
 
 export async function initGamesPage() {
   await requireSession();
@@ -3926,9 +3982,13 @@ export async function initGamesPage() {
     }
   });
 
-  // Deep links from elsewhere: games.html?play=fishing, ?match=<id>.
-  const params = new URLSearchParams(window.location.search);
-  const match = state.matches.find((m) => m.id === params.get('match'));
-  if (match) openMatch(match);
-  else if (SOLO.includes(params.get('play'))) playSolo(params.get('play'));
+  // Deep links from elsewhere (and from the bell): ?play=fishing, ?daily=archery, ?match=<id>, #daily.
+  openFromLink(window.location.href);
+  window.addEventListener('streak:open-notification', (event) => {
+    if (activeStage) return;
+    const url = new URL(event.detail.href, window.location.href);
+    if (!url.pathname.endsWith('/games.html')) return;
+    event.preventDefault();
+    openFromLink(url.href);
+  });
 }

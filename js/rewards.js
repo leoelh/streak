@@ -11,15 +11,17 @@
  *             into the gold counter in the top bar, which counts up as they land
  *   chests  → the chest screen: it drops in, shakes, bursts open, and lays out
  *             the gold, gems and character cards inside
+ *   shield  → every habit done today also shields the keep for a few hours
+ *             (once a day): a pill says so
  *
  * Shared by three section pages, so it lives outside all of them.
  */
 
-import { supabase, describeError } from './supabase.js?v=57';
-import { el, toast, prefersReducedMotion, fireConfetti } from './ui.js?v=57';
-import { announceWallet, goldTarget, COIN_SVG } from './gold.js?v=57';
-import { characterInfo, RARITIES } from './keep-data.js?v=57';
-import { characterCanvas, readKeepPalette } from './keep-art.js?v=57';
+import { supabase, describeError } from './supabase.js?v=58';
+import { el, toast, prefersReducedMotion, fireConfetti } from './ui.js?v=58';
+import { announceWallet, goldTarget, COIN_SVG } from './gold.js?v=58';
+import { characterInfo, RARITIES } from './keep-data.js?v=58';
+import { characterCanvas, readKeepPalette } from './keep-art.js?v=58';
 
 /* The game migration hasn't been run: there's nothing to pay out yet, and a
    toast on every tick would only nag. */
@@ -85,8 +87,13 @@ export async function presentRewards(profile, result, fromEl) {
   const gold = rewards.filter((r) => r.kind === 'gold').reduce((sum, r) => sum + r.amount, 0);
   const chests = rewards.filter((r) => r.kind === 'chest');
   const chestGold = chests.reduce((sum, r) => sum + (r.gold ?? 0), 0);
+  const shield = rewards.find((r) => r.kind === 'shield');
 
   if (gold) await goldBurst(profile, gold, fromEl, (wallet?.gold ?? 0) - chestGold);
+  if (shield) {
+    rewardPill(`Every habit done: your keep is shielded for ${shield.hours} more hours`, '🛡️');
+    await new Promise((resolve) => { setTimeout(resolve, prefersReducedMotion() ? 600 : 1800); });
+  }
   for (const chest of chests) {
     // eslint-disable-next-line no-await-in-loop
     await openChest(chest);
@@ -101,10 +108,11 @@ const ease = (name, fallback) =>
 
 /* The coin is the same drawing as the counter's rather than the 🪙 emoji,
    which older systems draw as an empty box. Screen readers get the words. */
-function rewardPill(text) {
+function rewardPill(text, emoji = null) {
   document.querySelector('.reward-toast')?.remove();
   const coinEl = el('span', { class: 'reward-toast__coin', 'aria-hidden': 'true' });
-  coinEl.innerHTML = COIN_SVG;
+  if (emoji) coinEl.textContent = emoji;
+  else coinEl.innerHTML = COIN_SVG;
   const pill = el('div', { class: 'reward-toast', role: 'status' }, [el('span', { text }), coinEl]);
   document.body.append(pill);
   const leave = () => {
@@ -227,11 +235,16 @@ function cardLoot(card, P) {
 
 /**
  * The chest screen. Resolves when it has been collected and closed.
- * chest: { chest: 'daily'|'streak', milestone, gold, gems, cards: [{character, count, new}] }
+ * chest: { chest: 'daily'|'streak'|'season'|'achievement', milestone, gold, gems,
+ *          cards: [{character, count, new}], kicker?, title? }
+ * kicker and title override the words (Kindlekeep's season and achievement
+ * chests bring their own); anything but a daily chest gets the grand look.
  */
 export function openChest(chest) {
   return new Promise((resolve) => {
-    const streak = chest.chest === 'streak';
+    const streak = chest.chest !== undefined && chest.chest !== 'daily';
+    const kicker = chest.kicker ?? (chest.chest === 'streak' ? `🔥 ${chest.milestone}-day streak` : 'Daily chest');
+    const title = chest.title ?? (chest.chest === 'streak' ? `${chest.milestone} days in a row` : 'Every habit done today');
     const reduced = prefersReducedMotion();
     const P = readKeepPalette();
     const returnFocus = document.activeElement;
@@ -251,11 +264,11 @@ export function openChest(chest) {
       class: `chest-screen${streak ? ' chest-screen--streak' : ''}`,
       role: 'dialog',
       'aria-modal': 'true',
-      'aria-label': streak ? `${chest.milestone}-day streak chest` : 'Daily chest',
+      'aria-label': `${kicker}: ${title}`,
     }, [
       el('div', { class: 'chest-screen__head' }, [
-        el('p', { class: 'chest-screen__kicker', text: streak ? `🔥 ${chest.milestone}-day streak` : 'Daily chest' }),
-        el('h2', { class: 'chest-screen__title', text: streak ? `${chest.milestone} days in a row` : 'Every habit done today' }),
+        el('p', { class: 'chest-screen__kicker', text: kicker }),
+        el('h2', { class: 'chest-screen__title', text: title }),
       ]),
       el('div', { class: 'chest-screen__stage' }, [rays, chestButton]),
       hint,

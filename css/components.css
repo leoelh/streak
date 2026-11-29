@@ -8441,6 +8441,325 @@ button.game-chip:active { transform: scale(0.92); }
 }
 
 /* ==========================================================================
+   The bell (js/notifications.js): game events, never the chat
+   It borrows the chat panel's frame (.chat-panel) so the two read as one
+   family; the rows are its own.
+   ========================================================================== */
+
+.topbar-bell { display: flex; align-items: center; }
+.topbar-bell[hidden] { display: none; }
+.notif-button { position: relative; }
+.notif-panel__bell { display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); flex-shrink: 0; }
+.notif-panel__bell svg { width: 18px; height: 18px; }
+.notif-panel__titles { flex: 1 1 auto; }
+.notif-panel__all { flex-shrink: 0; white-space: nowrap; }
+.notif-panel__list { gap: var(--space-1); padding: var(--space-3); }
+
+.notif {
+  display: grid;
+  grid-template-columns: 32px 1fr auto;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 48px;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  border: var(--border-width) solid var(--border);
+  color: var(--text);
+  text-decoration: none;
+  transition: background var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out);
+}
+.notif:hover { border-color: var(--border-strong); background: var(--hover-wash); }
+.notif:active { transform: scale(0.99); }
+.notif.is-new { border-color: transparent; background: var(--accent-soft); }
+.notif.is-new .notif__text { font-weight: var(--weight-semibold); }
+.notif__icon { font-size: 20px; line-height: 1; text-align: center; }
+.notif__text { font-size: var(--text-sm); line-height: var(--leading-snug); overflow-wrap: anywhere; }
+.notif__time { color: var(--text-faint); font-size: var(--text-2xs); font-variant-numeric: tabular-nums; align-self: start; padding-top: 2px; }
+
+/* In Kindlekeep the bell is a HUD chip, and its panel sits below the HUD. */
+.notif-button--game { position: relative; }
+.notif-button--game .chat-badge { border-color: var(--keep-hud); background: var(--keep-btn-red); color: var(--keep-hud-text); }
+.keep-body .notif-panel { top: calc(var(--safe-top) + 64px); }
+
+/* The Games tab lights up for anything waiting: turns, raids, revenge, chests. */
+.nav a[data-waiting]:not([data-your-turn]) .nav__dot { background: var(--negative); }
+
+/* ==========================================================================
+   League badges (js/keep-league.js)
+   ========================================================================== */
+
+.league-badge-wrap { display: inline-grid; place-items: center; flex-shrink: 0; vertical-align: middle; line-height: 0; }
+.league-badge { overflow: visible; filter: drop-shadow(0 2px 0 color-mix(in srgb, var(--keep-outline) 55%, transparent)); }
+.league-badge .lb-body { stroke: var(--keep-outline); stroke-width: 3; stroke-linejoin: round; }
+.league-badge .lb-shine { fill: none; stroke: color-mix(in srgb, var(--keep-shield-rim) 70%, transparent); stroke-width: 2.5; stroke-linecap: round; opacity: 0.7; }
+.league-badge .lb-emb { fill: none; stroke: var(--keep-outline); stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; }
+.league-badge .lb-emb--fill { fill: color-mix(in srgb, var(--keep-hud-text) 88%, var(--league-gold-hi)); stroke-width: 2.5; }
+.league-badge .lb-emb--gem { fill: color-mix(in srgb, var(--keep-gem) 70%, var(--league-crystal-hi)); stroke-width: 2.5; }
+.league-badge .lb-wing { fill: var(--league-legend-hi); stroke: var(--keep-outline); stroke-width: 2.5; stroke-linejoin: round; }
+.league-badge--legend .lb-shine { animation: league-shine 2.6s var(--ease-in-out) infinite; }
+@keyframes league-shine { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
+
+/* ==========================================================================
+   Kindlekeep's HUD, round 4: back / bell / help down the left, league and
+   shield chips under the title
+   ========================================================================== */
+
+.keep-hud__left { display: flex; flex-direction: column; gap: 8px; flex-shrink: 0; }
+.keep-bell { display: contents; }
+.keep-bell[hidden] { display: none; }
+.keep-help, .notif-button--game {
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--keep-hud) 78%, var(--keep-hud-text)), var(--keep-hud));
+  color: var(--keep-hud-text);
+  border: 2px solid color-mix(in srgb, var(--keep-hud-text) 25%, transparent);
+  box-shadow: 0 3px 0 color-mix(in srgb, var(--keep-outline) 80%, transparent);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  font-family: var(--font-game);
+  font-size: 1.25rem;
+}
+.keep-help:active, .notif-button--game:active { transform: translateY(2px); box-shadow: 0 1px 0 var(--keep-outline); }
+
+.keep-hud__chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.keep-hud__chips:empty { display: none; }
+.keep-chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 11px 0 4px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--keep-hud) 78%, transparent);
+  border: 2px solid color-mix(in srgb, var(--keep-hud-text) 18%, transparent);
+  color: var(--keep-hud-text);
+}
+.keep-chip b { font-family: var(--font-game); font-weight: 400; font-size: 1rem; letter-spacing: 0.02em; }
+button.keep-chip:active { transform: scale(0.94); }
+.keep-chip--shield { padding-left: 6px; border-color: color-mix(in srgb, var(--keep-shield) 70%, transparent); box-shadow: 0 0 12px color-mix(in srgb, var(--keep-shield) 45%, transparent); }
+.keep-chip__icon { font-size: 16px; }
+.keep-chip__dot { position: absolute; top: -3px; right: -3px; width: 11px; height: 11px; border-radius: 50%; background: var(--keep-btn-red); border: 2px solid var(--keep-hud); }
+
+/* ==========================================================================
+   Raid screens: league badges and trophies
+   ========================================================================== */
+
+.raid-hud__title { display: flex; align-items: center; gap: 6px; }
+.raid-hud__league { flex-shrink: 0; }
+.raid-results__trophies {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+}
+.raid-results__trophy-icon { font-size: 26px; }
+.raid-results__trophy-text { font-size: var(--text-sm); text-align: left; }
+.raid-results__trophy-text b { font-family: var(--font-game); font-weight: 400; font-size: 1.35rem; }
+.raid-results__trophy-text small { color: var(--text-muted); }
+.raid-results__trophies.is-up b { color: var(--positive); }
+.raid-results__trophies.is-down b { color: var(--negative); }
+
+/* ==========================================================================
+   The Log: revenge
+   ========================================================================== */
+
+.raid-log__row.is-focus { outline: 3px solid var(--focus); outline-offset: 1px; }
+.raid-log__actions { display: flex; flex-direction: column; align-items: stretch; gap: 6px; flex-shrink: 0; }
+.raid-log__revenge { flex-direction: column; gap: 0; line-height: 1.1; }
+.raid-log__left { font-size: var(--text-2xs); opacity: 0.85; font-variant-numeric: tabular-nums; }
+.raid-log__tag {
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--keep-fire) 18%, transparent);
+  color: var(--keep-fire);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-semibold);
+}
+.raid-log__revenged { font-size: var(--text-xs); color: var(--positive); font-weight: var(--weight-semibold); }
+@media (max-width: 420px) {
+  .raid-log__row { flex-wrap: wrap; }
+  .raid-log__actions { flex-direction: row; width: 100%; }
+  .raid-log__actions .btn { flex: 1; min-height: 44px; }
+}
+
+/* ==========================================================================
+   "While you were away…"
+   ========================================================================== */
+
+.keep-away {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-game);
+  display: grid;
+  place-items: center;
+  padding: calc(var(--safe-top) + var(--space-4)) max(var(--space-4), var(--safe-right)) calc(var(--safe-bottom) + var(--space-4)) max(var(--space-4), var(--safe-left));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background:
+    radial-gradient(70% 50% at 50% 30%, color-mix(in srgb, var(--keep-btn-red) 38%, transparent), transparent 72%),
+    color-mix(in srgb, var(--keep-hud) 94%, transparent);
+  color: var(--keep-hud-text);
+  animation: away-in 360ms var(--ease-out);
+}
+.keep-away[data-leaving] { animation: away-out 220ms var(--ease-in-out) forwards; }
+@keyframes away-in { from { opacity: 0; } }
+@keyframes away-out { to { opacity: 0; } }
+.keep-away__card {
+  width: min(440px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  text-align: center;
+  animation: away-hit 620ms var(--ease-out) both;
+}
+@keyframes away-hit {
+  0% { transform: translateY(-40px) scale(0.92); opacity: 0; }
+  55% { transform: translateY(6px) scale(1.02); opacity: 1; }
+  70% { transform: translateX(-6px); }
+  80% { transform: translateX(5px); }
+  90% { transform: translateX(-3px); }
+  100% { transform: none; }
+}
+.keep-away__kicker { font-family: var(--font-game); letter-spacing: 0.04em; color: color-mix(in srgb, var(--keep-hud-text) 70%, transparent); }
+.keep-away__title {
+  font-family: var(--font-game);
+  font-weight: 400;
+  font-size: clamp(1.7rem, 7vw, 2.3rem);
+  line-height: 1.05;
+  color: var(--keep-hud-text);
+  text-shadow: 0 3px 0 var(--keep-outline), 0 0 24px color-mix(in srgb, var(--keep-btn-red) 70%, transparent);
+}
+.keep-away__sum { display: flex; justify-content: center; gap: var(--space-4); flex-wrap: wrap; }
+.keep-away__lost { display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-sm); }
+.keep-away__lost b { font-family: var(--font-game); font-weight: 400; font-size: 1.6rem; color: var(--keep-btn-red); text-shadow: 0 2px 0 var(--keep-outline); }
+.keep-away__lost .keep-res__coin { width: 26px; height: 26px; }
+.keep-away__list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
+.keep-away__raid {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--keep-hud-text) 8%, transparent);
+  border: 2px solid color-mix(in srgb, var(--keep-hud-text) 14%, transparent);
+  text-align: left;
+}
+.keep-away__what { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.keep-away__stars { color: var(--keep-btn-gold); letter-spacing: 2px; font-size: 1.1rem; }
+.keep-away__cost { font-size: var(--text-xs); color: color-mix(in srgb, var(--keep-hud-text) 78%, transparent); }
+.keep-away__acts { display: flex; flex-direction: column; gap: 6px; flex-shrink: 0; }
+.keep-away__acts .btn { min-height: 40px; }
+.keep-away__more, .keep-away__shield { font-size: var(--text-sm); color: color-mix(in srgb, var(--keep-hud-text) 80%, transparent); }
+.keep-away__foot { display: flex; justify-content: center; gap: var(--space-2); flex-wrap: wrap; margin-top: var(--space-2); }
+.keep-away .btn--ghost { color: var(--keep-hud-text); }
+@media (max-width: 420px) {
+  .keep-away__raid { flex-wrap: wrap; }
+  .keep-away__acts { flex-direction: row; width: 100%; }
+  .keep-away__acts .btn { flex: 1; min-height: 44px; }
+}
+
+/* ==========================================================================
+   The Rivalry sheet
+   ========================================================================== */
+
+.keep-seg--3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.keep-seg--3 .keep-seg__btn { font-size: var(--text-xs); padding-inline: 4px; white-space: nowrap; }
+.keep-rival-pick { display: flex; gap: var(--space-2); overflow-x: auto; overscroll-behavior-x: contain; margin-top: var(--space-3); }
+.keep-rival-pick__btn { display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px 4px 4px; border-radius: var(--radius-pill); border: var(--border-width) solid var(--border); background: var(--surface); font-size: var(--text-sm); white-space: nowrap; min-height: 40px; }
+.keep-rival-pick__btn[aria-pressed='true'] { background: var(--accent-soft); border-color: transparent; color: var(--accent); }
+
+.rival-score {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+  padding: var(--space-4) var(--space-3);
+  border-radius: var(--radius-lg);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--keep-hud) 92%, var(--keep-magic)), var(--keep-hud));
+  color: var(--keep-hud-text);
+  border: 2px solid var(--keep-outline);
+  box-shadow: inset 0 2px 0 color-mix(in srgb, var(--keep-hud-text) 12%, transparent);
+}
+.rival-score__side { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; }
+.rival-score__name { font-family: var(--font-game); font-size: 1rem; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rival-score__big { display: flex; align-items: baseline; gap: 10px; font-family: var(--font-game); }
+.rival-score__big b { font-weight: 400; font-size: clamp(2.4rem, 12vw, 3.4rem); line-height: 1; text-shadow: 0 3px 0 var(--keep-outline); }
+.rival-score__big b.is-lead { color: var(--keep-btn-gold); }
+.rival-score__big i { font-style: normal; font-size: 1.6rem; opacity: 0.6; }
+.rival-score__label { text-align: center; margin-top: var(--space-1); }
+
+.rival-table { width: 100%; margin-top: var(--space-3); border-collapse: collapse; font-size: var(--text-sm); }
+.rival-table th, .rival-table td { padding: 9px 6px; border-bottom: var(--border-width) solid var(--border-subtle); text-align: right; }
+.rival-table thead th { font-size: var(--text-2xs); letter-spacing: var(--tracking-caps); text-transform: uppercase; color: var(--text-faint); font-weight: var(--weight-semibold); }
+.rival-table tbody th, .rival-table tfoot th { text-align: left; font-weight: var(--weight-medium); color: var(--text-muted); }
+.rival-table td { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rival-table td.is-lead { color: var(--text); font-weight: var(--weight-semibold); }
+.rival-table td.is-lead::before { content: '▲ '; color: var(--positive); font-size: 0.7em; }
+.rival-table tfoot td { white-space: nowrap; }
+
+.season-now { display: flex; align-items: center; gap: var(--space-3); margin-top: var(--space-4); }
+.season-now__title { font-family: var(--font-game); font-weight: 400; font-size: 1.5rem; }
+.season-now__sub { font-size: var(--text-sm); color: var(--text-muted); }
+.league-progress { margin-top: var(--space-2); }
+.league-progress .faint { margin-top: 4px; font-size: var(--text-xs); }
+.league-ladder { list-style: none; margin: var(--space-3) 0 0; padding: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
+.league-ladder__step { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 2px; border-radius: var(--radius-md); font-size: var(--text-2xs); opacity: 0.55; filter: saturate(0.4); }
+.league-ladder__step b { font-size: var(--text-xs); }
+.league-ladder__step.is-reached { opacity: 1; filter: none; }
+.league-ladder__step.is-here { background: var(--accent-soft); box-shadow: inset 0 0 0 2px var(--accent); }
+.season-chest { display: flex; align-items: center; gap: var(--space-3); margin-top: var(--space-3); padding: var(--space-3); border-radius: var(--radius-md); background: color-mix(in srgb, var(--game-gold) 16%, var(--surface-2)); box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--game-gold) 60%, transparent); }
+.season-chest__text { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; font-size: var(--text-sm); }
+.season-chest__text .faint { font-size: var(--text-xs); }
+.season-history { list-style: none; margin: var(--space-2) 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: var(--text-sm); }
+.season-history li { line-height: 1.6; }
+.keep-h3 { margin-top: var(--space-4); font-size: var(--text-sm); color: var(--text-muted); }
+
+.ach-list { list-style: none; margin: var(--space-3) 0 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
+.ach { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3); border-radius: var(--radius-md); background: var(--surface-2); }
+.ach__medal {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  font-size: 22px;
+  background: radial-gradient(circle at 35% 30%, var(--league-gold-hi), var(--league-gold));
+  border: 3px solid var(--keep-outline);
+  box-shadow: 0 2px 0 var(--keep-outline);
+}
+.ach--locked .ach__medal { background: radial-gradient(circle at 35% 30%, var(--surface), var(--track)); filter: grayscale(1); opacity: 0.7; }
+.ach--ready .ach__medal { animation: ach-glow 1.8s var(--ease-in-out) infinite; }
+@keyframes ach-glow { 50% { box-shadow: 0 2px 0 var(--keep-outline), 0 0 18px var(--league-gold); } }
+.ach__text { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.ach__name { font-size: var(--text-sm); }
+.ach__blurb { font-size: var(--text-xs); color: var(--text-muted); }
+.ach__progress { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+.ach__progress .keep-progress { flex: 1; }
+.ach__progress small { font-size: var(--text-2xs); color: var(--text-faint); }
+.ach__them { font-size: var(--text-2xs); color: var(--text-faint); }
+.ach__done { font-size: var(--text-xs); color: var(--positive); font-weight: var(--weight-semibold); flex-shrink: 0; }
+.ach__prize { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; font-size: var(--text-xs); color: var(--text-muted); }
+.ach__prize .keep-res__coin { width: 16px; height: 16px; }
+
+/* ==========================================================================
+   How the game works
+   ========================================================================== */
+
+.help { display: flex; flex-direction: column; gap: var(--space-4); }
+.help-sec { display: flex; flex-direction: column; gap: 6px; }
+.help-sec__title { font-family: var(--font-game); font-weight: 400; font-size: 1.15rem; }
+.help-sec p { font-size: var(--text-sm); line-height: var(--leading-snug); color: var(--text-muted); }
+
+/* ==========================================================================
    Form fields on touch screens — keep this last in the file
    iPhone Safari zooms the whole page in on any field under 16px and leaves it
    zoomed when you're done, which is most of what made the app feel like a web

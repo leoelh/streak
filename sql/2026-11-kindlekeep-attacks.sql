@@ -3,6 +3,10 @@
 -- Run this whole file once in the Supabase SQL editor, after
 -- 2026-11-kindlekeep.sql. Safe to run again.
 --
+-- AFTER RE-RUNNING THIS FILE, RE-RUN 2026-12-kindlekeep-rivalry.sql: it
+-- replaces some of the functions below with newer versions (revenge,
+-- shields, trophies), and this file would put the old ones back.
+--
 -- A raid has two calls, both security definer like the rest of the game:
 --   game_attack_start   checks the limits, snapshots the defender's base and
 --                       picks the seed. The client then plays the battle.

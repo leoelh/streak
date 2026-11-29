@@ -1,27 +1,30 @@
 /**
- * The "your move" dot on the Games tab.
+ * The red dot on the Games tab.
  *
- * A turn-based match can wait hours for a move, so the nudge has to reach you
- * wherever you are in the app, not only on the Games page. Every page's top
- * bar asks one cheap question — is any active match waiting on this profile?
- * — on load, every 30 seconds while visible, and whenever the app comes back
- * to the foreground. games.js calls refreshTurnDot() straight after a move so
- * the dot never lags behind the board you're looking at.
+ * A turn-based match can wait hours for a move, a raid on your keep can
+ * happen while you're in Finances, and a season chest can sit unopened: the
+ * nudge has to reach you wherever you are in the app. The dot lights up when
+ * any of these is waiting:
+ *   - an active match where it's your move
+ *   - a raid on your keep you haven't looked at
+ *   - a revenge you can still take
+ *   - a season or achievement chest to open
  *
- * Lives beside presence.js rather than in games.js: ui.js builds the bar on
- * every page, and pulling the whole games module into every page for one
- * count would be the wrong trade.
+ * It doesn't poll on its own any more: the bell's poll (notifications.js,
+ * game_notify_poll, every 30 seconds) brings all four numbers in one
+ * request and paints the dot. Before the rivalry migration is run, the
+ * bell falls back to countMyTurns() so the dot still shows turns.
+ * games.js calls refreshTurnDot() straight after a move so the dot never
+ * lags behind the board you're looking at.
  */
 
-import { supabase, describeError } from './supabase.js?v=57';
-
-const POLL_MS = 30_000;
+import { supabase, describeError } from './supabase.js?v=58';
 
 /* PostgREST's "no such table": the games migration hasn't been run yet, so
    there is nothing to count and nothing worth a toast on every page. */
 const MISSING_TABLE = new Set(['42P01', 'PGRST205']);
 
-let current = null;
+let refresher = null;
 
 /** Active matches where it's this profile's move. */
 export async function countMyTurns(profileId) {
@@ -38,28 +41,40 @@ export async function countMyTurns(profileId) {
   return count ?? 0;
 }
 
+function plural(n, one, many) {
+  return n === 1 ? one : many.replace('#', n);
+}
+
 /**
  * Paints the dot on `link` (the Games nav anchor). The words travel with it
  * for screen readers, so the dot is never colour alone.
+ * waiting: { turns, raids, revenge, rewards }, any of them missing is 0.
  */
-function paint(link, count) {
-  const waiting = count > 0;
-  link.toggleAttribute('data-your-turn', waiting);
+export function paintGamesDot(link, waiting = {}) {
+  if (!link) return;
+  const { turns = 0, raids = 0, revenge = 0, rewards = 0 } = waiting;
+  const words = [
+    turns ? `your turn in ${plural(turns, 'a game', '# games')}` : '',
+    raids ? plural(raids, 'a raid on your keep', '# raids on your keep') : '',
+    revenge ? plural(revenge, 'a revenge to take', '# revenges to take') : '',
+    rewards ? plural(rewards, 'a chest to open', '# chests to open') : '',
+  ].filter(Boolean);
+  const lit = words.length > 0;
+  link.toggleAttribute('data-your-turn', turns > 0);
+  link.toggleAttribute('data-waiting', lit);
   let dot = link.querySelector('.nav__dot');
-  let words = link.querySelector('.nav__dot-label');
+  let label = link.querySelector('.nav__dot-label');
   if (!dot) {
     dot = document.createElement('span');
     dot.className = 'nav__dot';
     dot.setAttribute('aria-hidden', 'true');
-    words = document.createElement('span');
-    words.className = 'sr-only nav__dot-label';
-    link.append(dot, words);
+    label = document.createElement('span');
+    label.className = 'sr-only nav__dot-label';
+    link.append(dot, label);
   }
-  dot.hidden = !waiting;
-  words.textContent = waiting
-    ? ` — your turn in ${count} game${count === 1 ? '' : 's'}`
-    : '';
-  if (waiting) reveal(link);
+  dot.hidden = !lit;
+  label.textContent = lit ? ` — ${words.join(', ')}` : '';
+  if (lit) reveal(link);
 }
 
 /*
@@ -82,30 +97,12 @@ function reveal(link) {
   else if (tab.left < box.left) nav.scrollBy({ left: tab.left - box.left - 12, behavior: motion });
 }
 
-export function initTurnDot(link, profile, toastFn) {
-  if (!link || !profile) return;
-  let ok = true;
-
-  async function check() {
-    try {
-      paint(link, await countMyTurns(profile.id));
-      ok = true;
-    } catch (error) {
-      // One toast per outage, not one every 30 seconds.
-      if (ok) toastFn?.(error.message, { type: 'error' });
-      ok = false;
-    }
-  }
-
-  current = check;
-  check();
-  setInterval(() => { if (document.visibilityState === 'visible') check(); }, POLL_MS);
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') check();
-  });
+/** The bell hands over how to re-poll. */
+export function setGamesDotRefresher(fn) {
+  refresher = fn;
 }
 
-/** Re-count now — after a move, a new match, or a rematch. */
+/** Re-count now: after a move, a new match, a rematch, a raid, a claimed chest. */
 export function refreshTurnDot() {
-  return current?.();
+  return refresher?.();
 }

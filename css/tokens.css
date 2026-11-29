@@ -301,6 +301,20 @@
   --keep-btn-red-dark:   #a3301f;
   --keep-hud:           #2a1f2e;
   --keep-hud-text:      #fff7e6;
+  /* League badges (bronze → legend): a body colour and its highlight.
+     The shield dome over a keep. */
+  --league-bronze:      #b96f35;
+  --league-bronze-hi:   #f2b27a;
+  --league-silver:      #8e9db0;
+  --league-silver-hi:   #f1f5fa;
+  --league-gold:        #e2a217;
+  --league-gold-hi:     #ffe27a;
+  --league-crystal:     #7357ee;
+  --league-crystal-hi:  #cdbdff;
+  --league-legend:      #dc3f2a;
+  --league-legend-hi:   #ffb65c;
+  --keep-shield:        #6fd3ff;
+  --keep-shield-rim:    #eafcff;
 
   /* Card rarity. References, not values: each follows its token through
      the theme switch without a dark-mode copy of its own. */
@@ -480,6 +494,20 @@
   --keep-btn-red-dark:   #8c2a1b;
   --keep-hud:           #120c18;
   --keep-hud-text:      #fff3df;
+  /* League badges (bronze → legend): a body colour and its highlight.
+     The shield dome over a keep. */
+  --league-bronze:      #a8622c;
+  --league-bronze-hi:   #f2b27a;
+  --league-silver:      #7d8ca0;
+  --league-silver-hi:   #f1f5fa;
+  --league-gold:        #d69612;
+  --league-gold-hi:     #ffe27a;
+  --league-crystal:     #7c62f5;
+  --league-crystal-hi:  #cdbdff;
+  --league-legend:      #e0472f;
+  --league-legend-hi:   #ffb65c;
+  --keep-shield:        #5cc4ff;
+  --keep-shield-rim:    #d8f6ff;
 }
 
 /* No explicit choice yet (pre-login, or "System") — follow the OS.
@@ -649,6 +677,20 @@
     --keep-btn-red-dark:   #8c2a1b;
     --keep-hud:           #120c18;
     --keep-hud-text:      #fff3df;
+    /* League badges (bronze → legend): a body colour and its highlight.
+       The shield dome over a keep. */
+    --league-bronze:      #a8622c;
+    --league-bronze-hi:   #f2b27a;
+    --league-silver:      #7d8ca0;
+    --league-silver-hi:   #f1f5fa;
+    --league-gold:        #d69612;
+    --league-gold-hi:     #ffe27a;
+    --league-crystal:     #7c62f5;
+    --league-crystal-hi:  #cdbdff;
+    --league-legend:      #e0472f;
+    --league-legend-hi:   #ffb65c;
+    --keep-shield:        #5cc4ff;
+    --keep-shield-rim:    #d8f6ff;
   }
 }
 

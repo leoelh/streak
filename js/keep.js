@@ -12,31 +12,43 @@
  * starts and settles every raid (game_attack_start, game_attack_finish). The
  * Log keeps both sides' raids, with replays. The data layer below is the one
  * place this page talks to Supabase.
+ *
+ * The last round is the rivalry: revenge from the Log (or the "While you
+ * were away" screen), shields (a dome over the keep and a countdown),
+ * trophies and leagues, monthly seasons (game_season_check closes one
+ * whenever anyone opens the game), achievements, and the Rivalry and help
+ * sheets. The server decides every one of those numbers; the bell
+ * (notifications.js) carries the news, never the chat.
  */
 
-import './keep-debug.js?v=57';   // ?debug=1 only: the memory overlay; first, to see every canvas
-import { supabase, describeError } from './supabase.js?v=57';
-import { requireSession } from './auth.js?v=57';
-import { requireActiveProfile, listProfiles } from './profiles.js?v=57';
-import { el, clear, toast, setBusy, applyProfileTheme, emptyState, initials, skeletonList, fireConfetti } from './ui.js?v=57';
-import { announceWallet, COIN_SVG } from './gold.js?v=57';
-import { deviceTimezone } from './rewards.js?v=57';
+import './keep-debug.js?v=58';   // ?debug=1 only: the memory overlay; first, to see every canvas
+import { supabase, describeError } from './supabase.js?v=58';
+import { requireSession } from './auth.js?v=58';
+import { requireActiveProfile, listProfiles } from './profiles.js?v=58';
+import { el, clear, toast, setBusy, applyProfileTheme, emptyState, initials, skeletonList, fireConfetti } from './ui.js?v=58';
+import { announceWallet, COIN_SVG } from './gold.js?v=58';
+import { deviceTimezone, openChest } from './rewards.js?v=58';
+import { initNotifications, refreshNotifications } from './notifications.js?v=58';
+import { leagueBadge, leagueOf, nextLeague, spanText, shieldLeft, seasonName, LEAGUES } from './keep-league.js?v=58';
+import { drawShieldDome } from './keep-world.js?v=58';
 import {
   GAME_NAME, CHARACTERS, RARITIES, BUILDING_INFO, BUILDERS, MAX_CHARACTER_LEVEL, GRID,
   characterInfo, statsAt, levelNow, isBuilding, secondsLeft, formatDuration, gemsToFinish,
   mineStock, formatNumber,
-} from './keep-data.js?v=57';
-import { readKeepPalette, characterCanvas, paintPortrait } from './keep-art.js?v=57';
-import { buildingIcon } from './keep-art-buildings.js?v=57';
-import { createBaseScene } from './keep-scene.js?v=57';
-import { BALANCE, buildingAt, troopAt, rulesMatch, DEFENSES, campaignRulesMatch } from './keep-balance.js?v=57';
-import { openRaid, shortName } from './keep-battle.js?v=57';
-import { openCampaign, mapThumbnail } from './keep-campaign.js?v=57';
-import { openWorldMap } from './keep-worldmap.js?v=57';
-import { WORLDS, levelSpec, dailySpec, endlessSpec, weeklySpec, fromIndex, indexOf } from './keep-levels.js?v=57';
-import { heroStats, heroLevelFor } from './keep-td.js?v=57';
-import { keepSound } from './keep-sound.js?v=57';
-import { releaseCanvases, graphics, setGraphics } from './keep-paint.js?v=57';
+} from './keep-data.js?v=58';
+import { readKeepPalette, characterCanvas, paintPortrait } from './keep-art.js?v=58';
+import { buildingIcon } from './keep-art-buildings.js?v=58';
+import { createBaseScene } from './keep-scene.js?v=58';
+import {
+  BALANCE, buildingAt, troopAt, rulesMatch, DEFENSES, campaignRulesMatch, rivalryRulesMatch, trophyPreview, achievementInfo,
+} from './keep-balance.js?v=58';
+import { openRaid, shortName } from './keep-battle.js?v=58';
+import { openCampaign, mapThumbnail } from './keep-campaign.js?v=58';
+import { openWorldMap } from './keep-worldmap.js?v=58';
+import { WORLDS, levelSpec, dailySpec, endlessSpec, weeklySpec, fromIndex, indexOf } from './keep-levels.js?v=58';
+import { heroStats, heroLevelFor } from './keep-td.js?v=58';
+import { keepSound } from './keep-sound.js?v=58';
+import { releaseCanvases, graphics, setGraphics } from './keep-paint.js?v=58';
 
 const NOT_SET_UP = new Set(['PGRST202', '42883', '42P01', 'PGRST205']);
 
@@ -60,11 +72,17 @@ const state = {
   logView: 'defense',
   campaign: { loaded: false, missing: false, tier: 0, progress: new Map(), daily: [], endless: [], weekly: [] },
   battleOpen: false,
+  // The rivalry: this season, its rules, and the chests waiting (game_season_check).
+  league: { loaded: false, missing: false, season: null, endsAt: null, unclaimed: [], rules: null },
+  rivalry: { loaded: false, other: null, data: null, at: 0, error: null },
+  rivalryView: 'rivals',
+  focusRaid: null,      // a raid to point at in the log (from the bell)
 };
 
 let refs = {};
 let scene = null;
 let P = null;
+let leagueMonth = -1;
 
 /* ================================================================== data == */
 
@@ -208,11 +226,9 @@ function renderHud() {
     ? `Town hall ${townHall(buildings)} · scouting`
     : `${state.profile.name} · Town hall ${townHall()}${state.campaign.tier ? ` · ★ Prestige ${state.campaign.tier}` : ''}`;
 
+  renderChips();
   clear(refs.res);
-  if (scouting) {
-    refs.res.append(el('span', { class: 'keep-res', title: 'Trophies' }, [el('span', { class: 'keep-res__icon', 'aria-hidden': 'true', text: '🏆' }), el('b', { text: String(scouting.wallet?.trophies ?? 0) })]));
-    return;
-  }
+  if (scouting) return;
   const cap = capacity();
   const gold = state.wallet.gold;
   const number = el('b', { class: 'num', text: formatNumber(shownGold ?? gold) });
@@ -284,7 +300,7 @@ function renderTabs() {
   clear(refs.tabs);
   const active = activeTab();
   for (const tab of TABS) {
-    const dot = tab.key === 'log' && state.raids.unseen > 0;
+    const dot = tab.key === 'log' && (state.raids.unseen > 0 || revengeCount() > 0);
     refs.tabs.append(el('button', {
       class: 'keep-tab',
       type: 'button',
@@ -388,6 +404,8 @@ function renderSheet() {
   else if (state.sheet === 'deck') renderDeckSheet();
   else if (state.sheet === 'log') renderLogSheet();
   else if (state.sheet === 'campaign') renderCampaignSheet();
+  else if (state.sheet === 'rivalry') renderRivalrySheet();
+  else if (state.sheet === 'help') renderHelpSheet();
   const body = refs.sheet.querySelector('.keep-sheet__body');
   if (body) body.scrollTop = scroll;
 }
@@ -720,9 +738,11 @@ const nameOf = (id) => profileOf(id)?.name ?? 'Someone';
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 /** What a full-destruction raid could take: the server's rule, worked out ahead for show. */
-function lootFor(buildings, wallet) {
+function lootFor(buildings, wallet, revenge = null) {
   const gold = wallet?.gold ?? 0;
-  const vault = Math.max(0, Math.min(Math.floor((gold * LOOT.vaultPercent) / 100), gold - LOOT.defenderFloor));
+  let share = Math.floor((gold * LOOT.vaultPercent) / 100);
+  if (revenge) share = Math.max(share, Math.ceil((revenge.gold_stolen * (100 + BALANCE.rivalry.revenge.bonus_percent)) / 100));
+  const vault = Math.max(0, Math.min(share, gold - LOOT.defenderFloor));
   const mines = buildings
     .filter((b) => b.type === 'goldmine' && levelNow(b) >= 1)
     .reduce((sum, b) => sum + Math.floor((mineStock(b, levelRow('goldmine', levelNow(b))) * LOOT.minePercent) / 100), 0);
@@ -757,18 +777,20 @@ function renderAttackSheet() {
     : `All ${LOOT.attacksPerDay} raids used today. More tomorrow.`), body);
 }
 
-async function startScouting(other) {
+async function startScouting(other, { revenge = null } = {}) {
   try {
     const keep = await loadKeep(other.id);
     if (!keep.buildings.length) {
       toast(`${other.name} hasn’t started a keep yet. It appears the first time they open ${GAME_NAME} or earn a reward.`, { type: 'info' });
       return;
     }
-    state.scouting = { profile: other, buildings: keep.buildings, wallet: keep.wallet, loot: lootFor(keep.buildings, keep.wallet) };
+    state.scouting = { profile: other, buildings: keep.buildings, wallet: keep.wallet, loot: lootFor(keep.buildings, keep.wallet, revenge), revenge };
     closeSheet();
     refs.banner.hidden = false;
     clear(refs.banner).append(
-      el('span', { text: `Scouting ${other.name}. Traps stay hidden.` }),
+      el('span', { text: revenge
+        ? `Revenge on ${other.name}: through their shield, and it doesn’t use one of today’s raids.`
+        : `Scouting ${other.name}. Traps stay hidden.` }),
       el('button', { class: 'btn btn--sm btn--secondary', type: 'button', text: 'Back to mine', onclick: () => { stopScouting(); renderTabs(); } }),
     );
     renderRaidBar();
@@ -789,6 +811,15 @@ function renderRaidBar() {
     return;
   }
   const left = raidsLeft();
+  const shielded = !s.revenge && shieldLeft(s.wallet?.shield_until);
+  const can = s.revenge ? true : left > 0 && !shielded;
+  const preview = trophyPreview(state.wallet.trophies ?? 0, s.wallet?.trophies ?? 0, 3);
+  const fail = trophyPreview(0, 0, 0);
+  let hint;
+  if (s.revenge) hint = `Revenge: 2 stars takes back ${formatNumber(s.revenge.gold_stolen)} + ${BALANCE.rivalry.revenge.bonus_percent}% · 3 stars +${preview.gain} trophies`;
+  else if (shielded) hint = `${s.profile.name} is shielded for ${spanText(shielded)}. Nobody can raid them until then.`;
+  else if (!left) hint = `All ${LOOT.attacksPerDay} raids used today. More tomorrow.`;
+  else hint = `${formatNumber(s.wallet?.gold ?? 0)} gold in the vault · ${left} of ${LOOT.attacksPerDay} raids left · 3 stars +${preview.gain}, a failed raid ${fail.gain} trophies`;
   refs.place.hidden = false;
   refs.place.dataset.kind = 'raid';
   clear(refs.place).append(
@@ -796,11 +827,9 @@ function renderRaidBar() {
       el('span', { class: 'keep-place__cost' }, [
         coinIcon(), el('span', { text: '\u00a0Up to\u00a0' }), el('b', { class: 'num', text: formatNumber(s.loot.total) }), el('span', { text: '\u00a0to take' }),
       ]),
-      el('span', { class: `keep-place__hint${left ? '' : ' is-bad'}`, text: left
-        ? `${formatNumber(s.wallet?.gold ?? 0)} gold in ${s.profile.name}’s vault · ${left} of ${LOOT.attacksPerDay} raids left today`
-        : `All ${LOOT.attacksPerDay} raids used today. More tomorrow.` }),
+      el('span', { class: `keep-place__hint${can ? '' : ' is-bad'}`, 'data-shield-hint': shielded ? 'true' : null, text: hint }),
     ]),
-    el('button', { class: 'btn btn--primary', type: 'button', disabled: !left, onclick: () => { openSheet('deck'); renderTabs(); } }, ['Pick troops']),
+    el('button', { class: 'btn btn--primary', type: 'button', disabled: !can, onclick: () => { openSheet('deck'); renderTabs(); } }, [shielded ? 'Shielded' : s.revenge ? 'Pick troops' : 'Pick troops']),
   );
 }
 
@@ -872,7 +901,7 @@ function renderDeckSheet() {
   const avg = state.deck.length
     ? (state.deck.reduce((sum, k) => sum + troopAt(k).energy, 0) / state.deck.length).toFixed(1)
     : '–';
-  const left = raidsLeft();
+  const left = state.scouting?.revenge ? 1 : raidsLeft();
   const body = el('div', { class: 'keep-sheet__body' }, [
     grid,
     el('p', { class: 'faint keep-hint', text: 'Cards come round in the order you pick them; the first four start in your hand. Energy refills as the raid goes on.' }),
@@ -883,7 +912,7 @@ function renderDeckSheet() {
       type: 'button',
       disabled: !state.deck.length || !left,
       onclick: (e) => startRaid(e.currentTarget),
-    }, [left ? `Raid ${target.name}` : 'No raids left today']),
+    }, [state.scouting?.revenge ? `Take revenge on ${target.name}` : left ? `Raid ${target.name}` : 'No raids left today']),
   ]);
   refs.sheet.append(sheetHead('Pick your troops', `${state.deck.length} of ${max} · average ${avg} energy`, {
     onClose: () => { closeSheet(); renderRaidBar(); },
@@ -897,16 +926,33 @@ async function loadRules() {
 
 async function startRaid(button) {
   const target = state.scouting?.profile;
+  const revenge = state.scouting?.revenge ?? null;
   if (!target || !state.deck.length) return;
+  // Attacking anyone drops your own shield: ask first.
+  const shield = shieldLeft(state.wallet.shield_until);
+  if (shield && !(await confirmDialog({
+    title: 'Drop your shield?',
+    body: `Attacking will drop your shield (${spanText(shield)} left). Continue?`,
+    yes: 'Attack anyway',
+    no: 'Keep my shield',
+  }))) return;
   setBusy(button, true, 'Opening the gates…');
   try {
     // Checked before the raid exists, so a stale page never wastes one of the day's raids.
     if (!rulesMatch(await loadRules())) {
       throw new KeepError('Raid rules changed since this page loaded. Reload the page, then raid again.');
     }
-    const res = await call('game_attack_start', { p_attacker: state.profile.id, p_defender: target.id, p_deck: state.deck }, 'Couldn’t start the raid.');
+    if (!state.league.missing && state.league.loaded && !rivalryRulesMatch(state.league.rules)) {
+      throw new KeepError('Trophy and shield rules changed since this page loaded. Reload the page, then raid again.');
+    }
+    const args = { p_attacker: state.profile.id, p_defender: target.id, p_deck: state.deck };
+    // The revenge argument exists only once the rivalry migration has run.
+    if (!state.league.missing) args.p_revenge_of = revenge?.id ?? null;
+    const res = await call('game_attack_start', args, revenge ? 'Couldn’t start the revenge.' : 'Couldn’t start the raid.');
     try { localStorage.setItem(deckStore(), JSON.stringify(state.deck)); } catch { /* a convenience only */ }
-    state.raids.today += 1;
+    if (!revenge) state.raids.today += 1;
+    state.wallet.shield_until = null;
+    renderHud();
     closeSheet();
     beginRaid(res.attack, target);
   } catch (error) {
@@ -925,11 +971,12 @@ function beginRaid(attack, target) {
     attack,
     P,
     title: `${target.name}’s keep`,
-    subtitle: `Town hall ${th} · up to ${formatNumber(attack.loot_available)} gold`,
+    subtitle: `${attack.revenge_of ? 'Revenge · ' : ''}Town hall ${th} · up to ${formatNumber(attack.loot_available)} gold`,
     defs: state.types,
     levels: state.levels,
     flag: target.avatar_color,
     inert: refs.keep,
+    rivals: { attacker: { trophies: state.wallet.trophies ?? 0 }, defender: { trophies: state.scouting?.wallet?.trophies ?? 0 } },
     async finish(record) {
       const res = await call('game_attack_finish', {
         p_attacker: state.profile.id,
@@ -947,6 +994,8 @@ function beginRaid(attack, target) {
       stopScouting();
       renderTabs();
       refreshRaids();
+      refreshNotifications();
+      state.rivalry.at = 0;
     },
   });
 }
@@ -954,18 +1003,22 @@ function beginRaid(attack, target) {
 /* --- the log --- */
 
 const LOG_COLUMNS = 'id, attacker, defender, stars, destruction, gold_stolen, defender_seen_at, created_at, sim_version';
+// With the rivalry migration: revenge, trophies, when it ended.
+const LOG_COLUMNS_RIVALRY = `${LOG_COLUMNS}, finished_at, revenge_of, revenge_attack, trophies_delta, defender_trophies_delta, shield_hours`;
 
 async function loadRaids() {
   const me = state.profile.id;
   const midnight = new Date();
   midnight.setHours(0, 0, 0, 0);
+  const cols = state.league.missing ? LOG_COLUMNS : LOG_COLUMNS_RIVALRY;
   const [defense, attack, today] = await Promise.all([
-    read(supabase.from('game_attacks').select(LOG_COLUMNS).eq('defender', me).eq('status', 'finished')
+    read(supabase.from('game_attacks').select(cols).eq('defender', me).eq('status', 'finished')
       .order('created_at', { ascending: false }).limit(30), 'Couldn’t load the defence log.'),
-    read(supabase.from('game_attacks').select(LOG_COLUMNS).eq('attacker', me).eq('status', 'finished')
+    read(supabase.from('game_attacks').select(cols).eq('attacker', me).eq('status', 'finished')
       .order('created_at', { ascending: false }).limit(30), 'Couldn’t load the attack log.'),
     // The server counts the day in this profile's own timezone; this is the device's, close enough to show.
-    read(supabase.from('game_attacks').select('id').eq('attacker', me).gte('created_at', midnight.toISOString()), 'Couldn’t count today’s raids.'),
+    // Revenge raids don't count toward the day.
+    read(supabase.from('game_attacks').select('id').eq('attacker', me).is('revenge_of', null).gte('created_at', midnight.toISOString()), 'Couldn’t count today’s raids.'),
   ]);
   state.raids = {
     loaded: true,
@@ -988,9 +1041,13 @@ async function refreshRaids({ announce = false } = {}) {
   if (state.sheet === 'log' || state.sheet === 'attack') renderSheet();
   if (state.scouting) renderRaidBar();
   if (announce && state.raids.unseen) {
-    const r = state.raids.defense.find((x) => !x.defender_seen_at);
-    const more = state.raids.unseen > 1 ? ` (and ${plural(state.raids.unseen - 1, 'more raid')})` : '';
-    toast(`${nameOf(r.attacker)} raided your keep: ${plural(r.stars, 'star')}, ${r.destruction}%, ${formatNumber(r.gold_stolen)} gold taken${more}. See the Log.`, { type: 'info', duration: 7000 });
+    const fresh = state.raids.defense.filter((x) => !x.defender_seen_at);
+    if (!state.raid && !state.battleOpen && !worldMap) showAway(fresh);
+    else {
+      const r = fresh[0];
+      const more = fresh.length > 1 ? ` (and ${plural(fresh.length - 1, 'more raid')})` : '';
+      toast(`${nameOf(r.attacker)} raided your keep: ${plural(r.stars, 'star')}, ${r.destruction}%, ${formatNumber(r.gold_stolen)} gold taken${more}. See the Log.`, { type: 'info', duration: 7000 });
+    }
   }
 }
 
@@ -1005,9 +1062,40 @@ function ago(iso) {
 
 function logLine(r, side) {
   const score = `${plural(r.stars, 'star')}, ${r.destruction}%`;
+  if (r.revenge_of) {
+    // "Took back" only for a revenge good enough to take back what was stolen.
+    const took = r.stars >= BALANCE.rivalry.revenge.min_stars ? 'took back' : 'took';
+    if (side === 'defense' && !r.stars) return `${nameOf(r.attacker)} tried to take revenge — your keep held, ${r.destruction}%`;
+    return side === 'defense'
+      ? `${nameOf(r.attacker)} took revenge — ${score}, ${took} ${formatNumber(r.gold_stolen)} gold`
+      : `Your revenge on ${nameOf(r.defender)} — ${score}, ${took} ${formatNumber(r.gold_stolen)} gold`;
+  }
   return side === 'defense'
     ? `${nameOf(r.attacker)} raided you — ${score}, stole ${formatNumber(r.gold_stolen)} gold`
     : `You raided ${nameOf(r.defender)} — ${score}, took ${formatNumber(r.gold_stolen)} gold`;
+}
+
+/** Trophies a raid moved for this side, as "+18 🏆" / "−5 🏆", or null if none. */
+function trophyText(r, side) {
+  const d = side === 'defense' ? r.defender_trophies_delta : r.trophies_delta;
+  if (!d) return null;
+  return `${d > 0 ? '+' : '−'}${Math.abs(d)} 🏆`;
+}
+
+/** Can this raid on me still be answered? Once, within the hours, with a star. */
+function revengeOpen(r) {
+  if (state.league.missing || !r || r.revenge_of || r.revenge_attack || r.stars < 1 || r.defender !== state.profile.id) return false;
+  const ended = Date.parse(r.finished_at ?? r.created_at);
+  return Date.now() - ended < BALANCE.rivalry.revenge.hours * 3600000;
+}
+
+function revengeCount() {
+  return state.raids.defense.filter(revengeOpen).length;
+}
+
+/** Revenge's time left on a raid, as "23h 10m". */
+function revengeLeft(r) {
+  return spanText(Date.parse(r.finished_at ?? r.created_at) + BALANCE.rivalry.revenge.hours * 3600000 - Date.now());
 }
 
 function renderLogSheet() {
@@ -1039,22 +1127,44 @@ function renderLogSheet() {
       body.append(el('ul', { class: 'raid-log' }, rows.map((r) => {
         const who = profileOf(view === 'defense' ? r.attacker : r.defender);
         const fresh = view === 'defense' && !r.defender_seen_at;
-        return el('li', { class: `raid-log__row${fresh ? ' is-new' : ''}` }, [
+        const trophies = trophyText(r, view);
+        const answered = view === 'defense' && r.revenge_attack ? state.raids.attack.find((x) => x.id === r.revenge_attack) : null;
+        return el('li', { class: `raid-log__row${fresh ? ' is-new' : ''}${state.focusRaid === r.id ? ' is-focus' : ''}`, 'data-raid': r.id }, [
           who ? avatarFor(who) : el('span', { class: 'avatar avatar--sm', 'aria-hidden': 'true', text: '?' }),
           el('div', { class: 'raid-log__text' }, [
             el('span', { class: 'raid-log__line', text: logLine(r, view) }),
             el('span', { class: 'raid-log__meta' }, [
               el('span', { class: 'raid-log__stars', 'aria-hidden': 'true', text: '★'.repeat(r.stars) + '☆'.repeat(3 - r.stars) }),
               ` ${ago(r.created_at)}`,
+              trophies ? el('span', { class: 'raid-log__trophies num', text: ` · ${trophies}` }) : null,
+              r.revenge_of ? el('span', { class: 'raid-log__tag', text: 'Revenge' }) : null,
               fresh ? el('span', { class: 'raid-log__new', text: ' · new' }) : null,
             ]),
+            view === 'defense' && r.revenge_attack
+              ? el('span', { class: 'raid-log__revenged', text: `Revenge taken ✓${answered ? ` · ${'★'.repeat(answered.stars)}${'☆'.repeat(3 - answered.stars)}` : ''}` })
+              : null,
           ]),
-          el('button', { class: 'btn btn--sm btn--secondary', type: 'button', text: 'Watch replay', onclick: (e) => watchReplay(r, e.currentTarget) }),
+          el('div', { class: 'raid-log__actions' }, [
+            revengeOpen(r) ? el('button', {
+              class: 'btn btn--sm btn--primary raid-log__revenge',
+              type: 'button',
+              title: `Revenge lasts ${revengeLeft(r)} more`,
+              onclick: () => startRevenge(r),
+            }, ['🔥 Revenge', el('small', { class: 'raid-log__left', text: revengeLeft(r) })]) : null,
+            el('button', { class: 'btn btn--sm btn--secondary', type: 'button', text: 'Watch replay', onclick: (e) => watchReplay(r, e.currentTarget) }),
+          ]),
         ]);
       })));
     }
   }
-  refs.sheet.append(sheetHead('Log', 'Every raid, both ways. Replays show exactly how it went.'), body);
+  refs.sheet.append(sheetHead('Log', revengeCount()
+    ? `${plural(revengeCount(), 'revenge')} waiting. Each lasts ${BALANCE.rivalry.revenge.hours} hours.`
+    : 'Every raid, both ways. Replays show exactly how it went.'), body);
+  if (state.focusRaid) {
+    const row = body.querySelector(`[data-raid="${state.focusRaid}"]`);
+    state.focusRaid = null;
+    requestAnimationFrame(() => row?.scrollIntoView({ block: 'center', behavior: reducedMotion() ? 'auto' : 'smooth' }));
+  }
 }
 
 let marking = false;
@@ -1064,6 +1174,7 @@ async function markSeen() {
   try {
     await call('game_mark_defenses_seen', { p_profile: state.profile.id }, 'Couldn’t mark the raids as seen.');
     state.raids.unseen = 0;   // the rows keep their "new" until the log next loads
+    refreshNotifications();   // the bell's raid lines were marked read with them
     renderTabs();
     if (state.sheet === 'log') renderSheet();
   } catch (error) {
@@ -1074,10 +1185,10 @@ async function markSeen() {
 }
 
 async function watchReplay(row, button) {
-  setBusy(button, true, 'Loading…');
+  if (button) setBusy(button, true, 'Loading…');
   try {
     const [full] = await read(supabase.from('game_attacks').select('*').eq('id', row.id), 'Couldn’t load that replay.');
-    setBusy(button, false);
+    if (button?.isConnected) setBusy(button, false);
     if (!full) throw new KeepError('That raid isn’t there any more.');
     scene.suspend(true);
     const mine = full.defender === state.profile.id;
@@ -1097,9 +1208,555 @@ async function watchReplay(row, button) {
       onClose() { state.raid = null; scene.suspend(false); },
     });
   } catch (error) {
-    setBusy(button, false);
+    if (button?.isConnected) setBusy(button, false);
     toast(error.message, { type: 'error' });
   }
+}
+
+/* ============================================================ rivalry == */
+
+/* --- the HUD's chips: league and trophies, a shield's countdown --- */
+
+function renderChips() {
+  if (!refs.chips) return;
+  clear(refs.chips);
+  if (state.league.missing) return;
+  const s = state.scouting;
+  const trophies = (s ? s.wallet?.trophies : state.wallet.trophies) ?? 0;
+  const league = leagueOf(trophies);
+  const chip = el('button', {
+    class: 'keep-chip keep-chip--league',
+    type: 'button',
+    'aria-label': `${s ? `${s.profile.name}: ` : ''}${league.name} league, ${trophies} trophies. Open the rivalry.`,
+    title: 'Rivalry, seasons and achievements',
+    onclick: () => { cancelPlacing(); if (state.scouting) stopScouting(); openSheet('rivalry'); },
+  }, [leagueBadge(league.key, 24), el('b', { class: 'num', text: formatNumber(trophies) })]);
+  const rewards = state.league.unclaimed.length + achievementsToClaim();
+  if (!s && rewards) chip.append(el('span', { class: 'keep-chip__dot', 'aria-hidden': 'true' }));
+  refs.chips.append(chip);
+  const left = shieldLeft(s ? s.wallet?.shield_until : state.wallet.shield_until);
+  if (left) {
+    refs.chips.append(el('span', {
+      class: 'keep-chip keep-chip--shield',
+      title: s ? `${s.profile.name} is shielded: nobody can raid them, except for revenge.` : 'Shielded: nobody can raid you, except for revenge. Attacking drops it.',
+      role: 'timer',
+    }, [el('span', { class: 'keep-chip__icon', 'aria-hidden': 'true', text: '🛡️' }), el('b', { class: 'num', 'data-shield': 'true', text: spanText(left) })]));
+  }
+}
+
+function achievementsToClaim() {
+  // The bell's poll is the freshest count; the sheet's data is up to a minute old.
+  if (state.league.achievementsWaiting !== undefined) return state.league.achievementsWaiting;
+  const d = state.rivalry.data;
+  return d ? d.achievements.filter((a) => a.profile === state.profile.id && !a.claimed).length : 0;
+}
+
+/* --- a question, in the game's own dialog --- */
+
+function confirmDialog({ title, body, yes, no }) {
+  return new Promise((resolve) => {
+    let answer = false;
+    const dialog = el('dialog', { class: 'modal keep-confirm', 'aria-labelledby': 'keep-confirm-title' }, [
+      el('div', { class: 'modal__head' }, [el('h2', { class: 'modal__title', id: 'keep-confirm-title', text: title })]),
+      el('div', { class: 'modal__body' }, [el('p', { text: body })]),
+      el('div', { class: 'modal__foot' }, [
+        el('button', { class: 'btn btn--ghost', type: 'button', text: no, onclick: () => dialog.close() }),
+        el('button', { class: 'btn btn--primary', type: 'button', text: yes, onclick: () => { answer = true; dialog.close(); } }),
+      ]),
+    ]);
+    dialog.addEventListener('close', () => { dialog.remove(); resolve(answer); });
+    document.body.append(dialog);
+    dialog.showModal();
+    dialog.querySelector('.btn--primary').focus();
+  });
+}
+
+/* --- revenge --- */
+
+/** Answers a raid on you: scouts the raider with the revenge rules on. */
+async function startRevenge(rowOrId) {
+  let row = typeof rowOrId === 'string' ? state.raids.defense.find((r) => r.id === rowOrId) : rowOrId;
+  try {
+    if (!row || row.finished_at === undefined) {
+      const rows = await read(supabase.from('game_attacks').select(LOG_COLUMNS_RIVALRY).eq('id', typeof rowOrId === 'string' ? rowOrId : row.id), 'Couldn’t load that raid.');
+      row = rows[0];
+    }
+    if (!row) throw new KeepError('That raid isn’t there any more.');
+    if (!revengeOpen(row)) {
+      throw new KeepError(row.revenge_attack ? 'You’ve already taken revenge for that raid.'
+        : row.revenge_of ? 'A revenge can’t be answered with another one.'
+          : row.stars < 1 ? 'That raid didn’t get a star, so there’s nothing to take back.'
+            : `Revenge lasts ${BALANCE.rivalry.revenge.hours} hours, and that raid is older.`);
+    }
+    const raider = profileOf(row.attacker);
+    if (!raider) throw new KeepError('That profile isn’t here any more.');
+    closeAway();
+    if (state.scouting) stopScouting();
+    await startScouting(raider, { revenge: row });
+    renderTabs();
+  } catch (error) {
+    toast(error.message, { type: 'error' });
+  }
+}
+
+/* --- "While you were away…" --- */
+
+let away = null;
+
+function closeAway() {
+  if (!away) return;
+  const { screen, inerted } = away;
+  away = null;
+  screen.dataset.leaving = 'true';
+  setTimeout(() => {
+    screen.remove();
+    for (const node of inerted) node.inert = false;
+  }, reducedMotion() ? 0 : 220);
+}
+
+/**
+ * The raids on you since you last looked, all at once, before anything
+ * else: who, how badly, what it cost, and the way back at them.
+ */
+function showAway(rows) {
+  if (away || !rows.length) return;
+  const shown = rows.slice(0, 3);
+  const lost = rows.reduce((n, r) => n + (r.gold_stolen ?? 0), 0);
+  const trophies = rows.reduce((n, r) => n + (r.defender_trophies_delta ?? 0), 0);
+  const shield = shieldLeft(state.wallet.shield_until);
+  const raider = profileOf(rows[0].attacker);
+  const list = el('ul', { class: 'keep-away__list' }, shown.map((r) => {
+    const who = profileOf(r.attacker);
+    return el('li', { class: 'keep-away__raid' }, [
+      who ? avatarFor(who) : el('span', { class: 'avatar avatar--sm', 'aria-hidden': 'true', text: '?' }),
+      el('div', { class: 'keep-away__what' }, [
+        el('b', { text: r.revenge_of ? `${nameOf(r.attacker)} took revenge` : `${nameOf(r.attacker)} raided you` }),
+        el('span', { class: 'keep-away__stars', 'aria-label': plural(r.stars, 'star'), text: '★'.repeat(r.stars) + '☆'.repeat(3 - r.stars) }),
+        el('span', { class: 'keep-away__cost num', text: `−${formatNumber(r.gold_stolen)} gold${r.defender_trophies_delta ? ` · ${r.defender_trophies_delta > 0 ? '+' : '−'}${Math.abs(r.defender_trophies_delta)} 🏆` : ''} · ${ago(r.created_at)}` }),
+      ]),
+      el('div', { class: 'keep-away__acts' }, [
+        el('button', { class: 'btn btn--sm btn--secondary', type: 'button', text: 'Watch replay', onclick: (e) => { closeAway(); watchReplay(r, e.currentTarget); } }),
+        revengeOpen(r) ? el('button', { class: 'btn btn--sm btn--primary', type: 'button', text: '🔥 Revenge', onclick: () => startRevenge(r) }) : null,
+      ]),
+    ]);
+  }));
+  const screen = el('div', { class: 'keep-away', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'keep-away-title' }, [
+    el('div', { class: 'keep-away__card' }, [
+      el('p', { class: 'keep-away__kicker', text: 'While you were away…' }),
+      el('h2', { class: 'keep-away__title', id: 'keep-away-title', text: rows.length === 1 ? `${raider?.name ?? 'Someone'} raided your keep` : `${rows.length} raids on your keep` }),
+      el('div', { class: 'keep-away__sum' }, [
+        el('span', { class: 'keep-away__lost' }, [coinIcon(), el('b', { class: 'num', text: `−${formatNumber(lost)}` }), ' gold']),
+        trophies ? el('span', { class: 'keep-away__lost' }, [el('b', { class: 'num', text: `${trophies > 0 ? '+' : '−'}${Math.abs(trophies)}` }), ' trophies']) : null,
+      ]),
+      list,
+      rows.length > shown.length ? el('p', { class: 'keep-away__more', text: `And ${plural(rows.length - shown.length, 'more raid')} in the Log.` }) : null,
+      shield ? el('p', { class: 'keep-away__shield', text: `🛡️ Your keep is shielded for ${spanText(shield)}. Attacking anyone drops it.` }) : null,
+      el('div', { class: 'keep-away__foot' }, [
+        el('button', { class: 'btn btn--ghost', type: 'button', text: 'See the Log', onclick: () => { closeAway(); state.logView = 'defense'; openSheet('log'); } }),
+        el('button', { class: 'btn btn--primary btn--lg', type: 'button', text: 'Back to my keep', onclick: () => closeAway() }),
+      ]),
+    ]),
+  ]);
+  const inerted = [];
+  for (const child of document.body.children) {
+    if (child.classList.contains('toast-region') || child.inert) continue;
+    child.inert = true;
+    inerted.push(child);
+  }
+  document.body.append(screen);
+  away = { screen, inerted };
+  screen.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); closeAway(); } });
+  requestAnimationFrame(() => screen.querySelector('.btn--primary')?.focus({ preventScroll: true }));
+  keepSound.play('lose');
+  state.logView = 'defense';
+  markSeen();
+}
+
+/* --- the season --- */
+
+/** ?debug=1&now=2026-12-01T09:00 runs the season check at a fake time (a test database only allows it). */
+function fakeNow() {
+  const params = new URLSearchParams(window.location.search);
+  if (params.get('debug') !== '1' || !params.get('now')) return null;
+  const t = new Date(params.get('now'));
+  return Number.isFinite(t.valueOf()) ? t.toISOString() : null;
+}
+
+/**
+ * Closes last month's season if this is the first open of a new one, and
+ * clears old notifications: no cron job on the free plan. One call.
+ */
+async function loadLeague() {
+  try {
+    const args = { p_profile: state.profile.id };
+    const now = fakeNow();
+    if (now) args.p_now = now;
+    const res = await call('game_season_check', args, 'Couldn’t open this season.', T);
+    state.league = {
+      loaded: true,
+      missing: false,
+      season: res.season,
+      endsAt: res.ends_at,
+      now: res.now,
+      unclaimed: res.unclaimed ?? [],
+      rules: res.rules,
+      stale: !rivalryRulesMatch(res.rules),
+    };
+    if (res.wallet) setWallet(res.wallet);
+  } catch (error) {
+    state.league = { ...state.league, loaded: true, missing: NOT_SET_UP.has(error.code), error: error.message };
+  }
+  renderHud();
+}
+
+function seasonEndsText() {
+  const L = state.league;
+  if (!L.endsAt) return '';
+  const now = L.now ? Date.parse(L.now) : Date.now();
+  return `ends in ${spanText(Date.parse(L.endsAt) - now)}`;
+}
+
+/* --- chests: seasons and achievements --- */
+
+function applyCards(cards = []) {
+  for (const card of cards) {
+    const c = state.characters.find((x) => x.character === card.character);
+    if (c) c.pieces = (c.pieces ?? 0) + (card.new ? card.count - 1 : card.count);
+    else state.characters.push({ profile_id: state.profile.id, character: card.character, level: 1, pieces: Math.max(0, card.count - 1), xp: 0 });
+  }
+}
+
+async function claimSeason(season, button) {
+  if (button) setBusy(button, true, 'Opening…');
+  try {
+    const res = await call('game_claim_season', { p_profile: state.profile.id, p_season: season }, 'Couldn’t open that chest.', T);
+    const league = LEAGUES.find((l) => l.key === res.chest.league);
+    state.league.unclaimed = state.league.unclaimed.filter((u) => u.season !== season);
+    applyCards(res.chest.cards);
+    if (state.rivalry.data) {
+      for (const h of state.rivalry.data.history) if (h.season === season && h.profile === state.profile.id) h.claimed = true;
+    }
+    await openChest({ ...res.chest, kicker: `🏆 ${seasonName(season)} season`, title: `${league?.name ?? ''} league chest` });
+    setWallet(res.wallet);
+    refreshNotifications();
+  } catch (error) {
+    toast(error.message, { type: 'error' });
+  }
+  if (state.sheet) renderSheet();
+  renderHud();
+}
+
+async function claimAchievement(key, button) {
+  if (button) setBusy(button, true, 'Opening…');
+  try {
+    const res = await call('game_claim_achievement', { p_profile: state.profile.id, p_key: key }, 'Couldn’t open that chest.', T);
+    const info = achievementInfo(key);
+    applyCards(res.chest.cards);
+    const row = state.rivalry.data?.achievements.find((a) => a.profile === state.profile.id && a.key === key);
+    if (row) row.claimed = true;
+    await openChest({ ...res.chest, kicker: '🎁 Achievement', title: info?.name ?? 'Achievement' });
+    setWallet(res.wallet);
+    refreshNotifications();
+  } catch (error) {
+    toast(error.message, { type: 'error' });
+  }
+  if (state.sheet) renderSheet();
+  renderHud();
+}
+
+/* --- the Rivalry sheet --- */
+
+const RIVALRY_STALE_MS = 60 * 1000;
+const METRIC_ICON = {
+  raid_wins: '⚔️', three_stars: '⭐', revenges: '🔥', gold_stolen: '💰', defenses_held: '🛡️', peak_trophies: '🏆',
+  habit_streak: '📅', levels_won: '🗺️', prestige: '✨', endless_best: '🌊', daily_wins: '📆', weekly_wins: '🐉', seasons: '🏅',
+};
+
+async function loadRivalry(otherId) {
+  try {
+    const data = await call('game_rivalry', { p_profile: state.profile.id, p_other: otherId }, 'Couldn’t load the rivalry.', T);
+    state.rivalry = { loaded: true, other: otherId, data, at: Date.now(), error: null };
+  } catch (error) {
+    state.rivalry = { ...state.rivalry, loaded: true, other: otherId, error: error.message, missing: NOT_SET_UP.has(error.code) };
+  }
+  if (state.sheet === 'rivalry') renderSheet();
+  renderChips();
+}
+
+function rivalryTabs() {
+  const tab = (key, label, dot) => el('button', {
+    class: 'keep-seg__btn', type: 'button', role: 'tab', 'aria-selected': String(state.rivalryView === key),
+    onclick: () => { state.rivalryView = key; renderSheet(); },
+  }, [label, dot ? el('span', { class: 'keep-seg__dot', 'aria-label': `${dot} to open` }) : null]);
+  return el('div', { class: 'keep-seg keep-seg--3', role: 'tablist', 'aria-label': 'Rivalry' }, [
+    tab('rivals', 'Rivals', 0),
+    tab('season', 'Season', state.league.unclaimed.length),
+    tab('achievements', 'Achievements', achievementsToClaim()),
+  ]);
+}
+
+function renderRivalrySheet() {
+  const L = state.league;
+  const body = el('div', { class: 'keep-sheet__body' });
+  const head = sheetHead('Rivalry', L.season ? `${seasonName(L.season)} season · ${seasonEndsText()}` : 'Trophies, seasons and achievements');
+  if (L.missing || state.rivalry.missing) {
+    body.append(emptyState({
+      title: 'The rivalry needs one database step',
+      body: 'Run sql/2026-12-kindlekeep-rivalry.sql in the Supabase SQL editor, then reload this page.',
+      actionLabel: 'Reload',
+      onAction: () => window.location.reload(),
+    }));
+    refs.sheet.append(head, body);
+    return;
+  }
+  if (!state.others.length) {
+    body.append(emptyState({ title: 'No rival yet', body: 'The rivalry needs a second profile with a keep.' }));
+    refs.sheet.append(head, body);
+    return;
+  }
+  const other = state.others.find((o) => o.id === state.rivalry.other) ?? state.others[0];
+  const R = state.rivalry;
+  if (!R.loaded || R.other !== other.id || (Date.now() - R.at > RIVALRY_STALE_MS && !R.loading)) {
+    R.loading = true;
+    loadRivalry(other.id).finally(() => { state.rivalry.loading = false; });
+    if (!R.data || R.other !== other.id) {
+      body.append(rivalryTabs(), skeletonList(3));
+      refs.sheet.append(head, body);
+      return;
+    }
+  }
+  if (R.error && !R.data) {
+    body.append(emptyState({ title: 'Couldn’t load the rivalry', body: R.error, actionLabel: 'Try again', onAction: () => { state.rivalry.at = 0; state.rivalry.loaded = false; renderSheet(); } }));
+    refs.sheet.append(head, body);
+    return;
+  }
+  body.append(rivalryTabs());
+  if (state.others.length > 1) {
+    body.append(el('div', { class: 'keep-rival-pick', role: 'group', 'aria-label': 'Rival' }, state.others.map((o) => el('button', {
+      class: 'keep-rival-pick__btn', type: 'button', 'aria-pressed': String(o.id === other.id),
+      onclick: () => { state.rivalry.other = o.id; state.rivalry.at = 0; renderSheet(); },
+    }, [avatarFor(o), o.name]))));
+  }
+  if (state.rivalryView === 'season') body.append(...seasonView(other));
+  else if (state.rivalryView === 'achievements') body.append(...achievementsView(other));
+  else body.append(...headToHead(other));
+  refs.sheet.append(head, body);
+}
+
+function headToHead(other) {
+  const d = state.rivalry.data;
+  const me = d.me;
+  const them = d.them;
+  const side = (p, s) => el('div', { class: 'rival-score__side' }, [
+    leagueBadge(leagueOf(s.trophies).key, 44),
+    el('span', { class: 'rival-score__name', text: p.name }),
+  ]);
+  const score = el('div', { class: 'rival-score', role: 'img', 'aria-label': `Raids won: ${state.profile.name} ${me.raid_wins}, ${other.name} ${them.raid_wins}` }, [
+    side(state.profile, me),
+    el('div', { class: 'rival-score__big num' }, [
+      el('b', { class: me.raid_wins > them.raid_wins ? 'is-lead' : '', text: String(me.raid_wins) }),
+      el('i', { text: '–' }),
+      el('b', { class: them.raid_wins > me.raid_wins ? 'is-lead' : '', text: String(them.raid_wins) }),
+    ]),
+    side(other, them),
+  ]);
+  const pct = (won, tried) => (tried ? `${Math.round((100 * won) / tried)}%` : '–');
+  const rows = [
+    ['Raids won', me.raid_wins, them.raid_wins, formatNumber],
+    ['Gold stolen', me.gold_stolen, them.gold_stolen, formatNumber],
+    ['Revenge', me.revenge_tried ? me.revenge_won / me.revenge_tried : -1, them.revenge_tried ? them.revenge_won / them.revenge_tried : -1,
+      (v, s) => (s.revenge_tried ? `${pct(s.revenge_won, s.revenge_tried)} · ${s.revenge_won}/${s.revenge_tried}` : '–')],
+    ['Longest win streak', me.best_streak, them.best_streak, formatNumber],
+    ['3-star raids', me.three_stars, them.three_stars, formatNumber],
+    ['Campaign', me.tier * 100 + me.levels_won, them.tier * 100 + them.levels_won,
+      (v, s) => `${s.tier ? `★${s.tier} · ` : ''}${s.levels_won}/100`],
+    ['Endless best', me.endless_best, them.endless_best, (v) => (v ? `wave ${v}` : '–')],
+    ['Daily map wins', me.daily_wins, them.daily_wins, formatNumber],
+    ['Weekly boss wins', me.weekly_wins, them.weekly_wins, formatNumber],
+    ['Trophies', me.trophies, them.trophies, formatNumber],
+  ];
+  const table = el('table', { class: 'rival-table' }, [
+    el('thead', {}, el('tr', {}, [
+      el('th', { scope: 'col', class: 'sr-only', text: 'What' }),
+      el('th', { scope: 'col', text: 'You' }),
+      el('th', { scope: 'col', text: other.name }),
+    ])),
+    el('tbody', {}, rows.map(([label, a, b, fmt]) => el('tr', {}, [
+      el('th', { scope: 'row', text: label }),
+      el('td', { class: `num${a > b ? ' is-lead' : ''}`, text: fmt(a, me) }),
+      el('td', { class: `num${b > a ? ' is-lead' : ''}`, text: fmt(b, them) }),
+    ]))),
+    el('tfoot', {}, el('tr', {}, [
+      el('th', { scope: 'row', text: 'League' }),
+      el('td', {}, [leagueBadge(leagueOf(me.trophies).key, 20), ` ${leagueOf(me.trophies).name}`]),
+      el('td', {}, [leagueBadge(leagueOf(them.trophies).key, 20), ` ${leagueOf(them.trophies).name}`]),
+    ])),
+  ]);
+  return [score, el('p', { class: 'faint keep-hint rival-score__label', text: 'Raids won against each other, all time.' }), table];
+}
+
+function seasonView(other) {
+  const d = state.rivalry.data;
+  const L = state.league;
+  const mine = state.wallet.trophies ?? 0;
+  const league = leagueOf(mine);
+  const next = nextLeague(mine);
+  const ladder = el('ol', { class: 'league-ladder', 'aria-label': 'Leagues' }, LEAGUES.map((l) => el('li', {
+    class: `league-ladder__step${l.key === league.key ? ' is-here' : ''}${mine >= l.min ? ' is-reached' : ''}`,
+    'aria-current': l.key === league.key ? 'true' : null,
+  }, [leagueBadge(l.key, 40), el('b', { text: l.name }), el('small', { class: 'num', text: `${formatNumber(l.min)}+` })])));
+  const progress = next
+    ? el('div', { class: 'league-progress' }, [
+        el('div', { class: 'keep-progress', 'aria-hidden': 'true' }, el('span', { style: `transform: scaleX(${Math.min(1, (mine - league.min) / (next.min - league.min)).toFixed(3)})` })),
+        el('p', { class: 'faint', text: `${formatNumber(next.need)} more trophies to ${next.name}.` }),
+      ])
+    : el('p', { class: 'faint', text: 'The top league. Hold on to it.' });
+  const S = BALANCE.rivalry.season;
+  const chests = L.unclaimed.map((u) => {
+    const l = LEAGUES.find((x) => x.key === u.league);
+    return el('div', { class: 'season-chest' }, [
+      leagueBadge(u.league, 40),
+      el('div', { class: 'season-chest__text' }, [
+        el('b', { text: `${seasonName(u.season)}: ${l?.name ?? ''} league chest` }),
+        el('span', { class: 'faint', text: `You finished with ${formatNumber(u.trophies)} trophies${u.rank ? `, #${u.rank}` : ''}.` }),
+      ]),
+      el('button', { class: 'btn btn--primary', type: 'button', text: 'Open chest', onclick: (e) => claimSeason(u.season, e.currentTarget) }),
+    ]);
+  });
+  const bySeason = new Map();
+  for (const h of d.history) {
+    if (!bySeason.has(h.season)) bySeason.set(h.season, []);
+    bySeason.get(h.season).push(h);
+  }
+  const history = bySeason.size
+    ? el('ul', { class: 'season-history' }, [...bySeason.entries()].map(([season, list]) => el('li', {}, [
+        el('b', { text: `${seasonName(season)}: ` }),
+        ...list.flatMap((h, i) => [i ? ', ' : '', leagueBadge(h.league, 18), ` ${h.profile === state.profile.id ? state.profile.name : profileOf(h.profile)?.name ?? 'Someone'} ${LEAGUES.find((l) => l.key === h.league)?.name ?? ''}`]),
+      ])))
+    : el('p', { class: 'faint', text: 'No season has ended yet. The first one closes at the end of the month.' });
+  return [
+    el('div', { class: 'season-now' }, [
+      leagueBadge(league.key, 64, 'season-now__badge'),
+      el('div', {}, [
+        el('h3', { class: 'season-now__title', text: `${league.name} league` }),
+        el('p', { class: 'season-now__sub', text: `${formatNumber(mine)} trophies · ${other.name}: ${formatNumber(d.them.trophies)} (${leagueOf(d.them.trophies).name})` }),
+      ]),
+    ]),
+    progress,
+    ladder,
+    chests.length ? el('div', { class: 'stack-sm' }, chests) : null,
+    el('p', { class: 'faint keep-hint', text: `A season is a calendar month (${seasonEndsText()}). At the end, everyone gets a chest by league, and trophies above ${S.reset_above} keep ${S.keep_percent}% of what’s above it.` }),
+    el('h3', { class: 'keep-h3', text: 'Past seasons' }),
+    history,
+  ];
+}
+
+function achievementsView(other) {
+  const d = state.rivalry.data;
+  const mineRows = new Map(d.achievements.filter((a) => a.profile === state.profile.id).map((a) => [a.key, a]));
+  const theirs = new Set(d.achievements.filter((a) => a.profile === other.id).map((a) => a.key));
+  const m = d.metrics ?? {};
+  const cards = BALANCE.rivalry.achievements.map((a) => {
+    const row = mineRows.get(a.key);
+    const value = Math.min(a.goal, m[a.metric] ?? 0);
+    const state_ = row ? (row.claimed ? 'claimed' : 'ready') : 'locked';
+    return el('li', { class: `ach ach--${state_}` }, [
+      el('span', { class: 'ach__medal', 'aria-hidden': 'true', text: METRIC_ICON[a.metric] ?? '🏅' }),
+      el('div', { class: 'ach__text' }, [
+        el('b', { class: 'ach__name', text: a.name }),
+        el('span', { class: 'ach__blurb', text: a.blurb }),
+        state_ === 'locked'
+          ? el('span', { class: 'ach__progress' }, [
+              el('span', { class: 'keep-progress', 'aria-hidden': 'true' }, el('span', { style: `transform: scaleX(${(value / a.goal).toFixed(3)})` })),
+              el('small', { class: 'num', text: `${formatNumber(value)} / ${formatNumber(a.goal)}` }),
+            ])
+          : null,
+        theirs.has(a.key) ? el('small', { class: 'ach__them', text: `${other.name} has it` }) : null,
+      ]),
+      state_ === 'ready'
+        ? el('button', { class: 'btn btn--primary btn--sm', type: 'button', text: 'Open chest', onclick: (e) => claimAchievement(a.key, e.currentTarget) })
+        : state_ === 'claimed'
+          ? el('span', { class: 'ach__done', text: '✓ Opened' })
+          : el('span', { class: 'ach__prize', title: `${a.gold} gold, ${a.gems} gems and hero cards` }, [coinIcon(), el('b', { class: 'num', text: formatNumber(a.gold) })]),
+    ]);
+  });
+  const got = mineRows.size;
+  return [
+    el('p', { class: 'faint keep-hint', text: `${got} of ${BALANCE.rivalry.achievements.length} unlocked. Each one opens a chest of gold, gems and hero cards.` }),
+    el('ul', { class: 'ach-list' }, cards),
+  ];
+}
+
+/* --- How the game works --- */
+
+function renderHelpSheet() {
+  const life = BALANCE.life;
+  const R = BALANCE.rivalry;
+  const TR = R.trophies;
+  const section = (icon, title, ...lines) => el('section', { class: 'help-sec' }, [
+    el('h3', { class: 'help-sec__title' }, [el('span', { 'aria-hidden': 'true', text: `${icon} ` }), title]),
+    ...lines.map((line) => el('p', { text: line })),
+  ]);
+  const leagues = LEAGUES.map((l) => `${l.name} ${formatNumber(l.min)}+`).join(' · ');
+  const body = el('div', { class: 'keep-sheet__body help' }, [
+    section('💰', 'Real life pays',
+      `Every habit you tick today pays ${life.habit_gold} gold, and every task you finish pays ${life.task_gold} (up to ${life.tasks_per_day} a day).`,
+      `Finish every habit in a day for the daily chest and a ${life.habit_shield_hours}-hour shield. Streaks of ${life.streak_milestones.join(', ')} days open a streak chest with a new hero.`,
+      'Unticking and ticking again never pays twice. Habits stay the main source of gold.'),
+    section('🔨', 'Build your keep',
+      `Spend gold on buildings. Two builders work at once. Gold mines fill by the hour; tap one to collect, up to what your town hall and vaults can store.`),
+    section('⚔️', 'Raids',
+      `${LOOT.attacksPerDay} raids a day. Scout a keep, pick up to ${BALANCE.battle.deckMax} heroes, then drop them on the grass round it.`,
+      'One star at 50% destroyed, one for the town hall, one at 100%.',
+      `You take up to ${LOOT.vaultPercent}% of their gold (scaled by how much you destroyed) and half of what’s waiting in each mine you knock down. Nobody is raided below ${LOOT.defenderFloor} gold.`),
+    section('🔥', 'Revenge',
+      `When someone raids you and gets a star, you have ${R.revenge.hours} hours to hit back, once. A revenge goes through their shield and doesn’t use one of your ${LOOT.attacksPerDay} raids.`,
+      `Win it with ${R.revenge.min_stars} stars or more and you take back what they stole, plus ${R.revenge.bonus_percent}%. A revenge can’t be answered with another one.`),
+    section('🛡️', 'Shields',
+      `After a raid on you, your keep is shielded: ${R.shields.hours_by_stars.slice(1).map((h, i) => `${h} hours for ${plural(i + 1, 'star')}`).join(', ')}.`,
+      `Finishing every habit in a day adds ${life.habit_shield_hours} hours, once a day. A shield never runs more than ${R.shields.max_hours} hours ahead.`,
+      'Nobody can raid a shielded keep except for revenge. Attacking anyone drops your own shield, so the game asks first.'),
+    section('🏆', 'Trophies and leagues',
+      `A won raid gains ${TR.win.slice(1).join(', ')} trophies for 1, 2 or 3 stars, ${TR.per_100_above} more for every 100 trophies the other keep has over yours (fewer against a smaller one, up to ${TR.bonus_cap} either way). The defender loses ${TR.defender_loss_percent}% of that.`,
+      `A failed raid costs you ${TR.fail_loss} and pays the defender ${TR.defend_gain}. Leagues: ${leagues}.`),
+    section('📅', 'Seasons',
+      `A season is one calendar month. When it ends, everyone opens a chest by their league, and trophies above ${R.season.reset_above} keep ${R.season.keep_percent}% of what’s above it. Past seasons stay on the Rivalry sheet.`),
+    section('🗺️', 'The campaign',
+      'A hundred levels against the Gloom over five worlds, plus Today’s map, Endless and the Weekly boss. It pays a little gold, cards and hero XP; real life pays more.'),
+    section('🎁', 'Achievements',
+      `${R.achievements.length} of them, from a first raid won to level 100. Each one opens a chest on the Rivalry sheet.`),
+    section('🔔', 'Notifications',
+      'Raids, revenge, shields, seasons and achievements, and the other games’ moves and scores, go to the bell. The chat stays for what you write to each other.'),
+  ]);
+  refs.sheet.append(sheetHead('How the game works', 'Everything in one place. The numbers are the ones the game uses.'), body);
+}
+
+/* --- links in: from the bell, or a URL --- */
+
+function openFromLink(search) {
+  const params = new URLSearchParams(search);
+  if (params.get('raid')) {
+    state.focusRaid = params.get('raid');
+    state.logView = 'defense';
+    if (state.scouting) stopScouting();
+    openSheet('log');
+  } else if (params.get('revenge')) {
+    startRevenge(params.get('revenge'));
+  } else if (params.get('replay')) {
+    watchReplay({ id: params.get('replay') }, null);
+  } else if (params.get('season')) {
+    state.rivalryView = 'season';
+    openSheet('rivalry');
+  } else if (params.get('open') === 'achievements') {
+    state.rivalryView = 'achievements';
+    openSheet('rivalry');
+  } else if (['log', 'rivalry', 'help', 'campaign', 'heroes', 'build'].includes(params.get('open'))) {
+    openSheet(params.get('open'));
+  } else {
+    return false;
+  }
+  renderTabs();
+  return true;
 }
 
 /* ============================================================= placing == */
@@ -1738,6 +2395,13 @@ function select(id) {
 let lastBusy = null;
 function tick() {
   if (document.visibilityState !== 'visible') return;
+  const shieldEl = refs.chips?.querySelector('[data-shield]');
+  if (shieldEl) {
+    const left = shieldLeft(state.scouting ? state.scouting.wallet?.shield_until : state.wallet.shield_until);
+    if (left) shieldEl.textContent = spanText(left);
+    else renderHud();
+  }
+  if (state.scouting && !state.raid && refs.place.querySelector('[data-shield-hint]') && !shieldLeft(state.scouting.wallet?.shield_until)) renderRaidBar();
   const node = refs.sheet.querySelector('[data-countdown]');
   if (node) {
     const b = state.buildings.find((x) => x.id === node.dataset.countdown);
@@ -1815,6 +2479,9 @@ export async function initKeepPage() {
     sheet: document.getElementById('keep-sheet'),
     tabs: document.getElementById('keep-tabs'),
     heroModal: document.getElementById('hero-modal'),
+    chips: document.getElementById('keep-chips'),
+    bell: document.getElementById('keep-bell'),
+    help: document.getElementById('keep-help'),
   };
   refs.sub.textContent = 'Opening the gates…';
   P = readKeepPalette();
@@ -1843,6 +2510,11 @@ export async function initKeepPage() {
     locked: () => Boolean(state.scouting),
     // The world runs under the tab bar, and under the sheet when one is open.
     bottomInset: () => refs.tabs.offsetHeight + 12 + (refs.sheet.hidden ? 0 : refs.sheet.offsetHeight + 8),
+    // A shield is a glass dome over the keep: yours, or the one you're scouting.
+    afterDraw(c, { t }) {
+      const until = state.scouting ? (state.scouting.revenge ? null : state.scouting.wallet?.shield_until) : state.wallet.shield_until;
+      if (shieldLeft(until)) drawShieldDome(c, P, t, { still: reducedMotion(), low: graphics() === 'low' });
+    },
   });
   pushScene();
   renderHud();
@@ -1879,10 +2551,45 @@ export async function initKeepPage() {
     } catch (error) {
       toast(error.message, { type: 'error' });
     }
+    // A new month while the app sat open: close the season first.
+    if (new Date().getMonth() !== leagueMonth) { leagueMonth = new Date().getMonth(); await loadLeague(); }
     refreshRaids({ announce: true });
   });
 
-  refreshRaids({ announce: true });
+  refs.help.addEventListener('click', () => { cancelPlacing(); if (state.scouting) stopScouting(); openSheet('help'); });
+  initNotifications({ host: refs.bell, profile, toastFn: toast, ui: { el, clear }, variant: 'game' });
+
+  // The bell's poll says when a raid landed, a shield moved or a chest is waiting.
+  window.addEventListener('streak:notify-poll', (event) => {
+    const d = event.detail ?? {};
+    state.league.achievementsWaiting = Math.max(0, (d.rewards ?? 0) - state.league.unclaimed.length);
+    if (state.raid || state.battleOpen) return;
+    const moved = d.trophies !== undefined && (d.trophies !== state.wallet.trophies || (d.shield_until ?? null) !== (state.wallet.shield_until ?? null));
+    if (moved) { state.wallet.trophies = d.trophies; state.wallet.shield_until = d.shield_until ?? null; }
+    if (d.raids > state.raids.unseen) refreshRaids({ announce: !worldMap });
+    renderHud();
+  });
+  // A tap in the bell on something in the keep opens it here, no reload.
+  window.addEventListener('streak:open-notification', (event) => {
+    const url = new URL(event.detail.href, window.location.href);
+    if (!url.pathname.endsWith('/keep.html') || state.raid || state.battleOpen || worldMap) return;
+    event.preventDefault();
+    closeAway();
+    if (!openFromLink(url.search)) { if (state.scouting) stopScouting(); closeSheet(); }
+  });
+
+  // The season first (it may close last month and reset trophies), then the log.
+  const linked = ['raid', 'revenge', 'replay', 'season', 'open'].some((k) => new URLSearchParams(window.location.search).has(k));
+  loadLeague().then(async () => {
+    leagueMonth = new Date().getMonth();
+    await refreshRaids({ announce: !linked && recall(PLACE_KEY) !== 'campaign' });
+    if (linked) {
+      openFromLink(window.location.search);
+      const url = new URL(window.location.href);
+      for (const k of ['raid', 'revenge', 'replay', 'season', 'open']) url.searchParams.delete(k);
+      history.replaceState(null, '', url.pathname + url.search + url.hash);
+    }
+  });
   if (recall(PLACE_KEY) === 'campaign') {
     // iOS reloaded the page in the campaign: back to the world map, with
     // any save that was cut off sent first.

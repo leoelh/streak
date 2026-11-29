@@ -15,14 +15,15 @@
  * own randomness is the sim's seeded generator, so a replay is exact.
  */
 
-import { el, clear, prefersReducedMotion, fireConfetti, countUp } from './ui.js?v=57';
-import { COIN_SVG } from './gold.js?v=57';
-import { BALANCE, DEFENSES, buildingAt } from './keep-balance.js?v=57';
-import { createBattle, createReplay, inDeployZone, roundPos } from './keep-sim.js?v=57';
-import { createBaseScene } from './keep-scene.js?v=57';
-import { TILE, TILT, drawCharacter, characterCanvas, rgba, mix, readKeepPalette } from './keep-art.js?v=57';
-import { HEIGHTS } from './keep-art-buildings.js?v=57';
-import { characterInfo, formatNumber } from './keep-data.js?v=57';
+import { el, clear, prefersReducedMotion, fireConfetti, countUp } from './ui.js?v=58';
+import { COIN_SVG } from './gold.js?v=58';
+import { BALANCE, DEFENSES, buildingAt } from './keep-balance.js?v=58';
+import { createBattle, createReplay, inDeployZone, roundPos } from './keep-sim.js?v=58';
+import { createBaseScene } from './keep-scene.js?v=58';
+import { TILE, TILT, drawCharacter, characterCanvas, rgba, mix, readKeepPalette } from './keep-art.js?v=58';
+import { HEIGHTS } from './keep-art-buildings.js?v=58';
+import { characterInfo, formatNumber } from './keep-data.js?v=58';
+import { leagueOf, leagueBadge } from './keep-league.js?v=58';
 
 /** How tall each troop is drawn, in world pixels (a tile is 32 across). */
 const SIZE = {
@@ -59,6 +60,8 @@ function svg(markup, className) {
  *   title, subtitle
  *   defs, levels, flag   for drawing the defender's buildings
  *   finish({ deploys, destroyed, ticks }) -> { attack, wallet } | { abandoned: true }   (live)
+ *   rivals       { attacker: { trophies }, defender: { trophies } }: the league badges
+ *                on the HUD and the trophies on the results (optional)
  *   onClose()    when the layer closes for good
  *   inert        the page element to make inert while the raid is up
  */
@@ -119,7 +122,10 @@ export function openRaid(opts) {
   const hud = el('header', { class: 'raid-hud' }, [
     leaveBtn,
     el('div', { class: 'raid-hud__who' }, [
-      el('b', { class: 'raid-hud__title', text: opts.title }),
+      el('b', { class: 'raid-hud__title' }, [
+        opts.rivals?.defender ? leagueBadge(leagueOf(opts.rivals.defender.trophies).key, 22, 'raid-hud__league') : null,
+        opts.title,
+      ]),
       opts.subtitle ? el('span', { class: 'raid-hud__sub', text: opts.subtitle }) : null,
     ]),
     el('div', { class: 'raid-hud__clock' }, [el('span', { class: 'raid-hud__label', text: 'Time' }), timerEl]),
@@ -1088,6 +1094,27 @@ export function openRaid(opts) {
     }
   }
 
+  /**
+   * The trophies a raid moved, with the league badge they leave you in
+   * (`before` is the attacker's count going in; null in a replay, which only
+   * says how many moved). A new league says so.
+   */
+  function trophyRow(delta, before) {
+    const after = before === null || before === undefined ? null : Math.max(0, before + delta);
+    const was = after === null ? null : leagueOf(before);
+    const now = after === null ? null : leagueOf(after);
+    const up = now && was && now.min > was.min;
+    const down = now && was && now.min < was.min;
+    return el('div', { class: `raid-results__trophies${delta > 0 ? ' is-up' : delta < 0 ? ' is-down' : ''}` }, [
+      now ? leagueBadge(now.key, 34) : el('span', { class: 'raid-results__trophy-icon', 'aria-hidden': 'true', text: '🏆' }),
+      el('span', { class: 'raid-results__trophy-text' }, [
+        el('b', { class: 'num', text: `${delta > 0 ? '+' : delta < 0 ? '−' : '±'}${Math.abs(delta)}` }),
+        ` troph${Math.abs(delta) === 1 ? 'y' : 'ies'}`,
+        after !== null ? el('small', { text: up ? ` · up to ${now.name} league!` : down ? ` · down to ${now.name} league` : ` · ${after} in ${now.name}` }) : null,
+      ]),
+    ]);
+  }
+
   function renderResults(r) {
     phase = 'results';
     clear(results);
@@ -1122,14 +1149,18 @@ export function openRaid(opts) {
 
     const a = r.attack;
     const won = a.stars > 0;
+    const revenge = Boolean(a.revenge_of);
+    const trophies = trophyRow(a.trophies_delta ?? 0, opts.rivals?.attacker?.trophies);
     const gold = el('b', { class: 'raid-results__gold num', text: '0' });
     const goldBox = el('div', { class: 'raid-results__stat raid-results__stat--gold' }, [
       el('span', { class: 'raid-results__label', text: 'Gold stolen' }),
       el('span', { class: 'raid-results__value' }, [svg(COIN_SVG, 'raid-results__coin'), gold]),
     ]);
     card.append(
-      el('h2', { class: 'raid-results__title', id: 'raid-results-title', text: won ? 'Raid won' : 'The keep held' }),
-      el('p', { class: 'raid-results__sub', text: opts.subtitle ?? '' }),
+      el('h2', { class: 'raid-results__title', id: 'raid-results-title', text: revenge ? (won ? 'Revenge taken' : 'Revenge failed') : won ? 'Raid won' : 'The keep held' }),
+      el('p', { class: 'raid-results__sub', text: revenge && a.stars >= BALANCE.rivalry.revenge.min_stars
+        ? `You took back what they stole, plus ${BALANCE.rivalry.revenge.bonus_percent}%.`
+        : opts.subtitle ?? '' }),
       starRow(a.stars, true),
       el('div', { class: 'raid-results__stats' }, [
         el('div', { class: 'raid-results__stat' }, [
@@ -1142,6 +1173,7 @@ export function openRaid(opts) {
           el('b', { class: 'raid-results__value num', text: clock2((a.ticks ?? r.local.ticks) / tps) }),
         ]),
       ]),
+      trophies,
       el('h3', { class: 'raid-results__h', text: 'Troops used' }),
       troopsUsed(a.deploys ?? S.deploys),
       el('div', { class: 'raid-results__actions' }, [
@@ -1149,7 +1181,7 @@ export function openRaid(opts) {
         el('button', { class: 'btn btn--primary btn--lg', type: 'button', text: 'Back to my keep', onclick: () => close() }),
       ]),
     );
-    say(`${won ? 'Raid won' : 'The keep held'}: ${a.stars} stars, ${a.destruction}% destroyed, ${a.gold_stolen} gold stolen.`);
+    say(`${won ? 'Raid won' : 'The keep held'}: ${a.stars} stars, ${a.destruction}% destroyed, ${a.gold_stolen} gold stolen, ${a.trophies_delta >= 0 ? 'plus' : 'minus'} ${Math.abs(a.trophies_delta ?? 0)} trophies.`);
     const delay = reduced ? 0 : 520;
     setTimeout(() => {
       if (closed) return;
@@ -1176,6 +1208,7 @@ export function openRaid(opts) {
           el('span', { class: 'raid-results__value' }, [svg(COIN_SVG, 'raid-results__coin'), el('b', { class: 'num', text: formatNumber(attack.gold_stolen ?? 0) })]),
         ]),
       ]),
+      attack.trophies_delta ? trophyRow(attack.trophies_delta, null) : null,
       differs ? el('p', { class: 'raid-results__note', text: 'This replay played out differently from the raid: it was recorded under other rules.' }) : null,
       el('h3', { class: 'raid-results__h', text: 'Troops used' }),
       troopsUsed(attack.deploys ?? []),

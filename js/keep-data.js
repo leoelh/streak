@@ -13,7 +13,7 @@
  * imports nothing.
  */
 
-import { troopAt } from './keep-balance.js?v=57';
+import { troopAt } from './keep-balance.js?v=58';
 
 export const GAME_NAME = 'Kindlekeep';
 export const GRID = 20;

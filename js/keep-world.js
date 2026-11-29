@@ -18,11 +18,11 @@
  * Positions are in tiles (TILE across, TILE×TILT deep), like the buildings.
  */
 
-import { TILE, TILT, drawCharacter } from './keep-art.js?v=57';
+import { TILE, TILT, drawCharacter } from './keep-art.js?v=58';
 import {
   TAU, rgba, mix, shade, rrect, circle, ellipse, paint, texture, blob,
   sprite, drawSprite, seeded, hash2,
-} from './keep-paint.js?v=57';
+} from './keep-paint.js?v=58';
 
 const D = TILE * TILT;           // world pixels per tile, going down
 export const PLOT = 20;
@@ -896,4 +896,79 @@ export function drawHaze(c, P, w, h) {
   g.addColorStop(1, rgba(P.fog, 0));
   c.fillStyle = g;
   c.fillRect(0, 0, w, h * 0.22);
+}
+
+/* ======================================================= the shield dome == */
+
+/*
+ * A shield over the plot: a glass dome in the same 3/4 view as the keep,
+ * its rim lit, a highlight on the upper left, and a slow ripple of light
+ * running round it. Drawn last, over the whole keep, in world pixels. The
+ * gradients are made once per palette and context and reused every frame
+ * (they live in world space, so the camera never invalidates them).
+ */
+const DOME = { cx: (PLOT * TILE) / 2, cy: (PLOT * D) / 2, rx: 430, ry: 330, h: 290 };
+let domeCache = null;
+
+function domePath(c) {
+  const { cx, cy, rx, ry, h } = DOME;
+  c.beginPath();
+  c.ellipse(cx, cy, rx, ry, 0, 0, Math.PI);          // the front rim, on the ground
+  c.ellipse(cx, cy, rx, ry + h, 0, Math.PI, Math.PI * 2);   // up and over the back
+  c.closePath();
+}
+
+export function drawShieldDome(c, P, t, { still = false, low = false } = {}) {
+  const { cx, cy, rx, ry, h } = DOME;
+  if (!domeCache || domeCache.c !== c || domeCache.id !== P.id) {
+    const glass = c.createRadialGradient(cx - rx * 0.25, cy - h * 0.55, 20, cx, cy - h * 0.2, rx * 1.05);
+    glass.addColorStop(0, rgba(P.shieldRim, 0.1));
+    glass.addColorStop(0.55, rgba(P.shield, 0.15));
+    glass.addColorStop(0.88, rgba(P.shield, 0.28));
+    glass.addColorStop(1, rgba(P.shield, 0.42));
+    domeCache = { c, id: P.id, glass };
+  }
+  const pulse = still ? 0.6 : 0.5 + 0.18 * Math.sin(t * 1.7);
+  c.save();
+  domePath(c);
+  c.fillStyle = domeCache.glass;
+  c.fill();
+  // The ground ring and the silhouette, lit.
+  c.lineJoin = 'round';
+  c.strokeStyle = rgba(P.shieldRim, pulse);
+  c.lineWidth = 5;
+  c.stroke();
+  c.beginPath();
+  c.ellipse(cx, cy, rx, ry, 0, Math.PI, Math.PI * 2);
+  c.strokeStyle = rgba(P.shield, 0.35);
+  c.lineWidth = 3;
+  c.stroke();
+  // The highlight, upper left.
+  c.beginPath();
+  c.ellipse(cx, cy, rx * 0.86, (ry + h) * 0.86, 0, Math.PI * 1.12, Math.PI * 1.42);
+  c.strokeStyle = rgba(P.shieldRim, 0.55);
+  c.lineCap = 'round';
+  c.lineWidth = 12;
+  c.stroke();
+  if (!still) {
+    // A band of light running round the dome: one meridian, swept across.
+    const k = Math.sin(t * 0.6);
+    c.beginPath();
+    c.ellipse(cx, cy, Math.abs(rx * k) + 1, ry + h, 0, Math.PI, Math.PI * 2);
+    c.strokeStyle = rgba(P.shieldRim, 0.22 * (1 - Math.abs(k) * 0.5));
+    c.lineWidth = 7;
+    c.stroke();
+    if (!low) {
+      for (let i = 0; i < 8; i += 1) {
+        const a = Math.PI + ((t * 0.25 + i / 8) % 1) * Math.PI;
+        const x = cx + Math.cos(a) * rx * 0.98;
+        const y = cy + Math.sin(a) * (ry + h) * 0.98;
+        c.fillStyle = rgba(P.shieldRim, 0.5 + 0.4 * Math.sin(t * 3 + i));
+        c.beginPath();
+        c.arc(x, y, 3.2, 0, Math.PI * 2);
+        c.fill();
+      }
+    }
+  }
+  c.restore();
 }

@@ -3,10 +3,10 @@
  * Section modules never import each other — anything they share lives here.
  */
 
-import { startPresenceHeartbeat, initPresenceStrip } from './presence.js?v=57';
-import { initChat } from './chat.js?v=57';
-import { initTurnDot } from './turns.js?v=57';
-import { initGoldChip } from './gold.js?v=57';
+import { startPresenceHeartbeat, initPresenceStrip } from './presence.js?v=58';
+import { initChat } from './chat.js?v=58';
+import { initNotifications } from './notifications.js?v=58';
+import { initGoldChip } from './gold.js?v=58';
 
 const THEME_KEY = 'streak.theme';
 
@@ -435,6 +435,7 @@ export function topbar({
 }) {
   const presenceHost = el('div', { class: 'topbar-presence', role: 'group', 'aria-label': 'Who\u2019s around' });
   const chatHost = el('div', { class: 'topbar-chat' });
+  const bellHost = el('div', { class: 'topbar-bell' });
   const goldHost = el('div', { class: 'topbar-gold' });
 
   const header = el('header', { class: 'topbar' }, [
@@ -458,6 +459,7 @@ export function topbar({
       onCurrencyChange ? currencySwitch(profile, onCurrencyChange) : null,
       goldHost,
       presenceHost,
+      bellHost,
       chatHost,
       profile ? themeToggle(profile, onThemeChange) : null,
       profile
@@ -486,11 +488,19 @@ export function topbar({
   ]);
 
   if (profile) {
-    // Presence and chat are shared widgets: every section page gets them from
-    // the bar without each page knowing they exist.
+    // Presence, the bell and chat are shared widgets: every section page gets
+    // them from the bar without each page knowing they exist.
     startPresenceHeartbeat(profile.id, toast);
     initPresenceStrip(presenceHost, profile);
-    initTurnDot(header.querySelector('.nav a[href="games.html"]'), profile, toast);
+    // The bell carries every game event, so the chat only ever holds what
+    // people typed. Its poll also lights the Games tab's dot.
+    initNotifications({
+      host: bellHost,
+      navLink: header.querySelector('.nav a[href="games.html"]'),
+      profile,
+      toastFn: toast,
+      ui: { el, clear },
+    });
     initGoldChip(goldHost, profile, toast);
     chatHandle = initChat({
       host: chatHost,

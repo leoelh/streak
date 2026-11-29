@@ -15,10 +15,10 @@
  * in keep-art-buildings.js, the landscape in keep-world.js.
  */
 
-import { characterInfo, RARITIES } from './keep-data.js?v=57';
+import { characterInfo, RARITIES } from './keep-data.js?v=58';
 import {
   TAU, rgba, mix, shade, rrect, circle, ellipse, paint, pathOf, line, blob, canvasScale,
-} from './keep-paint.js?v=57';
+} from './keep-paint.js?v=58';
 
 export { rgba, mix };
 export const TILE = 32;      // world pixels per tile, across
@@ -46,7 +46,7 @@ const KEEP_TOKENS = [
   'leaf-light', 'leaf', 'leaf-dark', 'leaf-autumn', 'pine', 'pine-dark',
   'flower-1', 'flower-2', 'flower-3', 'fog', 'glow', 'night', 'dusk', 'dawn',
   'gloom', 'gloom-dark', 'mud', 'shell', 'eye', 'magic', 'fire', 'fire-core', 'gem',
-  'btn-green', 'btn-gold', 'btn-red', 'btn-blue', 'hud', 'hud-text',
+  'btn-green', 'btn-gold', 'btn-red', 'btn-blue', 'hud', 'hud-text', 'shield', 'shield-rim',
 ];
 
 function parseColor(value) {

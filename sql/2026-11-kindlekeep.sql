@@ -7,6 +7,10 @@
 -- catalogue rows are upserted (so re-running also applies a rebalance),
 -- and every function is `create or replace`.
 --
+-- AFTER RE-RUNNING THIS FILE, RE-RUN 2026-12-kindlekeep-rivalry.sql: it
+-- replaces game_claim_habit, game_claim_task and game__wallet with newer
+-- versions (the habit shield), and this file would put the old ones back.
+--
 -- The one rule that sets these tables apart from the rest of the project:
 -- the client may READ every game table, but may WRITE none of them.
 -- Gold, gems, buildings, characters and the reward ledger change only

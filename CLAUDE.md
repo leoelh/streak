@@ -18,7 +18,7 @@ One shared app, several **profiles**. A profile is a person (starts with two, mo
 3. **Planner** — a week at a glance, and each day split into hours with timed events
 4. **Finances** — income and expenses by category, monthly view
 5. **Trading** — trade journal with structured fields and performance charts
-6. **Games** — tic-tac-toe and Connect 4 against each other, a move at a time; spear fishing and archery for high scores; a daily challenge with the same round for everyone; and **Kindlekeep**, a base-building strategy game paid for in gold earned by ticking habits and finishing tasks, where the profiles raid each other's keeps and defend the realm in a tower-defence campaign: 100 generated levels over five worlds, Endless, a Daily map and a Weekly boss
+6. **Games** — tic-tac-toe and Connect 4 against each other, a move at a time; spear fishing and archery for high scores; a daily challenge with the same round for everyone; and **Kindlekeep**, a base-building strategy game paid for in gold earned by ticking habits and finishing tasks, where the profiles raid each other's keeps (with revenge, shields, trophies, leagues and monthly seasons) and defend the realm in a tower-defence campaign: 100 generated levels over five worlds, Endless, a Daily map and a Weekly boss. Every game event reaches the other profile through the bell (notifications), never the chat
 
 ---
 
@@ -69,8 +69,9 @@ One shared app, several **profiles**. A profile is a person (starts with two, mo
 │   ├── auth.js             # Sign in/out, session guard, redirect logic
 │   ├── profiles.js         # Profile CRUD, active-profile state
 │   ├── presence.js         # Online status: heartbeat + top-bar strip
-│   ├── chat.js             # Chat icon, panel, polling, mark-as-read
-│   ├── turns.js            # "Your move" dot on the Games tab, every page
+│   ├── chat.js             # Chat icon, panel, polling, mark-as-read. Only what people type
+│   ├── notifications.js    # The bell: game events, every page; one 30s poll (game_notify_poll) that also feeds the Games dot
+│   ├── turns.js            # The Games tab's dot (your turn, raids, revenge, chests); painted by the bell's poll
 │   ├── gold.js             # Gold counter in the top bar, every page
 │   ├── rewards.js          # Real life pays: reward claims, coin flight, chest screen
 │   ├── habits.js
@@ -86,7 +87,8 @@ One shared app, several **profiles**. A profile is a person (starts with two, mo
 │   ├── keep-art-buildings.js # Kindlekeep buildings: one drawing per type, still parts as sprites, live parts per frame
 │   ├── keep-world.js       # Kindlekeep landscape and life: ground chunks, river, cliff, trees, villagers, day/night
 │   ├── keep-data.js        # Kindlekeep catalogue: characters, building blurbs, timing rules
-│   ├── keep-balance.js     # Kindlekeep BALANCE: every troop, defence, energy and loot number
+│   ├── keep-balance.js     # Kindlekeep BALANCE: every number in the game (troops, defences, loot, campaign, real-life pay, trophies, leagues, seasons, shields, revenge, achievements)
+│   ├── keep-league.js      # Kindlekeep league badges (SVG) and the words for trophies, shields, seasons
 │   ├── keep-sim.js         # Kindlekeep's battle: deterministic, no DOM (raids, replays, tests)
 │   ├── keep-battle.js      # Kindlekeep raid screen: hand, energy, drawing, results, replays
 │   ├── keep-levels.js      # Kindlekeep campaign levels from a seed: 5 worlds × 20, tutorial, Daily, Endless, Weekly
@@ -262,7 +264,8 @@ game_profiles (
   profile_id uuid pk references profiles(id) on delete cascade,
   gold int check (gold >= 0), gems int, trophies int,
   timezone text,            -- what "today" means for this profile's rewards, set once
-  shield_until timestamptz, -- round 4
+  shield_until timestamptz, -- nobody may raid this keep before then, except for revenge
+  peak_trophies int, season_peak int,   -- all-time and this season's highest (round 4)
   created_at, updated_at
 )
 
@@ -317,7 +320,10 @@ game_attacks (
   stars int, destruction int, town_hall_destroyed boolean,
   defender_gold int, loot_available int,        -- at the start
   gold_stolen int, vault_stolen int, mine_stolen int,
-  trophies_delta int, revenge_of uuid,          -- round 4, unused yet
+  trophies_delta int, defender_trophies_delta int,   -- what the raid did to each side's trophies
+  shield_hours int,                             -- the shield it left on the defender
+  revenge_of uuid,                              -- this raid answers that one (a revenge)
+  revenge_attack uuid,                          -- on a raid that was answered: the revenge raid
   defender_seen_at timestamptz,                 -- null = the defence log's red dot
   created_at, finished_at
 )
@@ -338,6 +344,27 @@ game_campaign_runs (id uuid pk, profile_id, mode check in ('normal','heroic','ir
 game_campaign_daily (profile_id, day, score, finished_at, pk (profile_id, day))       -- one try a day
 game_campaign_endless (profile_id, week, best, pk (profile_id, week))
 game_campaign_weekly (profile_id, week, attempts, damage, pk (profile_id, week))
+
+-- The rivalry (sql/2026-12-kindlekeep-rivalry.sql). game_rewards' source also
+-- allows 'habit_shield' ('' on the day), 'season_chest' (league, on the season)
+-- and 'achievement' (key, on 2000-01-01).
+game_rivalry_rules (id = 1, rules jsonb)    -- MIRRORS rivalryRules(): { version, life, rivalry }
+game_season_state (id = 1, season date)     -- the first day of the month now running
+game_season_results (season date, profile_id, trophies, peak, league, rank,
+  chest jsonb, claimed_at, pk (season, profile_id))   -- history, and the season chest
+game_achievements (profile_id, key, unlocked_at, chest jsonb, claimed_at, pk (profile_id, key))
+
+-- game_notifications: the bell. Game events only; the chat never carries one.
+-- Kindlekeep's are written by its functions; the board games and the daily
+-- challenge write theirs from the app. key makes an event happen once
+-- (null keys never collide). Kept 30 days (game_season_check clears older).
+game_notifications (
+  id uuid pk, profile_id uuid references profiles(id) on delete cascade,
+  type text,      -- raid | revenge | shield | season | achievement | match | daily_score | record | daily_result | legacy
+  payload jsonb,  -- ids and numbers only (≤ 2 kB); the app writes the words
+  key text, read_at timestamptz, created_at,
+  unique (profile_id, key)
+)
 ```
 
 **RLS is mandatory on every table**, and the policy is the same one everywhere:
@@ -347,7 +374,7 @@ game_campaign_weekly (profile_id, week, attempts, damage, pk (profile_id, week))
 
 One policy per table, `for all`, `to authenticated`, `using (true) with check (true)`. RLS is doing one job here: keeping the anon key from reading the database. It is not a per-profile boundary, because there isn't one.
 
-**The one exception is the Kindlekeep tables (`game_profiles`, `game_buildings`, `game_characters`, `game_rewards`, `game_attacks`, `game_battle_rules`, the `game_campaign_*` tables and the catalogue):** a single `for select to authenticated using (true)` policy and no write policy, so the app can read them but only the game's `security definer` functions can change them. That's what stops a client from writing gold to itself. Those functions are granted to `authenticated` only; the `game__*` helpers are granted to no one.
+**The one exception is the Kindlekeep tables (`game_profiles`, `game_buildings`, `game_characters`, `game_rewards`, `game_attacks`, `game_battle_rules`, the `game_campaign_*` tables, `game_rivalry_rules`, `game_season_state`, `game_season_results`, `game_achievements` and the catalogue):** a single `for select to authenticated using (true)` policy and no write policy, so the app can read them but only the game's `security definer` functions can change them. That's what stops a client from writing gold to itself. Those functions are granted to `authenticated` only; the `game__*` helpers are granted to no one. `game_notifications` is not one of them: it has the ordinary `for all to authenticated` policy, because the board games write their lines from the app and every profile marks its own read. A notification is only words; nothing in one is ever paid out.
 
 Storage follows the same rule: the `task-audio` bucket is private (5 MB per file, audio types only) with one `for all to authenticated` policy on `storage.objects` scoped by `bucket_id = 'task-audio'`.
 
@@ -439,7 +466,8 @@ Not scored and not compared. Logging takes two taps: pick a feeling (the list is
 A grid of four game cards, the daily challenge, and the matches in progress, with finished ones folded into a history. Each card shows the game and either every profile's best score (solo) or the games won between you ("mohamed 7 – 5 aya"), with a "Your turn" badge when a match is waiting on you.
 
 - **Tic-tac-toe and Connect 4** are played against another profile, a move at a time, in `game_matches`, so a game can sit for hours between moves. The board is real buttons, not a canvas: arrows walk it, Enter plays, 1–7 drop in a Connect 4 column. A move is drawn at once, then written only where `move_count` is still the one it was played on; if another device moved first, nothing is overwritten and the board reloads. While it's the other player's move the open board polls every 4 seconds and plays their move in front of you, and their last move plays again when you open the board. Discs fall under gravity with a small bounce. A win pulses the winning line and fires confetti for the winner. Rematch swaps who goes first (`rematch_of`; an existing rematch is opened, never duplicated). Resign asks first, then hands over the win. Several matches can run at once.
-- **Your turn, everywhere**: `js/turns.js` puts a dot (with words for screen readers) on the Games tab of every page while any active match has `turn` = you. It checks on load, every 30 seconds, when the app comes back, and straight after a move. On a phone the nav slides once to show the tab. Every move also posts a line in the chat, from you to them, through `messages`: "aya played — your turn in Connect 4 🎯", "… started a game of …", "… won at … 🏆 Rematch?", "… ended in a draw 🤝", "… resigned — you win …", "… wants a rematch — your turn in …". A chat line that fails never undoes the move.
+- **Your turn, everywhere**: the Games tab of every page carries a dot (with words for screen readers) while any active match has `turn` = you, a raid on your keep is unseen, a revenge is open or a chest waits. `js/turns.js` paints it from the bell's poll (on load, every 30 seconds, when the app comes back, straight after a move). On a phone the nav slides once to show the tab. Every move sends the other player a line in the bell (`notify()` in `notifications.js`, type `match`): "🎯 aya played — your turn in Connect 4", "… started a game of …", "🏁 aya won the Connect 4 match", "… ended in a draw", "… resigned — you win …", "🔁 … wants a rematch". A new line about a match deletes their unread older ones, so a long game leaves one line, not one per move. **Never into `messages`**: the chat is only what people type. A notification that fails never undoes the move.
+- **Solo news, in the bell too**: finishing today's round sends the others "🎣 aya scored 1,240 in today's fishing — beat it?" (or "— you scored …" if they've played), keyed so it's sent once; a score that takes someone's record from them sends "👑 aya beat your archery record (980)" (only when the record changes hands). Yesterday's daily result ("🏅 aya won yesterday's daily challenge") is written by the server, in the poll.
 - **Spear fishing**: 60 seconds. Tap where to throw, or drag to aim (a dotted guide shows the first part of the path) and let go. The spear flies on a line with a little gravity and water drag, and comes back before the next throw. Big fish are slow and pay 10, striped 25, small and quick 50, gold (rare) 150. A pufferfish costs 40, puffs up, resets the combo and shakes the screen. Fish notice a spear inside their range and, after a short reaction, dart away faster. Catches in a row build a combo (×1.5 per catch, up to ×3); a miss resets it. Bubbles, light rays, kelp, ripples where the spear breaks the surface, splashes, floating scores.
 - **Archery**: 10 arrows. Drag back from anywhere to draw, let go to shoot; a longer pull is a stronger shot. The guide shows gravity only, never the wind. Wind (−5 to 5, from the round's seed) pushes every arrow and shows in the HUD as an arrow and a number, and on a flag and streaks in the sky. Targets float across, score by ring (bullseye 50, then 30, 20, 10; small targets ×1.5) and keep the arrows they catch. Balloons pop for 15 (gold 60) and the arrow flies on through them. Hits in a row add 25% each, up to ×2. Several arrows can be in the air; the next is ready 0.45s after the last.
 - **Daily challenge**: each day, each solo game has a round built from the seed `streak.daily:<game>:<date>`: the same fish, wind and targets for everyone. One try each. The `game_scores` row is claimed when the round starts, and the unique index refuses a second. Pausing saves the score so far; closing a paused daily round ends it and keeps that score. A round still running reads "Playing now…"; one untouched for 10 minutes counts as it stands. The higher score takes each game (not playing is a forfeit), and whoever takes more of the two wins the day; one each is a tie. "Daily wins" shows each profile's total and a streak counted like a habit streak: back from today once today is decided, otherwise from yesterday.
@@ -450,7 +478,7 @@ A grid of four game cards, the daily challenge, and the matches in progress, wit
 - **High scores**: a new personal best, a first score, or beating everyone's best (on a daily round, everyone's score today) gets confetti in the game colours and a fanfare. `fireConfetti` lives in `ui.js`, shared with Habits.
 
 ### Kindlekeep (`keep.html`, inside Games)
-A base-building strategy game paid for by real life, played between the profiles. Round 1 (built) is the economy, the rewards, the heroes and the base. Round 2 (built) is raids: Clash Royale-style troop cards with an energy bar, against bases that defend themselves. Round 3 (built) is the painted art, the living world and the campaign. Round 4 adds revenge, shields, chat notifications and trophies. The name is always **Kindlekeep**. It opens from the big card at the top of the Games page; the Games tab stays current while you're in it.
+A base-building strategy game paid for by real life, played between the profiles. Round 1 (built) is the economy, the rewards, the heroes and the base. Round 2 (built) is raids: Clash Royale-style troop cards with an energy bar, against bases that defend themselves. Round 3 (built) is the painted art, the living world and the campaign. Round 4 (built) is the rivalry: revenge, shields, trophies, leagues, seasons, achievements and the bell. The name is always **Kindlekeep**. It opens from the big card at the top of the Games page; the Games tab stays current while you're in it.
 
 **The rule that matters most: gold only moves through Postgres functions.** Every game table can be read by anyone signed in and written by no one: there is a `for select` policy and no write policy at all. Every change is a `security definer` function in `sql/2026-11-kindlekeep.sql` that checks the rules first. The client never sends an amount. It asks, and shows what came back.
 
@@ -616,7 +644,28 @@ iOS WebKit kills a page that holds too much ("A problem repeatedly occurred on �
 - **Balance**: every number is `BALANCE.campaign` in `keep-balance.js`: towers and specials, enemies and bosses, worlds, the generator's ramp, the modes, hero XP, abilities, spells, and `rewards`. `rewards` is MIRRORED in `game_campaign_rules`: a battle refuses to start if they differ (`campaignRulesMatch`), so change both and bump `rewards.version`. None of it touches the raid's `game_battle_rules` or `BALANCE.version`.
 - **Tested**: a headless bot (three strategies: mixed, magic-heavy, physical-heavy; upgrades, specials, abilities, spells) plays levels 1, 5, 10, 12, 15, 18 and 20 of every world; every one is won by at least one strategy, lives left shrink world by world, boss levels are the hardest. Heroic and Iron, a prestige tier, the Daily map, Endless (about 38 waves) and the Weekly boss too. And against a real Postgres: every rule above, the migration over the first campaign, read-only tables.
 
-**Round 4 is ready for:** `game_attacks.trophies_delta`, `revenge_of` and `defender_seen_at`, and `game_profiles.trophies` and `shield_until`. Revenge is a raid started with `revenge_of`; a shield is one more check in `game_attack_start`; chat notifications go through `messages`, like the board games' lines.
+### Kindlekeep rivalry (round 4)
+
+Everything here is decided by the server (`sql/2026-12-kindlekeep-rivalry.sql`) from its copy of `BALANCE.life` and `BALANCE.rivalry`, mirrored in `game_rivalry_rules`. The app shows previews (`trophyPreview`, the raid bar's "up to") and what the server answered. A raid refuses to start if the app's copy differs (`rivalryRulesMatch`; `allow_fake_time` is left out of the comparison).
+
+- **Revenge.** A finished raid on you with at least one star can be answered once, within `revenge.hours` (24) of it ending: the Log's defence rows carry a **🔥 Revenge** button with the time left, as do the "While you were away" screen and the bell's line. A revenge is `game_attack_start(..., p_revenge_of)`: it goes **through their shield**, **doesn't count toward the 3 raids a day**, and marks the raid answered (`revenge_attack`) the moment it starts, so it can't be tried twice (an abandoned revenge is spent). Won with `revenge.min_stars` (2) or more, the vault share is at least **what they stole + 25%** (`bonus_percent`), still never below the defender's 200 floor. A revenge can't itself be revenged. Answered raids show "Revenge taken ✓" with the revenge's stars.
+- **Shields** (`game_profiles.shield_until`): a raid on you leaves 4 / 8 / 12 hours for 1 / 2 / 3 stars (`hours_by_stars`, at least that long from now); **finishing every habit** in a day adds 4 hours (`life.habit_shield_hours`), once a day, through `game_claim_habit` and the ledger (`habit_shield`); never more than `max_hours` (24) ahead. A shielded keep can't be raided (`game_attack_start` says for how long), except for revenge. **Any attack, revenge included, drops your own shield**, and the app asks first ("Attacking will drop your shield. Continue?"). On screen: a glass dome over the keep (`drawShieldDome` in `keep-world.js`, through the scene's `afterDraw`; gradients made once per palette, nothing allocated per frame, still under reduced motion, no sparkles on Low), a countdown chip in the HUD, the same dome and "Shielded for 3h 12m" when scouting a shielded keep. The bell warns "🛡️ Your shield ends in 1h" (`warn_minutes`), written by the poll once per shield.
+- **Trophies** (`game_attack_finish`): a won raid gains `win[stars]` (10 / 16 / 24) plus `per_100_above` (4) per 100 trophies the defender has over the attacker (minus when below), capped at ±`bonus_cap` (12), at least `min_gain`; the defender loses `defender_loss_percent` (60%) of that. A failed raid (0 stars) costs the attacker `fail_loss` (5) and pays the defender `defend_gain` (3). A raid that dropped no troops moves none. Never below 0; the deltas recorded are the real ones. Rounding is `floor(x + 0.5)`, the same as `Math.round`, so the preview matches.
+- **Leagues** by trophies: Bronze 0, Silver 100, Gold 300, Crystal 600, Legend 1000 (`rivalry.leagues`). Each has a crest badge drawn in SVG in the game's style (`leagueBadge` in `keep-league.js`, `--league-*` tokens, the Legend one with wings and a shine): on the keep's HUD (it opens the Rivalry sheet), the scout view, the raid HUD, the raid results ("+18 trophies · up to Gold league!"), the Rivalry sheet.
+- **Seasons** are calendar months in `season.timezone`. There's no cron (free plan): **`game_season_check`** runs when anyone opens Kindlekeep (and when the app comes back in a new month). The first call of a new month locks `game_season_state`, writes everyone's result to `game_season_results` (trophies, peak, league, rank), resets trophies above `reset_above` (300) to keep `keep_percent` (50%) of what's above it, and notifies each profile ("🏆 Season over — claim your Gold chest"). The chest is opened from the Rivalry sheet (`game_claim_season`, prize by league in `season.chests`, once). The same call deletes notifications older than `notifications.keep_days` (30). **Testing a rollover:** on a test database set `rivalry.allow_fake_time` to true in the rules row, then open `keep.html?debug=1&now=2026-12-01T09:00:00Z`; the server ignores `p_now` everywhere else.
+- **Achievements** (`rivalry.achievements`: key, metric, goal, prize): unlocked by the server as they happen (`game__achievements`, called after a raid, and by triggers on campaign progress, tier, Endless, the streak chest, Daily and Weekly wins, and season results), each with a notification; the chest is claimed on the Rivalry sheet (`game_claim_achievement`, once). The metrics are counted in one place, `game__metrics`.
+- **"While you were away…"**: opening Kindlekeep with unseen raids on you shows a full-screen card before anything else (up to three raids: who, stars, gold and trophies lost, **Watch replay** and **Revenge**, the shield you now have). It marks the raids seen (and their bell lines read).
+- **The Rivalry sheet** (tap the league chip): **Rivals**, a big score of raids won against each other ("mohamed 14 – 11 aya") and a table: raids won, gold stolen, revenge success rate, longest win streak, 3-star raids, campaign, Endless best wave, Daily map wins, Weekly boss wins, trophies, league. **Season**: your league, progress to the next, the ladder, chests to open, past seasons ("November: mohamed Gold, aya Crystal"). **Achievements**: every one with progress, "Open chest" when unlocked, whether the rival has it. All of it is one call, `game_rivalry(profile, other)`, re-read after a minute at most.
+- **How the game works** (the ? in the HUD): rewards from habits, building, raids, revenge, shields, trophies and leagues, seasons, the campaign, achievements and the bell. Every number in it is read from `BALANCE`, so it can't go out of date.
+
+### Notifications (the bell, every page)
+
+The chat is for what the profiles type to each other, and nothing else. **Game events never go into `messages`**: they go to `game_notifications`, shown by the bell (`js/notifications.js`).
+- A bell sits next to the chat icon in every page's top bar, and in Kindlekeep's HUD (which has no top bar), with a red badge of the unread count.
+- Its panel shares the chat panel's frame (and closes it; one at a time): newest first, grouped by day, each line an icon, a short sentence the app writes from the payload, and the time. Tapping a line goes straight to the place: the defence log (`keep.html?raid=`), the revenge (`?revenge=`), a replay (`?replay=`), the season chest (`?season=`), the achievements (`?open=achievements`), a match (`games.html?match=`), today's round (`?daily=fishing`), a game (`?play=archery`). A page that can open it in place (the keep, the Games page) cancels the `streak:open-notification` event and does so without a reload. Opening the panel marks what it shows as read; **Mark all read** marks the rest.
+- **One request every 30 seconds** while the page is visible, on the presence beat, never faster (and at most once in 10 seconds when the app comes back): `game_notify_poll(profile)` returns `{ unread, turns, raids, revenge, rewards, shield_until, trophies }`. It also writes the notifications that come from time passing: the shield warning and yesterday's daily challenge result. The Games tab's dot is painted from the same answer, so it no longer polls on its own. The list is read only when the panel opens (the last 50).
+- Before the rivalry migration is run the bell hides itself and the dot falls back to counting turns.
+- `sql/2026-12-move-game-lines-out-of-chat.sql` (optional, once) moved the board games' old automatic chat lines into the bell; it matches only the exact sentences the app used to write.
 
 ### Settings
 - **Profiles** — add, rename, recolor, remove.
@@ -628,6 +677,7 @@ iOS WebKit kills a page that holds too much ("A problem repeatedly occurred on �
 ### Presence & chat (top bar, every section page)
 - Every profile writes its own `last_seen` once on load and every 2 minutes while the app is open, and others' last-seen is re-read every 30 seconds.
 - The top bar shows a presence pill per other profile whose `show_online_status` is true: avatar with a green dot when seen within the last 2 minutes, otherwise an "Active 3h ago" label.
+- The chat holds only what people type. No code writes a game event (or anything else automatic) into `messages`; those go to the bell.
 - The chat icon (shown only when the active profile's `chat_enabled` is true) opens a panel that polls every 15 seconds, groups messages by day, sends on Enter, and marks received messages as read while the panel is open and visible. Sent messages show a live read receipt — a single tick until the recipient reads them, then a double tick with the read time. When more than one other profile exists, the panel tabs between conversations.
 - Profiles whose `can_clear_chats` is true (the owner, flagged in SQL — currently `mohamed`) also get a trash button in the panel header. It asks for confirmation, then deletes the whole conversation with that profile in both directions — the other side sees an empty thread on its next poll.
 
@@ -691,6 +741,8 @@ Quality floor, not negotiable: responsive to mobile, visible keyboard focus, `pr
 - Every Supabase call wrapped in try/catch, every failure surfaced as a toast — never a silent no-op or a bare `console.error`.
 - Kindlekeep gold, gems, buildings, heroes, rewards and raids change only through the `game_*` Postgres functions. Never add a write policy to a game table, and never compute a payout in JS (the raid bar's "up to" is a preview; the server decides).
 - Kindlekeep campaign payouts are `BALANCE.campaign.rewards`, mirrored in `game_campaign_rules` and paid only by `game_campaign_finish`; never compute a payout in JS. Levels come from seeds (`keep-levels.js`): change a generator number and every level changes for both profiles, so re-run the bot (every level of a world must stay winnable). A campaign battle is stopped only through `stopLevel()`/`close()`, and after one the app's screens are restored synchronously, before any request. Kindlekeep canvases follow the memory rules above: sizes through `canvasScale`/`fitScale`, zeroed before they're dropped, effects through `fx()`. Kindlekeep art is one drawing function per object (a character in `DRAW`, a building in `ART`, a campaign effect in `drawEffect`), colours from `--keep-*` tokens only.
+- **Game events go to the bell, never the chat.** Anything automatic (a move, a raid, a score, a chest) is a `game_notifications` row (`notify()` from the app, `game__notify` in SQL); `messages` holds only what people type. Polling for game data is never faster than every 30 seconds, and saves happen on events, not per frame.
+- Kindlekeep's rivalry (trophies, leagues, seasons, shields, revenge, achievements) and real life's pay are `BALANCE.rivalry` and `BALANCE.life`, mirrored whole in `game_rivalry_rules`: change both, bump `rivalry.version`, re-run `sql/2026-12-kindlekeep-rivalry.sql`. The functions in that file replace older versions (`game_attack_start`, `game_attack_finish`, `game_mark_defenses_seen`, `game_claim_habit`, `game_claim_task`, `game__wallet`), so **after re-running any older game file, re-run the rivalry file too**, or those functions go back to their old selves.
 - Kindlekeep combat numbers live only in `BALANCE` (`js/keep-balance.js`). The raid rules the server checks are mirrored in `game_battle_rules`: change both together, and bump `BALANCE.version` when old replays would change. `keep-sim.js` stays deterministic: no `Math.random`, no trigonometry, no frame-time maths.
 - Every list has a defined empty state and loading state before it ships.
 - Currency: **one currency per section, fixed.** Trading is entered and stored in **USD**; finances in **MAD**. Neither form offers a choice, and nothing is converted on save. The top-bar toggle (Auto / MAD / USD) is display only — it converts on the fly and must never write to the database; "Auto" is the default and shows each section in its own currency. Every page calls `useCurrency('trading' | 'finances')` once, then formats through the `ui.js` helpers (`formatMoney`, `formatSignedMoney`, `compactMoney`, `compactNumber`), never a bare `Intl.NumberFormat`. The single stored rate means **MAD per 1 USD**.

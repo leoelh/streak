@@ -315,6 +315,106 @@ export const BALANCE = {
       xp_first: 40, xp_first_per_world: 10, xp_replay: 12, xp_per_endless_wave: 3, xp_daily: 30, xp_weekly: 30,
     },
   },
+
+  /**
+   * What real life pays. The server pays it (game_claim_habit,
+   * game_claim_task); this copy is what the screens and the help sheet say.
+   * MIRRORED in game_rivalry_rules with `rivalry` below.
+   */
+  life: {
+    habit_gold: 50,                       // each habit ticked today, once a day
+    task_gold: 15,                        // each task completed, once
+    task_window_minutes: 60,              // ...if it was completed this recently
+    tasks_per_day: 10,
+    streak_milestones: [3, 7, 14, 30, 60, 100],   // a streak chest at each
+    habit_shield_hours: 4,                // every habit done today: a shield, once a day
+  },
+
+  /**
+   * The rivalry between the profiles: trophies, leagues, seasons, shields,
+   * revenge and achievements. MIRRORED in game_rivalry_rules
+   * (sql/2026-12-kindlekeep-rivalry.sql): the server decides every trophy,
+   * shield and chest from its own copy, and a raid refuses to start if the
+   * two differ. Change both together and bump `version`. None of this
+   * changes a battle, so BALANCE.version (replays) stays put.
+   */
+  rivalry: {
+    version: 1,
+
+    trophies: {
+      win: [0, 10, 16, 24],          // gained by stars (index 0 is a failed attack)
+      per_100_above: 4,              // + this per 100 trophies the defender has over the attacker (− below)
+      bonus_cap: 12,                 // that bonus is at most ± this
+      min_gain: 2,                   // a won raid always gains at least this
+      defender_loss_percent: 60,     // a defender who loses gives up this share of the attacker's gain
+      fail_loss: 5,                  // a failed attack (0 stars) costs the attacker this
+      defend_gain: 3,                // and pays the defender this
+    },
+
+    /** By trophies, lowest first. A league starts at `min`. */
+    leagues: [
+      { key: 'bronze', name: 'Bronze', min: 0 },
+      { key: 'silver', name: 'Silver', min: 100 },
+      { key: 'gold', name: 'Gold', min: 300 },
+      { key: 'crystal', name: 'Crystal', min: 600 },
+      { key: 'legend', name: 'Legend', min: 1000 },
+    ],
+
+    /** A season is one calendar month in this timezone. */
+    season: {
+      timezone: 'Africa/Casablanca',
+      reset_above: 300,              // at the end, trophies above this...
+      keep_percent: 50,              // ...keep this share of what's above it
+      chests: {
+        bronze: { gold: 100, gems: 2, rarity: 'common', cards: 6 },
+        silver: { gold: 200, gems: 4, rarity: 'rare', cards: 3 },
+        gold: { gold: 350, gems: 8, rarity: 'rare', cards: 5 },
+        crystal: { gold: 550, gems: 14, rarity: 'epic', cards: 2 },
+        legend: { gold: 800, gems: 25, rarity: 'legendary', cards: 1 },
+      },
+    },
+
+    shields: {
+      hours_by_stars: [0, 4, 8, 12], // after a raid on you, by its stars
+      max_hours: 24,                 // a shield never runs longer than this from now
+      warn_minutes: 60,              // "Your shield ends in 1h"
+    },
+
+    revenge: {
+      hours: 24,                     // how long after a raid on you
+      min_stars: 2,                  // a revenge this good takes back what they stole...
+      bonus_percent: 25,             // ...plus this much
+    },
+
+    notifications: { keep_days: 30 },
+
+    /**
+     * Each pays a chest once, claimed from the Rivalry sheet. `metric` is
+     * one the server counts (game__metrics); unlocked at `goal`.
+     */
+    achievements: [
+      { key: 'first_win', name: 'First blood', blurb: 'Win a raid.', metric: 'raid_wins', goal: 1, gold: 60, gems: 2, rarity: 'common', cards: 5 },
+      { key: 'three_star', name: 'First 3-star raid', blurb: 'Flatten a whole keep.', metric: 'three_stars', goal: 1, gold: 120, gems: 5, rarity: 'rare', cards: 2 },
+      { key: 'raids_25', name: 'Warlord', blurb: 'Win 25 raids.', metric: 'raid_wins', goal: 25, gold: 300, gems: 10, rarity: 'epic', cards: 1 },
+      { key: 'revenge_1', name: 'An eye for an eye', blurb: 'Take revenge with 2 stars or more.', metric: 'revenges', goal: 1, gold: 80, gems: 3, rarity: 'common', cards: 6 },
+      { key: 'revenge_10', name: 'Ten revenges', blurb: 'Take revenge ten times.', metric: 'revenges', goal: 10, gold: 300, gems: 12, rarity: 'epic', cards: 1 },
+      { key: 'thief', name: 'Master thief', blurb: 'Steal 5,000 gold in all.', metric: 'gold_stolen', goal: 5000, gold: 250, gems: 8, rarity: 'rare', cards: 3 },
+      { key: 'held_5', name: 'The keep held', blurb: 'Fight off five raids.', metric: 'defenses_held', goal: 5, gold: 150, gems: 5, rarity: 'rare', cards: 2 },
+      { key: 'league_gold', name: 'Gold league', blurb: 'Reach the Gold league.', metric: 'peak_trophies', goal: 300, gold: 200, gems: 8, rarity: 'rare', cards: 3 },
+      { key: 'league_legend', name: 'Legend league', blurb: 'Reach the Legend league.', metric: 'peak_trophies', goal: 1000, gold: 600, gems: 30, rarity: 'legendary', cards: 1 },
+      { key: 'streak_30', name: '30-day habit streak', blurb: 'Tick a habit 30 days in a row.', metric: 'habit_streak', goal: 30, gold: 400, gems: 15, rarity: 'epic', cards: 2 },
+      { key: 'world_1', name: 'Green Valley freed', blurb: 'Win the first 20 levels.', metric: 'levels_won', goal: 20, gold: 150, gems: 5, rarity: 'rare', cards: 2 },
+      { key: 'level_100', name: 'Level 100', blurb: 'Win all 100 campaign levels.', metric: 'levels_won', goal: 100, gold: 600, gems: 25, rarity: 'legendary', cards: 1 },
+      { key: 'prestige_1', name: 'Prestige 1', blurb: 'Start the campaign again one tier up.', metric: 'prestige', goal: 1, gold: 500, gems: 20, rarity: 'epic', cards: 3 },
+      { key: 'endless_30', name: 'Thirty waves', blurb: 'Survive 30 waves of Endless.', metric: 'endless_best', goal: 30, gold: 200, gems: 8, rarity: 'rare', cards: 3 },
+      { key: 'daily_7', name: 'Map of the week', blurb: 'Win the Daily map seven times.', metric: 'daily_wins', goal: 7, gold: 150, gems: 6, rarity: 'rare', cards: 2 },
+      { key: 'weekly_boss', name: 'World-Eater slain', blurb: 'Win a week against the Weekly boss.', metric: 'weekly_wins', goal: 1, gold: 200, gems: 8, rarity: 'epic', cards: 1 },
+      { key: 'season_1', name: 'First season', blurb: 'See a season through to the end.', metric: 'seasons', goal: 1, gold: 100, gems: 5, rarity: 'common', cards: 8 },
+    ],
+
+    /** Lets game_season_check take a fake "now". Only ever true on a test database. */
+    allow_fake_time: false,
+  },
 };
 
 /* --------------------------------------------------------------- helpers -- */
@@ -407,4 +507,59 @@ export function campaignRules(b = BALANCE) {
 export function campaignRulesMatch(server, local = campaignRules()) {
   const stable = (o) => JSON.stringify(Object.keys(o ?? {}).sort().map((k) => [k, o[k]]));
   return stable(server) === stable(local);
+}
+
+/** Real life and the rivalry, as game_rivalry_rules stores them. */
+export function rivalryRules(b = BALANCE) {
+  return { version: b.rivalry.version, life: b.life, rivalry: b.rivalry };
+}
+
+/* Key order never matters (jsonb sorts keys its own way); array order does. */
+function deepStable(v) {
+  if (Array.isArray(v)) return `[${v.map(deepStable).join(',')}]`;
+  if (v && typeof v === 'object') return `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${deepStable(v[k])}`).join(',')}}`;
+  return JSON.stringify(v);
+}
+
+/**
+ * True when the server's rivalry rules are this app's. allow_fake_time is
+ * left out: a test database turns it on without the app being different.
+ */
+export function rivalryRulesMatch(server, local = rivalryRules()) {
+  if (!server) return false;
+  const strip = (o) => ({ ...o, rivalry: { ...o.rivalry, allow_fake_time: undefined } });
+  return deepStable(strip(server)) === deepStable(strip(local));
+}
+
+/* ---------------------------------------------------- leagues and trophies -- */
+
+/** The league a trophy count is in. */
+export function leagueOf(trophies = 0) {
+  const list = BALANCE.rivalry.leagues;
+  let found = list[0];
+  for (const l of list) if (trophies >= l.min) found = l;
+  return found;
+}
+
+/** The next league up and how far off it is, or null at the top. */
+export function nextLeague(trophies = 0) {
+  const next = BALANCE.rivalry.leagues.find((l) => l.min > trophies);
+  return next ? { ...next, need: next.min - trophies } : null;
+}
+
+/**
+ * What a raid would do to trophies: the server's rule, worked out ahead for
+ * the scout bar. The server decides the real numbers.
+ */
+export function trophyPreview(attacker = 0, defender = 0, stars = 3) {
+  const T = BALANCE.rivalry.trophies;
+  if (stars < 1) return { gain: -T.fail_loss, loss: -T.defend_gain };
+  const raw = Math.round(((defender - attacker) * T.per_100_above) / 100);
+  const bonus = Math.max(-T.bonus_cap, Math.min(T.bonus_cap, raw));
+  const gain = Math.max(T.min_gain, T.win[stars] + bonus);
+  return { gain, loss: Math.floor((gain * T.defender_loss_percent) / 100) };
+}
+
+export function achievementInfo(key) {
+  return BALANCE.rivalry.achievements.find((a) => a.key === key) ?? null;
 }

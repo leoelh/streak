@@ -14,11 +14,14 @@
  *
  * When the active profile's chat_enabled is false, or there are no other
  * profiles, the icon is hidden entirely.
+ *
+ * Only people write here. Game events (moves, raids, scores, chests) go to
+ * the bell (notifications.js), never into messages.
  */
 
-import { supabase, describeError } from './supabase.js?v=57';
-import { listProfiles } from './profiles.js?v=57';
-import { isOnline, presenceLabel } from './presence.js?v=57';
+import { supabase, describeError } from './supabase.js?v=58';
+import { listProfiles } from './profiles.js?v=58';
+import { isOnline, presenceLabel } from './presence.js?v=58';
 
 const POLL_MS = 15_000;
 const FIELDS  = 'id, sender_id, recipient_id, body, read_at, created_at';
@@ -320,6 +323,8 @@ export function initChat({ host, profile, toastFn, ui }) {
 
   function open() {
     if (!state.activeId) return;
+    // The bell's panel sits in the same place: one at a time.
+    document.dispatchEvent(new CustomEvent('streak:panel-open', { detail: 'chat' }));
     state.open = true;
     state.visible = document.visibilityState === 'visible';
     panel.hidden = false;
@@ -340,6 +345,9 @@ export function initChat({ host, profile, toastFn, ui }) {
   }, globalListeners);
   document.addEventListener('visibilitychange', () => {
     state.visible = document.visibilityState === 'visible';
+  }, globalListeners);
+  document.addEventListener('streak:panel-open', (e) => {
+    if (e.detail !== 'chat' && state.open) close();
   }, globalListeners);
 
   /* ---- clear whole conversation (owner profile only) ---- */
