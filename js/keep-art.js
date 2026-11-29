@@ -15,10 +15,10 @@
  * in keep-art-buildings.js, the landscape in keep-world.js.
  */
 
-import { characterInfo, RARITIES } from './keep-data.js?v=56';
+import { characterInfo, RARITIES } from './keep-data.js?v=57';
 import {
   TAU, rgba, mix, shade, rrect, circle, ellipse, paint, pathOf, line, blob, canvasScale,
-} from './keep-paint.js?v=56';
+} from './keep-paint.js?v=57';
 
 export { rgba, mix };
 export const TILE = 32;      // world pixels per tile, across
@@ -1218,6 +1218,7 @@ export function characterCanvas(key, px, P, { silhouette = false, className = ''
   if (className) canvas.className = className;
   canvas.setAttribute('aria-hidden', 'true');
   const c = canvas.getContext('2d');
+  if (!c) return canvas;   // no canvas to be had (a phone out of memory): an empty frame, not an error
   c.scale(dpr, dpr);
   paintPortrait(c, key, px, height, P, { silhouette, t });
   const info = characterInfo(key);

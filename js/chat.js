@@ -16,9 +16,9 @@
  * profiles, the icon is hidden entirely.
  */
 
-import { supabase, describeError } from './supabase.js?v=56';
-import { listProfiles } from './profiles.js?v=56';
-import { isOnline, presenceLabel } from './presence.js?v=56';
+import { supabase, describeError } from './supabase.js?v=57';
+import { listProfiles } from './profiles.js?v=57';
+import { isOnline, presenceLabel } from './presence.js?v=57';
 
 const POLL_MS = 15_000;
 const FIELDS  = 'id, sender_id, recipient_id, body, read_at, created_at';

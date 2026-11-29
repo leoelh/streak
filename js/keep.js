@@ -14,28 +14,29 @@
  * place this page talks to Supabase.
  */
 
-import { supabase, describeError } from './supabase.js?v=56';
-import { requireSession } from './auth.js?v=56';
-import { requireActiveProfile, listProfiles } from './profiles.js?v=56';
-import { el, clear, toast, setBusy, applyProfileTheme, emptyState, initials, skeletonList, fireConfetti } from './ui.js?v=56';
-import { announceWallet, COIN_SVG } from './gold.js?v=56';
-import { deviceTimezone } from './rewards.js?v=56';
+import './keep-debug.js?v=57';   // ?debug=1 only: the memory overlay; first, to see every canvas
+import { supabase, describeError } from './supabase.js?v=57';
+import { requireSession } from './auth.js?v=57';
+import { requireActiveProfile, listProfiles } from './profiles.js?v=57';
+import { el, clear, toast, setBusy, applyProfileTheme, emptyState, initials, skeletonList, fireConfetti } from './ui.js?v=57';
+import { announceWallet, COIN_SVG } from './gold.js?v=57';
+import { deviceTimezone } from './rewards.js?v=57';
 import {
   GAME_NAME, CHARACTERS, RARITIES, BUILDING_INFO, BUILDERS, MAX_CHARACTER_LEVEL, GRID,
   characterInfo, statsAt, levelNow, isBuilding, secondsLeft, formatDuration, gemsToFinish,
   mineStock, formatNumber,
-} from './keep-data.js?v=56';
-import { readKeepPalette, characterCanvas, paintPortrait } from './keep-art.js?v=56';
-import { buildingIcon } from './keep-art-buildings.js?v=56';
-import { createBaseScene } from './keep-scene.js?v=56';
-import { BALANCE, buildingAt, troopAt, rulesMatch, DEFENSES, campaignRulesMatch } from './keep-balance.js?v=56';
-import { openRaid, shortName } from './keep-battle.js?v=56';
-import { openCampaign, mapThumbnail } from './keep-campaign.js?v=56';
-import { openWorldMap } from './keep-worldmap.js?v=56';
-import { WORLDS, levelSpec, dailySpec, endlessSpec, weeklySpec, fromIndex, indexOf } from './keep-levels.js?v=56';
-import { heroStats, heroLevelFor } from './keep-td.js?v=56';
-import { keepSound } from './keep-sound.js?v=56';
-import { releaseCanvases, graphics, setGraphics } from './keep-paint.js?v=56';
+} from './keep-data.js?v=57';
+import { readKeepPalette, characterCanvas, paintPortrait } from './keep-art.js?v=57';
+import { buildingIcon } from './keep-art-buildings.js?v=57';
+import { createBaseScene } from './keep-scene.js?v=57';
+import { BALANCE, buildingAt, troopAt, rulesMatch, DEFENSES, campaignRulesMatch } from './keep-balance.js?v=57';
+import { openRaid, shortName } from './keep-battle.js?v=57';
+import { openCampaign, mapThumbnail } from './keep-campaign.js?v=57';
+import { openWorldMap } from './keep-worldmap.js?v=57';
+import { WORLDS, levelSpec, dailySpec, endlessSpec, weeklySpec, fromIndex, indexOf } from './keep-levels.js?v=57';
+import { heroStats, heroLevelFor } from './keep-td.js?v=57';
+import { keepSound } from './keep-sound.js?v=57';
+import { releaseCanvases, graphics, setGraphics } from './keep-paint.js?v=57';
 
 const NOT_SET_UP = new Set(['PGRST202', '42883', '42P01', 'PGRST205']);
 
@@ -1498,7 +1499,47 @@ function renderCampaignSheet() {
 
 let worldMap = null;
 
+/*
+ * Coming back after iOS reloads the page. Two notes in sessionStorage (it
+ * survives the reload; the server stays the source of truth):
+ *   PLACE_KEY    'campaign' while the world map or a battle is open, so a
+ *                reload lands back on the map, not on the keep
+ *   PENDING_KEY  a battle's result from just before it's sent until the
+ *                server has answered, so a save cut off by a reload is sent
+ *                again on the next load (the server refuses a second one:
+ *                "That battle is already over")
+ */
+const PLACE_KEY = 'streak.keep.place';
+const PENDING_KEY = 'streak.keep.pendingFinish';
+function remember(key, value) {
+  try {
+    if (value === null) sessionStorage.removeItem(key);
+    else sessionStorage.setItem(key, typeof value === 'string' ? value : JSON.stringify(value));
+  } catch { /* private mode: no resuming, nothing else lost */ }
+}
+function recall(key) {
+  try { return sessionStorage.getItem(key); } catch { return null; }
+}
+
+/** A save the last page load didn't see through: send it now. */
+async function resendPendingFinish() {
+  let pending = null;
+  try { pending = JSON.parse(recall(PENDING_KEY) ?? 'null'); } catch { pending = null; }
+  if (!pending || pending.profile !== state.profile.id) return;
+  try {
+    const saved = await call('game_campaign_finish', { p_profile: pending.profile, p_run: pending.run, p_result: pending.result }, 'Couldn’t save your last battle.', T);
+    remember(PENDING_KEY, null);
+    applyCampaignResult(pending.mode, pending.at, saved);
+    toast('Your last battle was saved.', { type: 'success' });
+  } catch (error) {
+    // Refused (P0001), usually "That battle is already over" because it was
+    // saved before the reload: nothing to resend. Otherwise keep it for the next load.
+    if (error.code === 'P0001') remember(PENDING_KEY, null);
+  }
+}
+
 function openMap() {
+  remember(PLACE_KEY, 'campaign');
   closeSheet();
   scene.suspend(true);
   refs.keep.inert = true;
@@ -1509,9 +1550,16 @@ function openMap() {
     play: (world, level, mode) => startCampaign(mode, { world, level }, null),
     onClose: () => {
       worldMap = null;
-      if (!state.battleOpen) { refs.keep.inert = false; scene.suspend(false); }
+      if (!state.battleOpen) { refs.keep.inert = false; scene.suspend(false); remember(PLACE_KEY, 'keep'); }
     },
   });
+}
+
+async function resumeCampaign() {
+  await resendPendingFinish();
+  await loadCampaign();
+  if (state.campaign.error || state.campaign.missing || worldMap || state.battleOpen) return;
+  openMap();
 }
 
 async function prestige(button) {
@@ -1543,6 +1591,7 @@ function showCampaignHome() {
   } else {
     refs.keep.inert = false;
     scene.suspend(false);
+    remember(PLACE_KEY, 'keep');
     if (state.sheet) renderSheet();
   }
   renderHud();
@@ -1614,6 +1663,7 @@ async function startCampaign(mode, at, button) {
         : mode === 'weekly' ? weeklySpec(run.week)
           : levelSpec(at.world, at.level, { tier: run.tier, mode });
     state.battleOpen = true;
+    remember(PLACE_KEY, 'campaign');
     scene.suspend(true);
     refs.keep.inert = true;
     worldMap?.hide(true);
@@ -1627,7 +1677,19 @@ async function startCampaign(mode, at, button) {
       // The save outlives the battle screen: leaving before it lands still
       // gets the gold, the XP and the stars applied when it does.
       finish: async (result) => {
-        const saved = await call('game_campaign_finish', { p_profile: state.profile.id, p_run: run.run, p_result: result }, 'Couldn’t save the result.');
+        // Written down first: if iOS reloads the page mid-save, the next load sends it again.
+        remember(PENDING_KEY, { profile: state.profile.id, run: run.run, result, mode, at });
+        let saved;
+        try {
+          saved = await call('game_campaign_finish', { p_profile: state.profile.id, p_run: run.run, p_result: result }, 'Couldn’t save the result.');
+        } catch (error) {
+          // The server said no (P0001: one of our functions refused it): nothing
+          // to resend. Anything else (no network, a timeout) and it may never
+          // have arrived: keep the note, and the next load sends it again.
+          if (error.code === 'P0001') remember(PENDING_KEY, null);
+          throw error;
+        }
+        remember(PENDING_KEY, null);
         try { applyCampaignResult(mode, at, saved); } catch (error) { console.error('Kindlekeep: applying a campaign result', error); }
         return saved;
       },
@@ -1821,7 +1883,13 @@ export async function initKeepPage() {
   });
 
   refreshRaids({ announce: true });
-  loadCampaign({ boot: true });
+  if (recall(PLACE_KEY) === 'campaign') {
+    // iOS reloaded the page in the campaign: back to the world map, with
+    // any save that was cut off sent first.
+    resumeCampaign();
+  } else {
+    loadCampaign({ boot: true }).then(resendPendingFinish);
+  }
 
   // First visit: open the Build list so there's an obvious first move.
   if (state.buildings.length === 1) {

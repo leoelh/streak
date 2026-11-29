@@ -10,25 +10,26 @@
  * (keep.js) through `finish`; nothing here decides gold.
  */
 
-import { el, clear, prefersReducedMotion, fireConfetti, toast } from './ui.js?v=56';
-import { COIN_SVG } from './gold.js?v=56';
-import { BALANCE } from './keep-balance.js?v=56';
-import { createBattle, towerStats, heroStats, heroLevelFor } from './keep-td.js?v=56';
-import { prepareLevelMap, MAP_W, MAP_H } from './keep-maps.js?v=56';
-import { drawCharacter, characterCanvas, readKeepPalette, rgba, worldSkin, ENEMY_ART } from './keep-art.js?v=56';
-import { biome } from './keep-campaign-art.js?v=56';
-import { drawTowerArt } from './keep-art-buildings.js?v=56';
-import { drawTree } from './keep-world.js?v=56';
+import { el, clear, prefersReducedMotion, fireConfetti, toast } from './ui.js?v=57';
+import { COIN_SVG } from './gold.js?v=57';
+import { BALANCE } from './keep-balance.js?v=57';
+import { createBattle, towerStats, heroStats, heroLevelFor } from './keep-td.js?v=57';
+import { prepareLevelMap, MAP_W, MAP_H } from './keep-maps.js?v=57';
+import { drawCharacter, characterCanvas, readKeepPalette, rgba, worldSkin, ENEMY_ART } from './keep-art.js?v=57';
+import { biome } from './keep-campaign-art.js?v=57';
+import { drawTowerArt } from './keep-art-buildings.js?v=57';
+import { drawTree } from './keep-world.js?v=57';
 import {
   beginFrame, bucketFor, clearSprites, blob, gameText,
   canvasScale, fitScale, releaseCanvases, graphics, setGraphics, lowerGraphicsForNow,
-} from './keep-paint.js?v=56';
+  stampMarker, canvasAlive, takeCanvas, giveBack,
+} from './keep-paint.js?v=57';
 import {
   paintMapGround, drawRiverShimmer, drawCrackGlow, drawEntrance, bridgeSpots, drawBridge,
   drawProjectile, drawEffect, drawRange, drawHealth, drawStatus,
-} from './keep-campaign-art.js?v=56';
-import { keepSound } from './keep-sound.js?v=56';
-import { characterInfo } from './keep-data.js?v=56';
+} from './keep-campaign-art.js?v=57';
+import { keepSound } from './keep-sound.js?v=57';
+import { characterInfo } from './keep-data.js?v=57';
 
 const C = BALANCE.campaign;
 const TOWER_ART = { archer: ['archer', [1, 3, 5]], cannon: ['cannon', [1, 3, 5]], mage: ['magetower', [1, 2, 3]], barracks: ['barracks', [1, 2, 3]] };
@@ -57,6 +58,7 @@ export function mapThumbnail(spec, w, h, P) {
   canvas.style.height = `${h}px`;
   canvas.setAttribute('aria-hidden', 'true');
   const c = canvas.getContext('2d');
+  if (!c) return canvas;   // no canvas to be had: an empty thumbnail, not an error
   // Show the map's middle, cropped to the card's shape.
   const s = Math.max(w / MAP_W, h / (MAP_H * 0.55));
   const oy = (h - MAP_H * s) / 2;
@@ -64,7 +66,7 @@ export function mapThumbnail(spec, w, h, P) {
   const area = { left: -40, top: -oy / s, right: MAP_W + 40, bottom: (h - oy) / s };
   paintMapGround(c, P, map, area);
   for (const b of bridgeSpots(map)) drawBridge(c, P, b);
-  for (const tr of map.trees) drawTree(c, P, tr, 0.4, bucketFor(s * dpr), true);
+  for (const tr of map.trees) drawTree(c, P, tr, 0.4, null, true);   // painted once: no sprites
   return canvas;
 }
 
@@ -79,6 +81,7 @@ export function mapThumbnail(spec, w, h, P) {
  *   onClose(result|null, { replay })    back to the keep (or straight into a replay)
  */
 export function openCampaign(opts) {
+  dispatchEvent(new CustomEvent('kindlekeep:level'));   // counted by the ?debug=1 overlay
   const P0 = readKeepPalette();
   let P = P0;
   const spec = opts.spec;
@@ -186,22 +189,55 @@ export function openCampaign(opts) {
     paintGround();
     placeSpots();
     if (menuSpot !== null) openMenu(menuSpot);
-    if (stopped && !released) draw(clock);   // the loop has stopped: show the new size once
+    // Resizing a canvas empties it: draw again now, so no frame shows it blank.
+    if (!released) draw(clock);
   }
   const area = () => ({ left: -view.ox / view.s - 4, top: -view.oy / view.s - 4, right: (view.w - view.ox) / view.s + 4, bottom: (view.h - view.oy) / view.s + 4 });
+  /**
+   * The ground never moves, so it's a layer: painted once per level (never
+   * shared with another level), at most 1.5 device pixels per CSS pixel,
+   * and stretched onto the screen canvas. It carries a marker row
+   * (keep-paint.js): if iOS gives it no pixels, or takes them back later,
+   * the ground is painted straight onto the screen until a layer can be
+   * made again. The road never silently goes blank.
+   */
+  let groundDirect = false;    // no layer right now: paint the ground every frame
+  let groundRetryAt = 0;       // battle clock time to try a layer again
   function paintGround() {
+    if (released) return;
     // Give the old one's memory back at once; a phone has little to spare.
-    if (ground) { ground.width = 0; ground.height = 0; }
-    // The ground never moves, so it's a layer: painted once, at most 1.5
-    // device pixels per CSS pixel, and stretched onto the screen canvas.
+    if (ground) { giveBack(ground); ground = null; }
     const gk = fitScale(view.w, view.h, canvasScale('layer'));
-    ground = document.createElement('canvas');
-    ground.width = Math.round(view.w * gk);
-    ground.height = Math.round(view.h * gk);
-    const g = ground.getContext('2d');
-    g.setTransform(view.s * gk, 0, 0, view.s * gk, view.ox * gk, view.oy * gk);
-    paintMapGround(g, P, map, area());
+    const layer = takeCanvas(Math.round(view.w * gk), Math.round(view.h * gk) + 1);   // + the marker row
+    const g = layer.getContext('2d');
+    if (g) {
+      g.setTransform(view.s * gk, 0, 0, view.s * gk, view.ox * gk, view.oy * gk);
+      paintMapGround(g, P, map, area());
+      stampMarker(layer);
+    }
+    if (g && canvasAlive(layer)) {
+      ground = layer;
+      groundDirect = false;
+    } else {
+      giveBack(layer);
+      groundDirect = true;
+      groundRetryAt = clock + 2;
+      groundFailures += 1;
+    }
   }
+  let groundFailures = 0;
+  // Every half second or so, make sure the layer still holds its pixels.
+  let groundCheck = 0;
+  function keepGroundAlive() {
+    groundCheck += 1;
+    if (groundDirect) {
+      if (clock >= groundRetryAt) paintGround();
+      return;
+    }
+    if (groundCheck % 30 === 0 && ground && !canvasAlive(ground)) { groundFailures += 1; paintGround(); }
+  }
+  const onCanvasLost = () => paintGround();
+  addEventListener('kindlekeep:canvas-lost', onCanvasLost);
   const toScreen = (x, y) => ({ x: view.ox + x * view.s, y: view.oy + y * view.s });
   const toWorld = (x, y) => ({ x: (x - view.ox) / view.s, y: (y - view.oy) / view.s });
 
@@ -434,7 +470,8 @@ export function openCampaign(opts) {
     window.__campDebug = {
       battle,
       state: S,
-      counts: () => ({ enemies: S.enemies.length, projectiles: S.projectiles.length, soldiers: S.soldiers.length, towers: S.towers.size, effects: effects.length }),
+      layers: () => ({ ground, canvas }),
+      counts: () => ({ enemies: S.enemies.length, projectiles: S.projectiles.length, soldiers: S.soldiers.length, towers: S.towers.size, effects: effects.length, ground: groundDirect ? 'direct' : ground ? 'layer' : 'none', groundFailures }),
     };
   }
 
@@ -822,7 +859,16 @@ export function openCampaign(opts) {
       sx = (Math.random() - 0.5) * shake;
       sy = (Math.random() - 0.5) * shake;
     }
-    if (ground?.width) c.drawImage(ground, sx * view.dpr, sy * view.dpr, canvas.width, canvas.height);
+    keepGroundAlive();
+    if (ground?.width) {
+      // The layer, without its marker row.
+      c.drawImage(ground, 0, 0, ground.width, ground.height - 1, sx * view.dpr, sy * view.dpr, canvas.width, canvas.height);
+    } else {
+      // No layer to be had: paint the ground straight on, every frame.
+      c.setTransform(view.s * view.dpr, 0, 0, view.s * view.dpr, (view.ox + sx) * view.dpr, (view.oy + sy) * view.dpr);
+      paintMapGround(c, P, map, area());
+      c.setTransform(1, 0, 0, 1, 0, 0);
+    }
     const k = view.s * view.dpr;
     c.setTransform(k, 0, 0, k, (view.ox + sx) * view.dpr, (view.oy + sy) * view.dpr);
     const bucket = bucketFor(k);
@@ -1065,7 +1111,8 @@ export function openCampaign(opts) {
       if (fpsWatch.lower) {
         // After the frame, never inside it: the change resizes the canvases.
         fpsWatch.lower = false;
-        if (lowerGraphicsForNow()) say('Graphics lowered to keep the battle smooth. You can switch them back in the pause menu.');
+        // Once a level at most: after this the watch is off (Low is on).
+        if (lowerGraphicsForNow()) toast('Graphics lowered to keep it smooth. Switch them back in the pause menu.', { type: 'info', duration: 3500 });
       }
     } catch (error) {
       crash(error);
@@ -1297,7 +1344,7 @@ export function openCampaign(opts) {
     closeMenu();
     root.classList.add('is-released');
     releaseCanvases(canvas);
-    if (ground) { releaseCanvases(ground); ground = null; }
+    if (ground) { giveBack(ground); ground = null; }
     effects.length = 0;
     queued.length = 0;
     pool.length = 0;
@@ -1364,6 +1411,7 @@ export function openCampaign(opts) {
     releaseLevel();
     removeEventListener('pagehide', onPageHide);
     removeEventListener('kindlekeep:graphics', onGraphics);
+    removeEventListener('kindlekeep:canvas-lost', onCanvasLost);
     observer.disconnect();
     themeObserver.disconnect();
     releaseCanvases(root);   // the hero's portrait in the bar, and anything else

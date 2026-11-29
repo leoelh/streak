@@ -11,14 +11,14 @@
  * Heroic and Iron.
  */
 
-import { el, clear } from './ui.js?v=56';
-import { BALANCE } from './keep-balance.js?v=56';
-import { WORLDS, LEVELS_PER_WORLD, levelSpec, isBossLevel } from './keep-levels.js?v=56';
-import { readKeepPalette, rgba } from './keep-art.js?v=56';
-import { biome } from './keep-campaign-art.js?v=56';
-import { drawTree } from './keep-world.js?v=56';
-import { blob, texture, seeded, hash2, bucketFor, gameText, canvasScale, fitScale, releaseCanvases } from './keep-paint.js?v=56';
-import { keepSound } from './keep-sound.js?v=56';
+import { el, clear } from './ui.js?v=57';
+import { BALANCE } from './keep-balance.js?v=57';
+import { WORLDS, LEVELS_PER_WORLD, levelSpec, isBossLevel } from './keep-levels.js?v=57';
+import { readKeepPalette, rgba } from './keep-art.js?v=57';
+import { biome } from './keep-campaign-art.js?v=57';
+import { drawTree } from './keep-world.js?v=57';
+import { blob, texture, seeded, hash2, bucketFor, gameText, canvasScale, fitScale, releaseCanvases } from './keep-paint.js?v=57';
+import { keepSound } from './keep-sound.js?v=57';
 
 const C = BALANCE.campaign;
 const R = C.rewards;
@@ -45,6 +45,7 @@ function paintSection(canvas, world, w, P) {
   canvas.width = Math.round(w * dpr);
   canvas.height = Math.round(h * dpr);
   const c = canvas.getContext('2d');
+  if (!c) return;   // no canvas to be had: the nodes still show, over the page colour
   c.setTransform(dpr, 0, 0, dpr, 0, 0);
   const info = WORLDS[world - 1];
   const B = biome(P, info.biome);
@@ -93,7 +94,7 @@ function paintSection(canvas, world, w, P) {
     trees.push({ x, y, kind: kinds[Math.floor(rnd() * kinds.length)], size: 0.8 + rnd() * 0.5, phase: 0, variant: Math.floor(rnd() * 3) });
   }
   trees.sort((a, b) => a.y - b.y);
-  for (const tr of trees) drawTree(c, P, tr, 0, bucketFor(dpr), true);
+  for (const tr of trees) drawTree(c, P, tr, 0, null, true);   // painted once: no sprites
 
   // the world's title band
   const g = c.createLinearGradient(0, 0, 0, HEAD);

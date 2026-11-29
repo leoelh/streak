@@ -200,11 +200,25 @@ export function brushTile(kind, P) {
 }
 
 /** Overlays a brush texture on the current path (clipped to it). */
+// One pattern per texture and scale, made once: WebKit gives every
+// CanvasPattern its own native copy of the tile, which its garbage collector
+// can't see, so a pattern per fill piled up memory on iPhones.
+const patternCache = new Map();
+function patternFor(c, kind, P, scale) {
+  const key = `${kind}:${P.outline.join(',')}:${scale}`;
+  let pattern = patternCache.get(key);
+  if (!pattern) {
+    pattern = c.createPattern(brushTile(kind, P), 'repeat');
+    if (!pattern) return null;
+    if (pattern.setTransform && typeof DOMMatrix !== 'undefined') pattern.setTransform(new DOMMatrix([scale, 0, 0, scale, 0, 0]));
+    patternCache.set(key, pattern);
+  }
+  return pattern;
+}
+
 export function texture(c, kind, P, alpha = 1, scale = 0.5) {
-  const tile = brushTile(kind, P);
-  const pattern = c.createPattern(tile, 'repeat');
+  const pattern = patternFor(c, kind, P, scale);
   if (!pattern) return;
-  if (pattern.setTransform && typeof DOMMatrix !== 'undefined') pattern.setTransform(new DOMMatrix([scale, 0, 0, scale, 0, 0]));
   c.save();
   c.clip();
   c.globalAlpha *= alpha;
@@ -280,7 +294,7 @@ export function graphics() { return gfxLoweredNow ? 'low' : gfxChoice; }
 export function graphicsChoice() { return gfxChoice; }
 
 function graphicsChanged() {
-  if (totalPixels > maxPixels()) evict(true);
+  if (totalPixels > maxPixels()) evict();
   if (typeof dispatchEvent === 'function') dispatchEvent(new CustomEvent('kindlekeep:graphics', { detail: graphics() }));
 }
 
@@ -312,6 +326,32 @@ export function fitScale(w, h, scale, max = MAX_CANVAS_PIXELS) {
   return px > max ? scale * Math.sqrt(max / px) : scale;
 }
 
+/*
+ * A pool of spare canvases, all zeroed (no pixels). Sprites and layers come
+ * from it and go back to it, so a level, or a trip to the world map, reuses
+ * canvases instead of leaving hundreds behind for the garbage collector:
+ * WebKit frees a canvas element and its context only when that runs, and it
+ * doesn't feel their weight.
+ */
+const canvasPool = [];
+const POOL_MAX = 200;
+
+/** A canvas of w × h device pixels, from the pool if one is spare. */
+export function takeCanvas(w, h) {
+  const canvas = canvasPool.pop() ?? document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  return canvas;
+}
+
+/** Zeroes a canvas and keeps it for the next takeCanvas. Never use it after. */
+export function giveBack(canvas) {
+  if (!canvas) return;
+  canvas.width = 0;
+  canvas.height = 0;
+  if (canvasPool.length < POOL_MAX && !canvas.isConnected) canvasPool.push(canvas);
+}
+
 /** Gives back the memory of every canvas inside `root` (or `root` itself). Call before dropping them. */
 export function releaseCanvases(root) {
   if (!root) return;
@@ -335,6 +375,72 @@ export function bucketFor(scale) {
 export function beginFrame(ms = 6) {
   frameNo += 1;
   budgetEnd = performance.now() + ms;
+  if (frameNo % CHECK_EVERY === 0) checkOneSprite();
+}
+
+/* ------------------------------------------------- canvases that go blank --
+ * iOS can hand back a canvas that holds nothing: when the page is near its
+ * memory limit, a new canvas gets no pixels (and draws nothing, silently),
+ * and an offscreen canvas's pixels can be purged while it sits in a cache.
+ * Both looked like "the map vanished": the road, the castle, the towers and
+ * the trees are cached; heroes and soldiers are drawn fresh and stayed.
+ *
+ * So every cached canvas carries a MARKER: one extra row at the bottom, never
+ * drawn on screen, with an opaque pixel in it. A canvas whose marker reads
+ * back empty has lost its pixels:
+ *   - checked once when it's made: a canvas that couldn't be made is drawn
+ *     directly every frame instead (slower, never blank);
+ *   - re-checked on a sprite in use every CHECK_EVERY frames: a purge drops
+ *     the whole cache (it all repaints from the drawings) and tells the
+ *     layers ('kindlekeep:canvas-lost') to repaint theirs.
+ */
+const CHECK_EVERY = 20;
+const health = { made: 0, failed: 0, lost: 0 };
+
+/** Paints the marker into the extra row under a cached canvas's picture. */
+export function stampMarker(canvas) {
+  const c = canvas.getContext('2d');
+  if (!c) return;
+  c.save();
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  c.globalAlpha = 1;
+  // Plain source-over: the row starts empty. Never 'copy': in WebKit it is
+  // unbounded and wipes the whole canvas outside the rectangle.
+  c.globalCompositeOperation = 'source-over';
+  c.fillStyle = 'rgba(0,0,0,1)';   // never on screen: the row is cut off when drawn
+  c.fillRect(0, canvas.height - 1, 1, 1);
+  c.restore();
+}
+
+/** True if a cached canvas still holds its pixels (its marker reads back opaque). */
+export function canvasAlive(canvas) {
+  if (!canvas || !canvas.width || !canvas.height) return false;
+  try {
+    const c = canvas.getContext('2d');
+    return Boolean(c) && c.getImageData(0, canvas.height - 1, 1, 1).data[3] === 255;
+  } catch {
+    return false;
+  }
+}
+
+let checkQueue = [];
+function checkOneSprite() {
+  if (!checkQueue.length) {
+    // Recently drawn ones only: what's on screen is what must not be blank.
+    for (const byBucket of sprites.values()) for (const e of byBucket.values()) if (e.canvas && e.used >= frameNo - 2) checkQueue.push(e);
+    if (!checkQueue.length) return;
+  }
+  const e = checkQueue.pop();
+  if (!e.canvas || !e.canvas.width) return;   // released meanwhile
+  if (!canvasAlive(e.canvas)) canvasesLost();
+}
+
+/** The pixels behind the caches were purged: drop them all, so they repaint. */
+export function canvasesLost() {
+  health.lost += 1;
+  checkQueue = [];
+  clearSprites();
+  if (typeof dispatchEvent === 'function') dispatchEvent(new CustomEvent('kindlekeep:canvas-lost'));
 }
 
 /**
@@ -349,6 +455,15 @@ export function sprite(key, bucket, bounds, draw) {
     sprites.set(key, byBucket);
   }
   let entry = byBucket.get(bucket);
+  if (entry && !entry.canvas && performance.now() >= entry.retryAt) {
+    // It couldn't be made before: forget it and try again now.
+    byBucket.delete(bucket);
+    entry = null;
+  } else if (entry && entry.canvas && !entry.canvas.width) {
+    // Released somewhere while still listed: never hand back a blank one.
+    byBucket.delete(bucket);
+    entry = null;
+  }
   if (!entry) {
     if (byBucket.size && performance.now() > budgetEnd) {
       // Out of time this frame: the closest version already made will do.
@@ -362,23 +477,37 @@ export function sprite(key, bucket, bounds, draw) {
     entry = render(bounds, bucket, draw);
     entry.bucket = bucket;
     byBucket.set(bucket, entry);
-    totalPixels += entry.canvas.width * entry.canvas.height;
+    if (entry.canvas) totalPixels += entry.canvas.width * entry.canvas.height;
     if (totalPixels > maxPixels()) evict();
   }
   entry.used = frameNo;
+  if (!entry.canvas) entry.direct = draw;   // this frame's drawing, never an old frame's
   return entry;
 }
 
 function render(bounds, bucket, draw) {
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.max(1, Math.ceil(bounds.w * bucket));
-  canvas.height = Math.max(1, Math.ceil(bounds.h * bucket));
+  const pw = Math.max(1, Math.ceil(bounds.w * bucket));
+  const ph = Math.max(1, Math.ceil(bounds.h * bucket));
+  const canvas = takeCanvas(pw, ph + 1);   // + the marker row
   const c = canvas.getContext('2d');
-  c.scale(bucket, bucket);
-  c.translate(-bounds.x, -bounds.y);
-  draw(c);
-  return { canvas, x: bounds.x, y: bounds.y, w: bounds.w, h: bounds.h, used: frameNo };
+  health.made += 1;
+  if (c) {
+    c.scale(bucket, bucket);
+    c.translate(-bounds.x, -bounds.y);
+    draw(c);
+    stampMarker(canvas);
+  }
+  if (!c || !canvasAlive(canvas)) {
+    // No pixels to be had right now: draw it directly instead, and try a
+    // canvas again in a little while (FAILED_RETRY_MS: time, not frames, so a
+    // slow phone, slower still while drawing directly, doesn't wait longer).
+    health.failed += 1;
+    giveBack(canvas);
+    return { canvas: null, direct: draw, x: bounds.x, y: bounds.y, w: bounds.w, h: bounds.h, used: frameNo, retryAt: performance.now() + FAILED_RETRY_MS };
+  }
+  return { canvas, pw, ph, x: bounds.x, y: bounds.y, w: bounds.w, h: bounds.h, used: frameNo };
 }
+const FAILED_RETRY_MS = 1500;
 
 function evict(all_ = false) {
   const all = [];
@@ -388,15 +517,26 @@ function evict(all_ = false) {
     if (totalPixels < maxPixels() * 0.7) break;
     if (!all_ && e.used >= frameNo - 1) continue;   // on screen right now
     sprites.get(key).delete(b);
+    if (!e.canvas) continue;
     totalPixels -= e.canvas.width * e.canvas.height;
-    e.canvas.width = 0;
-    e.canvas.height = 0;
+    giveBack(e.canvas);
+    e.canvas = null;
   }
 }
 
 export function drawSprite(c, entry, x, y) {
-  // A released (zeroed) canvas can't be drawn: drawImage throws on it.
-  if (entry && entry.canvas.width) c.drawImage(entry.canvas, x + entry.x, y + entry.y, entry.w, entry.h);
+  if (!entry) return;
+  if (entry.canvas && entry.canvas.width) {
+    // The picture only: the marker row under it stays off screen.
+    c.drawImage(entry.canvas, 0, 0, entry.pw, entry.ph, x + entry.x, y + entry.y, entry.w, entry.h);
+  } else if (entry.direct) {
+    // No canvas could be had: draw it straight on (slower, never blank).
+    c.save();
+    c.translate(x, y);
+    entry.direct(c);
+    c.restore();
+    entry.direct = null;
+  }
 }
 
 // Leaving the page (or parking it in the back-forward cache) gives the
@@ -406,6 +546,8 @@ if (typeof addEventListener === 'function') {
     clearSprites();
     for (const t of textureCache.values()) { t.width = 0; t.height = 0; }
     textureCache.clear();
+    patternCache.clear();
+    canvasPool.length = 0;
     softCache.clear();
   });
 }
@@ -416,7 +558,7 @@ export function spriteStats() {
   for (const byBucket of sprites.values()) count += byBucket.size;
   let texturePixels = 0;
   for (const t of textureCache.values()) texturePixels += t.width * t.height;
-  return { graphics: graphics(), sprites: count, spritePixels: totalPixels, textures: textureCache.size, texturePixels, softBlobs: softCache.size };
+  return { graphics: graphics(), pooled: canvasPool.length, made: health.made, failed: health.failed, lost: health.lost, sprites: count, spritePixels: totalPixels, textures: textureCache.size, texturePixels, softBlobs: softCache.size };
 }
 
 /** Forgets every sprite whose key starts with `prefix` (all of them by default). */
@@ -424,9 +566,10 @@ export function clearSprites(prefix = '') {
   for (const [key, byBucket] of sprites) {
     if (!key.startsWith(prefix)) continue;
     for (const e of byBucket.values()) {
+      if (!e.canvas) continue;
       totalPixels -= e.canvas.width * e.canvas.height;
-      e.canvas.width = 0;
-      e.canvas.height = 0;
+      giveBack(e.canvas);
+      e.canvas = null;
     }
     sprites.delete(key);
   }

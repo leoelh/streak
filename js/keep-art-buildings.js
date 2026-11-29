@@ -17,11 +17,11 @@
  * bigger and grander than the one before.
  */
 
-import { TILE, TILT, drawCharacter, coin } from './keep-art.js?v=56';
+import { TILE, TILT, drawCharacter, coin } from './keep-art.js?v=57';
 import {
   TAU, rgba, mix, shade, rrect, circle, ellipse, poly, pathOf, line, paint, litGrad, texture,
   blob, sprite, drawSprite, bucketFor, seeded, gameText, canvasScale,
-} from './keep-paint.js?v=56';
+} from './keep-paint.js?v=57';
 
 const LW = 1.4;   // outline width in world pixels
 
@@ -1093,6 +1093,7 @@ export function buildingIcon(type, def, px, P, level = 1) {
   canvas.style.height = `${px}px`;
   canvas.setAttribute('aria-hidden', 'true');
   const c = canvas.getContext('2d');
+  if (!c) return canvas;   // no canvas to be had: an empty icon, not an error
   const w = def.width * TILE;
   const d = def.height * TILE * TILT;
   const tall = heightOf(type, level) + 8;

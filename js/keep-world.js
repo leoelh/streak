@@ -18,11 +18,11 @@
  * Positions are in tiles (TILE across, TILE×TILT deep), like the buildings.
  */
 
-import { TILE, TILT, drawCharacter } from './keep-art.js?v=56';
+import { TILE, TILT, drawCharacter } from './keep-art.js?v=57';
 import {
   TAU, rgba, mix, shade, rrect, circle, ellipse, paint, texture, blob,
   sprite, drawSprite, seeded, hash2,
-} from './keep-paint.js?v=56';
+} from './keep-paint.js?v=57';
 
 const D = TILE * TILT;           // world pixels per tile, going down
 export const PLOT = 20;
@@ -410,8 +410,10 @@ export function drawGround(c, P, view, bucket, { grid = false } = {}) {
         g.translate(-x0, -y0);
         paintChunk(g, P, x0, y0);
       });
-      // A hair of overlap hides the seam between neighbouring chunks.
-      if (e && e.canvas.width) c.drawImage(e.canvas, x0 - 0.25, y0 - 0.25, CHUNK + 0.5, CHUNK + 0.5);
+      // A hair of overlap hides the seam between neighbouring chunks. The
+      // marker row under the picture stays off screen (keep-paint.js).
+      if (e?.canvas?.width) c.drawImage(e.canvas, 0, 0, e.pw, e.ph, x0 - 0.25, y0 - 0.25, CHUNK + 0.5, CHUNK + 0.5);
+      else drawSprite(c, e, x0, y0);   // no canvas could be had: painted straight on
     }
   }
   if (grid) {
@@ -653,6 +655,15 @@ export function treesInView(view, attack) {
 }
 
 export function drawTree(c, P, tr, t, bucket, still) {
+  // bucket null: a one-off painting (a world map section, a thumbnail) that
+  // is drawn once and kept, so a sprite per tree would only be churn.
+  if (bucket === null) {
+    c.save();
+    c.translate(tr.x, tr.y);
+    paintTree(c, P, tr.kind, tr.size, tr.variant);
+    c.restore();
+    return;
+  }
   const e = sprite(`tree:${P.id}:${tr.kind}:${tr.variant}:${tr.size.toFixed(2)}`, bucket, { x: -34 * tr.size, y: -62 * tr.size, w: 76 * tr.size, h: 76 * tr.size }, (g) => paintTree(g, P, tr.kind, tr.size, tr.variant));
   if (still) { drawSprite(c, e, tr.x, tr.y); return; }
   // Sway: lean the crown from the foot of the trunk.

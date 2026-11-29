@@ -96,6 +96,7 @@ One shared app, several **profiles**. A profile is a person (starts with two, mo
 │   ├── keep-campaign-art.js # Kindlekeep campaign drawings: biome ground, pads, projectiles, effects
 │   ├── keep-worldmap.js    # Kindlekeep world map: 100 level nodes on a scrolling painted road, the level sheet
 │   ├── keep-sound.js       # Kindlekeep sound effects, synthesised (off by default)
+│   ├── keep-debug.js       # Kindlekeep memory overlay (?debug=1 only): fps, canvases, MP, entities, levels, page loads
 │   ├── accounts.js
 │   ├── finances.js
 │   ├── trading.js
@@ -576,10 +577,29 @@ iOS WebKit kills a page that holds too much ("A problem repeatedly occurred on �
   - The draw list is a pool of reused entries, not a closure per thing per frame.
   - The sim's per-tick lists are pruned in place (`prune` in `keep-td.js`).
 - **No full-screen `backdrop-filter` over a game canvas** (it costs iOS another screen of GPU memory): the battle panel uses a solid scrim.
-- **No `getImageData` or `toDataURL`.**
+- **No `toDataURL`, and `getImageData` only for one marker pixel** (`canvasAlive`), never a map or a picture.
 - **Graphics: High / Low.**
   - The switch is in the Campaign hub and the battle's pause menu. It's a device preference (`localStorage 'streak.keep.graphics'`, like the sound), applied live through the `kindlekeep:graphics` event.
-  - Below 40 fps for 3 seconds in a row, a battle drops to Low for the rest of the visit and says so (`lowerGraphicsForNow`).
+  - **Low only ever reduces decoration**: resolution, the sprite budget, particles (smoke and debris off), glows and shadows. The road, build spots, towers, the castle, enemies, heroes, soldiers and the UI are always drawn.
+  - Below 40 fps for 3 seconds in a row, a battle drops to Low for the rest of the visit, once, with a toast (`lowerGraphicsForNow`). A resize empties a canvas, so `layout()` draws again at once: no frame is ever shown blank.
+- **Canvases can come back blank on iOS, so every cached one is checked.**
+  - Near the memory limit a new canvas gets no pixels (it silently draws nothing), and a cached one's pixels can be purged. That was "the map vanishes": the road, castle, towers and trees are cached; heroes and soldiers are drawn fresh.
+  - Every cached canvas carries a **marker**: one extra row at the bottom, cut off when drawn, with an opaque pixel (`stampMarker`, `canvasAlive` in `keep-paint.js`). Stamp it with plain `source-over`: **never `globalCompositeOperation = 'copy'`, which WebKit treats as unbounded and which wipes the whole canvas** (Chromium doesn't).
+  - A sprite whose canvas fails its marker when made is **drawn directly** instead (`entry.direct`) and retried after 1.5s. A sprite in use is re-checked every 20 frames; a lost one drops the whole cache (`canvasesLost`) and fires `kindlekeep:canvas-lost`.
+  - A battle's ground layer is checked when painted, every 30 frames, and on `kindlekeep:canvas-lost`. Without a layer, the ground is painted straight onto the screen each frame, and a layer is tried again every 2s. Each level paints its own layer; nothing cached is shared between levels.
+  - Canvas factories (`characterCanvas`, `buildingIcon`, `mapThumbnail`, world map sections) return an empty canvas, never an error, when no context can be had.
+- **Canvases are pooled, not churned.** Sprites and the battle's ground layer come from `takeCanvas` and go back through `giveBack` (zeroed, at most 200 spare). WebKit frees a canvas element and its context only when its garbage collector runs, and doesn't feel their weight.
+- **One-off paintings don't use the sprite cache.** World map sections and map thumbnails are painted once, so their trees are drawn directly (`drawTree(..., null)`): a sprite per tree was ~150 new canvases per map visit.
+- **Native objects are cached, not made per call.** One `CanvasPattern` per texture (`patternFor`): WebKit gives each pattern its own copy of the tile, invisible to the collector.
+- **Caches are bounded.** `prepareLevelMap` keeps the last 4 maps (it used to keep every level ever played); the sprite cache has its pixel budget; the pool has its cap.
+- **The memory overlay** (`js/keep-debug.js`, `?debug=1` only): fps, canvases with pixels / alive, total MP and the largest, sprites, canvases that failed or were lost, the ground's state, entities, particles, levels played and page loads this session (a jump in loads means iOS reloaded the page). `memorySnapshot()` and `canvasCensus()` are what the tests read.
+- **Coming back after iOS reloads the page** (`keep.js`, sessionStorage):
+  - `streak.keep.place` is `campaign` while the world map or a battle is open: a reload lands back on the world map, not the keep.
+  - `streak.keep.pendingFinish` holds a battle's result from just before it's sent until the server answers. The next load sends it again ("Your last battle was saved."); the server refuses a second one, so nothing pays twice.
+  - The results screen has already sent the save before it shows its buttons.
+- **Testing memory in WebKit** (the iPhone's engine; Playwright's WebKit runs on Windows):
+  - Never let Playwright hold an element: `waitForSelector`, `$`, locators' `dispatchEvent`, and a `waitForFunction` that returns an element all pin it, and its whole detached tree, until the page closes. In WebKit that fakes a leak, and after ~90 sheet renders it crashes the page.
+  - Click inside the page (`page.evaluate`) and wait on booleans.
 - **Measured, not guessed**, in Chromium at 390×844 and DPR 3 with a canvas probe (every canvas through WeakRefs, pixels held, ones dropped unzeroed, timers, listeners, heap after forced GC):
 
   | | before | after |
@@ -589,6 +609,8 @@ iOS WebKit kills a page that holds too much ("A problem repeatedly occurred on �
   | back on the map | 14–19M, plus 10 portraits dropped unzeroed per level | 3.6–7.1M, none dropped unzeroed |
 
   Twenty levels in a row and 30 Endless waves stay flat. Re-run the probe after any canvas change: memory must stay flat from level to level.
+
+  Then in **WebKit**, 10 levels in a row with every click in the page. After every level, back on the map, it's the same: 1.92 MP and 0 sprites on High, 0.95 MP on Low; 0 entities, 0 particles, nothing failed or lost. Canvas objects stay at about 90–110 (the pool plus what's on screen). During a battle it's 2.8–3.3 MP on High and 1.2–1.4 MP on Low.
 - **Sound** (`js/keep-sound.js`): synthesised, off by default, the same switch as the Games page.
 - **What it pays is the server's** (`sql/2026-11-kindlekeep-worlds.sql`): `game_campaign_open` (tier, today, week, the rules; settles finished Daily maps and Weekly bosses), `game_campaign_start(profile, mode, world, level, hero)` (unlocks in order per tier; heroic and iron need a win; Endless needs world 1; Daily and Weekly need 1-5; one Daily a day, 3 Weekly attempts), `game_campaign_finish(profile, run, result)` (result = stars, score, waves or damage), `game_campaign_prestige`. New stars pay once ever per tier (gold, and a card per star for one hero you have); replays pay a trickle, 5 a day; every win pays hero XP. Results are checked against the clock: a level won faster than `min_seconds_base + min_seconds_per_index × index`, Endless waves beyond time ÷ `seconds_per_wave`, Weekly damage beyond time × `max_dps`, a Daily score over the cap, all refused or cut. The whole campaign pays about 4,000 gold a tier.
 - **Balance**: every number is `BALANCE.campaign` in `keep-balance.js`: towers and specials, enemies and bosses, worlds, the generator's ramp, the modes, hero XP, abilities, spells, and `rewards`. `rewards` is MIRRORED in `game_campaign_rules`: a battle refuses to start if they differ (`campaignRulesMatch`), so change both and bump `rewards.version`. None of it touches the raid's `game_battle_rules` or `BALANCE.version`.

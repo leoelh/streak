@@ -7580,6 +7580,23 @@ button.game-chip:active { transform: scale(0.92); }
 }
 .camp-loot__item b { font-family: var(--font-game); font-weight: 400; font-size: 1.3rem; }
 .camp-loot__coin { width: 26px; height: 26px; display: grid; }
+/* ?debug=1: the memory overlay (js/keep-debug.js). Never in the way of a tap. */
+.keep-debug {
+  position: fixed;
+  left: max(6px, var(--safe-left));
+  top: calc(var(--safe-top) + 64px);
+  z-index: calc(var(--z-toast) + 1);
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--keep-outline) 82%, transparent);
+  color: var(--game-white);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 1.35;
+  white-space: pre;
+  pointer-events: none;
+}
 .camp-gfx {
   display: flex;
   align-items: center;

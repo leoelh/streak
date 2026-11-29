@@ -87,7 +87,10 @@ function seeded(seed) {
   return () => ((s = (s * 16807) % 2147483647) - 1) / 2147483646;
 }
 
+// The last few maps worked out, newest last. Bounded: one per level played
+// (and one per thumbnail) was a cache that only ever grew.
 const prepared = new Map();
+const PREPARED_MAX = 4;
 
 // What grows in each biome, and how thickly.
 const FLORA = {
@@ -111,7 +114,12 @@ function chooseTree(rnd, table) {
  */
 export function prepareLevelMap(spec) {
   const cacheKey = `${spec.mapKey}:${spec.spots}`;
-  if (prepared.has(cacheKey)) return prepared.get(cacheKey);
+  if (prepared.has(cacheKey)) {
+    const hit = prepared.get(cacheKey);
+    prepared.delete(cacheKey);   // move to the newest end
+    prepared.set(cacheKey, hit);
+    return hit;
+  }
   const paths = spec.roads.map(measured);
   const river = spec.river ? smooth(spec.river) : null;
   const samples = [];
@@ -213,5 +221,6 @@ export function prepareLevelMap(spec) {
     exitAt: paths.map((p) => p.length - 96),
   };
   prepared.set(cacheKey, out);
+  while (prepared.size > PREPARED_MAX) prepared.delete(prepared.keys().next().value);
   return out;
 }
