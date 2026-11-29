@@ -1,0 +1,1210 @@
+/**
+ * Kindlekeep's living village: the people, animals and weather round a keep.
+ *
+ * One `createVillage()` per scene. It owns a fixed pool of villagers, made
+ * once and reused (no objects per frame, no canvases at all: everything is
+ * drawn straight onto the scene's canvas with paths and the shared soft
+ * blobs). The scene asks it for depth-sorted items each frame (collect),
+ * and for the layers round them (drawGround, drawAir, drawLabels, drawSky).
+ *
+ * Villagers have jobs: miners push carts from the mines to a vault, builders
+ * climb the scaffolding of whatever is being upgraded, guards walk the
+ * walls, a smith hammers at a forge, a farmer hoes a field, kids play tag in
+ * the square, and the rest wander between buildings. They walk the plot's
+ * grid (a breadth-first search round buildings and walls), and the world
+ * changes what they do:
+ *   - a raid on the keep: the bell rings, flags turn red, everyone runs into
+ *     the town hall and the doors shut, guards take torches to the walls;
+ *     afterwards they come back out, then repair and sweep (a raid that got a
+ *     star) or cheer under confetti (the keep held)
+ *   - real time in Morocco: lamps at dusk, home at night, torches
+ *   - the owner's day: every habit done is a festival in the square; none
+ *     done yet is a sleepy, quieter keep; the streak raises a statue and
+ *     feeds a flame on the town hall
+ *   - weather every few hours (rain, snow in winter),
+ *     and decorations for the dates in BALANCE.village.events
+ *
+ * Every number is BALANCE.village. Graphics Low keeps fewer villagers (never
+ * under 4) and drops weather and most particles; the reactions to a raid
+ * always happen. Reduced motion holds everything still.
+ */
+
+import { TILE, TILT, drawCharacter } from './keep-art.js?v=59';
+import { footprint, heightOf } from './keep-art-buildings.js?v=59';
+import { rgba, mix, circle, ellipse, line, blob, rrect, paint, hash2, TAU } from './keep-paint.js?v=59';
+import { BALANCE } from './keep-balance.js?v=59';
+import { VILLAGER_LINES } from './keep-data.js?v=59';
+import { keepSound } from './keep-sound.js?v=59';
+
+const V = BALANCE.village;
+const D = TILE * TILT;
+const PLOT = 20;
+const M = 3;                     // the margin round the plot that villagers may use
+const N = PLOT + 2 * M;          // the pathing grid is N × N tiles, from -M to PLOT + M - 1
+const CELLS = N * N;
+const PATH_MAX = 200;
+
+const idx = (tx, ty) => (ty + M) * N + (tx + M);
+const txOf = (i) => (i % N) - M;
+const tyOf = (i) => Math.floor(i / N) - M;
+const inGrid = (tx, ty) => tx >= -M && ty >= -M && tx < PLOT + M && ty < PLOT + M;
+const cx = (tx) => (tx + 0.5) * TILE;
+const cy = (ty) => (ty + 0.5) * D;
+
+// Scratch for the searches, shared: a search runs to completion, synchronously.
+const prev = new Int16Array(CELLS);
+const seen = new Uint16Array(CELLS);
+const goal = new Uint16Array(CELLS);
+const queue = new Int16Array(CELLS);
+let stamp = 1;
+let goalStamp = 1;
+
+/* ------------------------------------------------------------ the clock -- */
+
+const zoneParts = (() => {
+  try {
+    const f = new Intl.DateTimeFormat('en-GB', { timeZone: V.timezone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+    return (d) => Object.fromEntries(f.formatToParts(d).filter((p) => p.type !== 'literal').map((p) => [p.type, Number(p.value)]));
+  } catch {
+    return (d) => ({ year: d.getFullYear(), month: d.getMonth() + 1, day: d.getDate(), hour: d.getHours(), minute: d.getMinutes() });
+  }
+})();
+
+/** The hour (0–24, with minutes) and date in Morocco right now. */
+export function villageClock(date = new Date()) {
+  const p = zoneParts(date);
+  const pad = (n) => String(n).padStart(2, '0');
+  return { hour: (p.hour % 24) + p.minute / 60, month: p.month - 1, iso: `${p.year}-${pad(p.month)}-${pad(p.day)}`, mmdd: `${pad(p.month)}-${pad(p.day)}` };
+}
+
+const params = typeof location === 'undefined' ? new URLSearchParams() : new URLSearchParams(location.search);
+
+/** The weather now: changes every slotHours, the same on every device. ?weather= previews one. */
+export function weatherAt(date = new Date()) {
+  const forced = params.get('weather');
+  if (forced) return { kind: forced };
+  const W = V.weather;
+  const slotMs = W.slotHours * 3600000;
+  const slot = Math.floor(date.getTime() / slotMs);
+  const month = villageClock(date).month;
+  const kindOf = (s) => {
+    const r = hash2(s, 77);
+    if (r >= W.rain) return 'clear';
+    return W.snowMonths.includes(month) && hash2(s, 78) < W.snow ? 'snow' : 'rain';
+  };
+  return { kind: kindOf(slot) };
+}
+
+/** Today's decoration, if any (?event= previews one). */
+export function eventAt(date = new Date()) {
+  const forced = params.get('event');
+  if (forced) return forced;
+  const { iso, mmdd } = villageClock(date);
+  if (V.anniversary && V.anniversary === mmdd) return 'anniversary';
+  return V.events.find((e) => iso >= e.from && iso <= e.to)?.key ?? null;
+}
+
+/* ------------------------------------------------------------- drawings -- */
+
+const CONFETTI = ['flower1', 'flower2', 'btnGold', 'btnBlue', 'leafLight', 'magic'];
+
+function drawCart(c, x, y, facing, full, P) {
+  const fx = x + facing * 11;
+  c.save();
+  c.translate(fx, y);
+  ellipse(c, 0, 1, 9, 2.6, rgba(P.outline, 0.22));
+  c.beginPath(); rrect(c, -7, -9, 14, 7, 2); paint(c, rgba(P.wood), P, 1.1);
+  line(c, -7, -6, 7, -6, rgba(P.woodDark), 0.8);
+  if (full) {
+    circle(c, -3, -10, 2.6, rgba(P.btnGold)); circle(c, 2, -11, 2.8, rgba(P.btnGold)); circle(c, 0, -9, 2.2, rgba(P.goldDeep ?? P.btnGold));
+  }
+  for (const wx of [-4.5, 4.5]) { circle(c, wx, -1.5, 2.6, rgba(P.outline)); circle(c, wx, -1.5, 1.6, rgba(P.woodDark)); }
+  line(c, -facing * 7, -7, -facing * 12, -10, rgba(P.woodDark), 1.4);
+  c.restore();
+}
+
+function drawTool(c, v, P, t) {
+  if (!v.item || v.item === 'cart') return;
+  const hx = v.x + v.facing * v.size * 0.3;
+  const hy = v.y - v.lift - v.size * 0.52;
+  const swing = v.anim === 'attack' ? Math.sin(v.phase * TAU) * 0.9 : 0;
+  c.save();
+  c.translate(hx, hy);
+  c.rotate(v.facing * (-0.5 + swing));
+  if (v.item === 'hammer') {
+    line(c, 0, 0, 0, -8, rgba(P.woodDark), 1.6);
+    c.beginPath(); rrect(c, -3, -11, 6, 3.4, 1); paint(c, rgba(P.stone), P, 0.9);
+  } else if (v.item === 'broom') {
+    line(c, 0, 2, 0, -11, rgba(P.wood), 1.4);
+    c.beginPath(); c.moveTo(-3, 2); c.lineTo(3, 2); c.lineTo(4, 7); c.lineTo(-4, 7); c.closePath(); paint(c, rgba(P.flower2), P, 0.7);
+  } else if (v.item === 'hoe') {
+    line(c, 0, 4, 0, -12, rgba(P.wood), 1.4);
+    line(c, 0, -12, 4, -10, rgba(P.stone), 2);
+  } else if (v.item === 'torch') {
+    line(c, 0, 2, 0, -9, rgba(P.woodDark), 1.8);
+    const f = 1 + Math.sin(t * 17 + v.i) * 0.12;
+    blob(c, 0, -12, 6 * f, 7 * f, P.fire, 0.8);
+    blob(c, 0, -11.5, 3 * f, 3.6 * f, P.fireCore, 0.95);
+  } else if (v.item === 'heart') {
+    c.rotate(-v.facing * (-0.5 + swing));
+    heart(c, 0, -14 - Math.abs(Math.sin(t * 4)) * 2, 4.2, rgba(P.flower2), P);
+  }
+  c.restore();
+}
+
+function heart(c, x, y, r, fill, P) {
+  c.beginPath();
+  c.moveTo(x, y + r);
+  c.bezierCurveTo(x - r * 1.6, y - r * 0.2, x - r * 0.6, y - r * 1.4, x, y - r * 0.5);
+  c.bezierCurveTo(x + r * 0.6, y - r * 1.4, x + r * 1.6, y - r * 0.2, x, y + r);
+  c.closePath();
+  paint(c, fill, P, 0.9);
+}
+
+function drawCottage(c, p, P, lit, t) {
+  const { x, y } = p;   // foot, front middle
+  ellipse(c, x + 3, y + 1, 26, 6, rgba(P.outline, 0.2));
+  c.beginPath(); rrect(c, x - 22, y - 22, 44, 22, 2); paint(c, rgba(p.variant ? P.stoneLight : P.woodLight), P, 1.3);
+  c.beginPath(); c.moveTo(x - 27, y - 20); c.lineTo(x, y - 40); c.lineTo(x + 27, y - 20); c.closePath();
+  paint(c, rgba(p.variant ? P.roofAlt : P.roof), P, 1.3);
+  c.beginPath(); rrect(c, x + 10, y - 44, 6, 12, 1); paint(c, rgba(P.stone), P, 1);
+  c.beginPath(); rrect(c, x - 5, y - 13, 10, 13, 4); paint(c, rgba(P.woodDark), P, 1);
+  c.beginPath(); rrect(c, x - 18, y - 16, 8, 7, 1.5); paint(c, rgba(lit ? P.fireCore : mix(P.waterLight, P.white, 0.3)), P, 0.9);
+  c.beginPath(); rrect(c, x + 10, y - 16, 8, 7, 1.5); paint(c, rgba(lit ? P.fireCore : mix(P.waterLight, P.white, 0.3)), P, 0.9);
+}
+
+function drawForge(c, p, P, t, hot) {
+  const { x, y } = p;
+  ellipse(c, x + 2, y + 1, 15, 4, rgba(P.outline, 0.22));
+  c.beginPath(); rrect(c, x - 13, y - 14, 18, 14, 3); paint(c, rgba(P.stoneDark), P, 1.2);
+  const glow = 0.7 + Math.sin(t * 5) * 0.15 + hot * 0.3;
+  c.beginPath(); rrect(c, x - 10, y - 13, 12, 5, 2); paint(c, rgba(mix(P.fire, P.fireCore, glow * 0.5)), P, 0.8);
+  blob(c, x - 4, y - 12, 9 + hot * 6, 6 + hot * 4, P.fire, 0.35 * glow);
+  c.beginPath(); rrect(c, x + 6, y - 8, 9, 3.4, 1.2); paint(c, rgba(P.stone), P, 0.9);
+  c.beginPath(); rrect(c, x + 8.5, y - 5, 4, 5, 1); paint(c, rgba(P.stoneDark), P, 0.9);
+}
+
+function drawLamp(c, p, P, on) {
+  const { x, y } = p;
+  ellipse(c, x, y + 1, 5, 1.6, rgba(P.outline, 0.25));
+  line(c, x, y, x, y - 26, rgba(P.outline), 2.6);
+  line(c, x, y, x, y - 26, rgba(P.woodDark), 1.4);
+  c.beginPath(); rrect(c, x - 3.5, y - 33, 7, 8, 2); paint(c, rgba(on ? P.fireCore : P.stoneLight), P, 1);
+}
+
+function drawStatue(c, p, P, tier, color, t) {
+  const { x, y } = p;
+  const gold = tier >= 4;
+  const stone = gold ? P.btnGold : tier >= 3 ? mix(P.stoneLight, P.white, 0.3) : P.stoneLight;
+  const deep = gold ? (P.goldDeep ?? P.btnGold) : P.stone;
+  ellipse(c, x + 2, y + 1, 14, 4, rgba(P.outline, 0.22));
+  if (gold) blob(c, x, y - 26, 26, 30, P.glow, 0.35 + Math.sin(t * 2) * 0.08);
+  const plinthH = tier >= 3 ? 10 : 7;
+  c.beginPath(); rrect(c, x - 11, y - plinthH, 22, plinthH, 2); paint(c, rgba(tier >= 2 ? deep : P.stoneDark), P, 1.1);
+  if (tier >= 2) line(c, x - 10, y - plinthH + 2.5, x + 10, y - plinthH + 2.5, rgba(P.btnGold), 1.4);
+  const top = y - plinthH;
+  c.beginPath(); c.moveTo(x - 6, top); c.lineTo(x - 4.5, top - 15); c.lineTo(x + 4.5, top - 15); c.lineTo(x + 6, top); c.closePath();
+  paint(c, rgba(stone), P, 1.1);
+  line(c, x - 4.5, top - 13, x + 5, top - 4, rgba(color), 2.2);   // a sash in the owner's colour
+  c.beginPath(); c.arc(x, top - 19, 4.4, 0, TAU); paint(c, rgba(stone), P, 1.1);
+  if (tier >= 3) {   // laurels
+    for (const s of [-1, 1]) { c.beginPath(); c.ellipse(x + s * 3.6, top - 21, 2.4, 1.2, s * 0.7, 0, TAU); paint(c, rgba(gold ? P.leafLight : P.leaf), P, 0.6); }
+  }
+  if (gold && Math.sin(t * 3) > 0.7) circle(c, x + 6, top - 24, 1.4, rgba(P.white, 0.9));
+}
+
+function drawFlame(c, x, y, s, P, t) {
+  const w = Math.sin(t * 9) * 1.4;
+  blob(c, x, y - 8 * s, 14 * s, 16 * s, P.fire, 0.5);
+  c.beginPath();
+  c.moveTo(x - 6 * s, y);
+  c.quadraticCurveTo(x - 7 * s, y - 10 * s, x + w * s, y - 20 * s);
+  c.quadraticCurveTo(x + 7 * s, y - 10 * s, x + 6 * s, y);
+  c.closePath();
+  paint(c, rgba(P.fire), P, 1);
+  c.beginPath();
+  c.moveTo(x - 3 * s, y);
+  c.quadraticCurveTo(x - 3.5 * s, y - 6 * s, x + w * 0.6 * s, y - 12 * s);
+  c.quadraticCurveTo(x + 3.5 * s, y - 6 * s, x + 3 * s, y);
+  c.closePath();
+  c.fillStyle = rgba(P.fireCore); c.fill();
+}
+
+function drawBell(c, x, y, swing, P) {
+  line(c, x - 7, y - 8, x + 7, y - 8, rgba(P.woodDark), 2);
+  c.save();
+  c.translate(x, y - 8);
+  c.rotate(swing);
+  c.beginPath(); c.moveTo(-4, 9); c.quadraticCurveTo(-4, 1, 0, 1); c.quadraticCurveTo(4, 1, 4, 9); c.closePath();
+  paint(c, rgba(P.btnGold), P, 1);
+  circle(c, 0, 10, 1.4, rgba(P.outline));
+  c.restore();
+}
+
+function drawDoors(c, x, y, P) {
+  c.beginPath(); rrect(c, x - 8, y - 17, 16, 17, 3); paint(c, rgba(P.woodDark), P, 1.2);
+  line(c, x, y - 17, x, y, rgba(P.outline), 1);
+  line(c, x - 8, y - 9, x + 8, y - 9, rgba(P.stone), 2.2);
+}
+
+function drawCat(c, x, y, P, t) {
+  const tail = Math.sin(t * 2.2) * 4;
+  c.beginPath(); c.moveTo(x + 5, y - 2); c.quadraticCurveTo(x + 11, y - 3 + tail * 0.3, x + 10 + tail * 0.4, y - 11); c.lineWidth = 2.2; c.strokeStyle = rgba(P.outline); c.stroke();
+  c.beginPath(); c.ellipse(x, y - 4, 6, 4.4, 0, 0, TAU); paint(c, rgba(P.woodDark), P, 1);
+  c.beginPath(); c.arc(x - 4, y - 9, 3.6, 0, TAU); paint(c, rgba(P.woodDark), P, 1);
+  for (const s of [-1, 1]) { c.beginPath(); c.moveTo(x - 4 + s * 1.2, y - 11); c.lineTo(x - 4 + s * 3.4, y - 14.5); c.lineTo(x - 4 + s * 3.6, y - 10.6); c.closePath(); paint(c, rgba(P.woodDark), P, 0.8); }
+  if (Math.sin(t * 0.7) > -0.9) { circle(c, x - 5.3, y - 9.4, 0.7, rgba(P.eye)); circle(c, x - 2.7, y - 9.4, 0.7, rgba(P.eye)); }
+}
+
+function drawChicken(c, h, P, t) {
+  const peck = h.peck > 0 ? Math.sin(h.peck * 12) * 2 : 0;
+  c.save();
+  c.translate(h.x, h.y);
+  if (h.facing < 0) c.scale(-1, 1);
+  ellipse(c, 0, 0.6, 5, 1.6, rgba(P.outline, 0.2));
+  c.beginPath(); c.ellipse(0, -4, 5, 3.8, 0, 0, TAU); paint(c, rgba(P.white), P, 0.9);
+  c.beginPath(); c.arc(4, -7 + peck, 2.4, 0, TAU); paint(c, rgba(P.white), P, 0.9);
+  circle(c, 4.2, -9.6 + peck, 1.2, rgba(P.btnRed));
+  c.beginPath(); c.moveTo(6, -7 + peck); c.lineTo(8, -6.4 + peck); c.lineTo(6, -6 + peck); c.closePath(); c.fillStyle = rgba(P.btnGold); c.fill();
+  line(c, -1, -0.6, -1, 0.6, rgba(P.btnGold), 0.9);
+  line(c, 1.4, -0.6, 1.4, 0.6, rgba(P.btnGold), 0.9);
+  c.restore();
+}
+
+function drawCoinPile(c, x, y, fill, P) {
+  const n = Math.round(Math.max(0, Math.min(1, fill)) * 10);
+  let k = 0;
+  for (let row = 0; row < 4 && k < n; row += 1) {
+    for (let col = 0; col < 4 - row && k < n; col += 1, k += 1) {
+      const px = x + (col - (3 - row) / 2) * 4.6;
+      const py = y - row * 3.4;
+      circle(c, px, py + 0.6, 2.7, rgba(P.outline, 0.8));
+      circle(c, px, py, 2.4, rgba(P.btnGold));
+      circle(c, px - 0.7, py - 0.8, 0.7, rgba(P.white, 0.8));
+    }
+  }
+}
+
+function drawField(c, f, P, t) {
+  c.beginPath(); rrect(c, f.x, f.y, f.w, f.d, 6); paint(c, rgba(mix(P.dirt, P.dirtDark, 0.3)), P, 1.1);
+  for (let r = 0; r < 4; r += 1) {
+    const y = f.y + 8 + r * ((f.d - 14) / 3);
+    line(c, f.x + 6, y, f.x + f.w - 6, y, rgba(P.dirtDark), 1.4);
+    for (let i = 0; i < 4; i += 1) {
+      const x = f.x + 11 + i * ((f.w - 22) / 3);
+      const sway = Math.sin(t * 1.6 + r + i) * 0.8;
+      c.beginPath(); c.ellipse(x + sway, y - 3, 2.4, 3.6, sway * 0.2, 0, TAU); paint(c, rgba(P.leafLight), P, 0.6);
+    }
+  }
+}
+
+function drawGarland(c, a, b, kind, P, t, lit) {
+  const sag = 12;
+  const at = (k) => ({ x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k + Math.sin(Math.PI * k) * sag });
+  c.beginPath();
+  for (let i = 0; i <= 12; i += 1) { const p = at(i / 12); if (i) c.lineTo(p.x, p.y); else c.moveTo(p.x, p.y); }
+  c.lineWidth = 1; c.strokeStyle = rgba(P.outline, 0.8); c.stroke();
+  const n = V.festival.lanterns;
+  for (let i = 1; i < n; i += 1) {
+    const p = at(i / n);
+    const sw = Math.sin(t * 2 + i) * 1.2;
+    if (kind === 'eid') {
+      c.beginPath(); c.moveTo(p.x - 3.5, p.y); c.lineTo(p.x + 3.5, p.y); c.lineTo(p.x + sw * 0.3, p.y + 8); c.closePath();
+      paint(c, rgba(P[CONFETTI[i % CONFETTI.length]]), P, 0.7);
+    } else if (kind === 'anniversary') {
+      heart(c, p.x + sw * 0.3, p.y + 4, 3, rgba(i % 2 ? P.flower2 : P.btnRed), P);
+    } else if (kind === 'ramadan') {
+      // a fanous: a little star-topped lantern
+      c.beginPath(); c.moveTo(p.x, p.y); c.lineTo(p.x + 3.4, p.y + 4); c.lineTo(p.x + 2.4, p.y + 11); c.lineTo(p.x - 2.4, p.y + 11); c.lineTo(p.x - 3.4, p.y + 4); c.closePath();
+      paint(c, rgba(lit ? P.fireCore : mix(P.btnGold, P.white, 0.2)), P, 0.8);
+      if (lit) blob(c, p.x, p.y + 6, 8, 8, P.glow, 0.55);
+    } else {
+      // festival lanterns, round and warm
+      c.beginPath(); c.ellipse(p.x + sw * 0.3, p.y + 5, 3.4, 4.2, 0, 0, TAU);
+      paint(c, rgba(i % 2 ? P.btnRed : P.btnGold), P, 0.8);
+      if (lit) blob(c, p.x, p.y + 5, 8, 8, P.glow, 0.5);
+    }
+  }
+}
+
+function drawCrescent(c, x, y, P) {
+  line(c, x, y + 7, x, y + 16, rgba(P.woodDark), 1.6);
+  // the outer edge, then back along an inner arc: a crescent with no fill behind it
+  c.beginPath();
+  c.arc(x, y, 6, Math.PI * 0.3, Math.PI * 1.7, false);
+  c.arc(x + 2.8, y, 4.6, Math.PI * 1.62, Math.PI * 0.38, true);
+  c.closePath();
+  paint(c, rgba(P.btnGold), P, 0.9);
+  circle(c, x + 5.5, y - 1, 1.5, rgba(P.btnGold));
+}
+
+function drawBubble(c, x, y, text, P, k) {
+  const size = 10.5 * k;
+  c.font = `${size}px ${P.font}`;
+  const w = c.measureText(text).width + 12 * k;
+  const h = size + 9 * k;
+  const bx = x - w / 2;
+  const by = y - h - 6 * k;
+  c.beginPath(); rrect(c, bx, by, w, h, 6 * k);
+  c.fillStyle = rgba(P.white, 0.96); c.fill();
+  c.lineWidth = 1.2 * k; c.strokeStyle = rgba(P.outline); c.stroke();
+  c.beginPath(); c.moveTo(x - 4 * k, by + h); c.lineTo(x, by + h + 5 * k); c.lineTo(x + 4 * k, by + h); c.closePath();
+  c.fillStyle = rgba(P.white, 0.96); c.fill();
+  c.fillStyle = rgba(P.outline);
+  c.textAlign = 'center';
+  c.textBaseline = 'middle';
+  c.fillText(text, x, by + h / 2 + 0.5);
+}
+
+/* ------------------------------------------------------------ the village -- */
+
+/**
+ * mode: 'own' (my keep: everything), 'scout' (someone else's: they go about
+ * their day, no mood), 'raid' (a battle: they run into the town hall).
+ */
+export function createVillage({ mode: startMode = 'own' } = {}) {
+  let mode = startMode;
+  const raid = mode === 'raid';
+  const blocked = new Uint8Array(CELLS);   // 1 building, 2 wall, 3 a prop
+  let buildings = [];
+  let townHall = null;
+  let mines = [];
+  let stores = [];
+  let wallSpots = [];
+  let perimeter = [];
+  let props = { cottages: [], forge: null, statue: null, lamps: [], square: null, field: null, smithSpot: -1 };
+  const propItems = [];
+  let wallet = { gold: 0, cap: 1 };
+  let mood = { total: 0, done: 0, streak: 0, color: [200, 80, 40] };
+  let alarm = raid;
+  let reaction = null;      // { kind, until }
+  let lastT = null;
+  let now = 0;              // seconds, this village's own clock
+  let clock = villageClock();
+  let clockAt = -1;
+  let weather = weatherAt();
+  let event = eventAt();
+  let night = false;
+  let low = false;
+  let bellUntil = 0;
+  let nextBell = 0;
+  let nextNote = 0;
+  let nextConfetti = 0;
+  let nextAmbient = 3;
+  const pokes = new Map();   // building id -> { spin, until, squashUntil }
+  const glowPool = [];
+  let glowCount = 0;
+  const cur = { P: null, t: 0, scale: 1 };
+
+  /* --- the pool --- */
+
+  const pool = [];
+  for (let i = 0; i < 16; i += 1) {
+    const v = {
+      i, role: 'villager', variant: i % 4, size: V.villagers.size, key: 'villager',
+      x: cx(10), y: cy(12), facing: 1, lift: 0, liftTo: 0, ox: ((i * 37) % 11) - 5, oy: ((i * 53) % 7) - 3,
+      active: false, hidden: false, where: null, path: new Int16Array(PATH_MAX), pathLen: 0, pathAt: 0,
+      doing: null, target: null, timer: 0, anim: 'idle', phase: 0, rate: 1.4, item: null, full: false,
+      bubble: '', bubbleUntil: 0, leg: 0, free: false, emergeAt: 0, speedK: 1, y0: 0,
+      draw: null, messenger: false,
+    };
+    v.draw = (c) => drawVillager(c, v);
+    pool.push(v);
+  }
+  const chickens = Array.from({ length: V.chickens }, (_, i) => ({ i, x: cx(4 + i), y: cy(PLOT + 1.6), tx: 0, ty: 0, facing: 1, peck: 0, wait: i, y0: 0, draw: null }));
+  for (const h of chickens) h.draw = (c) => drawChicken(c, h, cur.P, cur.t);
+
+  // particles: a fixed pool, reused
+  const parts = Array.from({ length: V.particles.high }, () => ({ alive: false, kind: 0, x: 0, y: 0, vx: 0, vy: 0, age: 0, life: 1, color: 0 }));
+  function spawn(kind, x, y, vx, vy, life, color = 0) {
+    if (cur.calm) return;
+    const cap = low ? V.particles.low : V.particles.high;
+    let slot = null;
+    let oldest = null;
+    for (let i = 0; i < cap; i += 1) {
+      const p = parts[i];
+      if (!p.alive) { slot = p; break; }
+      if (!oldest || p.age / p.life > oldest.age / oldest.life) oldest = p;
+    }
+    const p = slot ?? oldest;
+    if (!p) return;
+    p.alive = true; p.kind = kind; p.x = x; p.y = y; p.vx = vx; p.vy = vy; p.age = 0; p.life = life; p.color = color;
+  }
+  const DUST = 0; const SPARK = 1; const CONF = 2; const NOTE = 3; const HEART = 4; const ZZZ = 5; const COIN = 6;
+
+  /* --- the grid --- */
+
+  function mark(tx, ty, value) { if (inGrid(tx, ty)) blocked[idx(tx, ty)] = value; }
+
+  /** Nearest free tile to (tx, ty), searching outward over free tiles. */
+  function nearestFree(tx, ty, avoid = null) {
+    tx = Math.max(-M, Math.min(PLOT + M - 1, tx));
+    ty = Math.max(-M, Math.min(PLOT + M - 1, ty));
+    stamp += 1;
+    let head = 0; let tail = 0;
+    queue[tail++] = idx(tx, ty); seen[idx(tx, ty)] = stamp;
+    while (head < tail) {
+      const i = queue[head++];
+      if (!blocked[i] && (!avoid || !avoid(i))) return i;
+      const x = txOf(i); const y = tyOf(i);
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        if (!inGrid(x + dx, y + dy)) continue;
+        const j = idx(x + dx, y + dy);
+        if (seen[j] === stamp) continue;
+        seen[j] = stamp; queue[tail++] = j;
+      }
+    }
+    return idx(tx, ty);
+  }
+
+  function beginGoals() { goalStamp += 1; if (goalStamp > 60000) { goal.fill(0); goalStamp = 1; } }
+  function goalTile(i) { if (i >= 0 && !blocked[i]) goal[i] = goalStamp; }
+  /** Free tiles next to a building's footprint (its front row first, if `front`). */
+  function goalAround(b, front = false) {
+    beginGoals();
+    const x0 = b.x - 1; const y0 = b.y - 1; const x1 = b.x + b.w; const y1 = b.y + b.h;
+    let any = false;
+    if (front) for (let x = b.x; x < x1; x += 1) if (inGrid(x, y1) && !blocked[idx(x, y1)]) { goal[idx(x, y1)] = goalStamp; any = true; }
+    if (any) return;
+    for (let x = x0; x <= x1; x += 1) for (let y = y0; y <= y1; y += 1) {
+      if (x > x0 && x < x1 && y > y0 && y < y1) continue;
+      if (inGrid(x, y)) goalTile(idx(x, y));
+    }
+  }
+
+  /** Breadth-first search from the villager's tile to any goal tile; fills its path. */
+  function route(v) {
+    const sx = Math.max(-M, Math.min(PLOT + M - 1, Math.floor(v.x / TILE)));
+    const sy = Math.max(-M, Math.min(PLOT + M - 1, Math.floor(v.y / D)));
+    const start = idx(sx, sy);
+    stamp += 1;
+    let head = 0; let tail = 0;
+    queue[tail++] = start; seen[start] = stamp; prev[start] = -1;
+    let found = -1;
+    while (head < tail) {
+      const i = queue[head++];
+      if (goal[i] === goalStamp) { found = i; break; }
+      const x = txOf(i); const y = tyOf(i);
+      for (let dx = -1; dx <= 1; dx += 1) for (let dy = -1; dy <= 1; dy += 1) {
+        if (!dx && !dy) continue;
+        const nx = x + dx; const ny = y + dy;
+        if (!inGrid(nx, ny)) continue;
+        const j = idx(nx, ny);
+        if (seen[j] === stamp || blocked[j]) continue;
+        // no cutting a corner between two blocked tiles
+        if (dx && dy && (blocked[idx(x + dx, y)] || blocked[idx(x, y + dy)])) continue;
+        seen[j] = stamp; prev[j] = i; queue[tail++] = j;
+      }
+    }
+    v.pathLen = 0; v.pathAt = 0;
+    if (found < 0) return false;
+    let n = 0;
+    for (let i = found; i !== -1 && n < PATH_MAX; i = prev[i]) n += 1;
+    let k = n - 1;
+    for (let i = found; i !== -1 && k >= 0; i = prev[i]) v.path[k--] = i;
+    v.pathLen = n;
+    v.pathAt = n > 1 ? 1 : 0;
+    return true;
+  }
+
+  function go(v, doing, target = null) {
+    v.doing = doing;
+    v.target = target;
+    v.timer = 0;
+    v.anim = 'walk';
+    if (!route(v)) { v.pathLen = 0; arrive(v); }
+  }
+  function goTile(v, i, doing, target = null) { beginGoals(); goalTile(i); if (goal[i] !== goalStamp) { const f = nearestFree(txOf(i), tyOf(i)); goal[f] = goalStamp; } go(v, doing, target); }
+  function goBuilding(v, b, doing, front = false) { goalAround(b, front); go(v, doing, b); }
+
+  /* --- layout --- */
+
+  function setLayout(list) {
+    buildings = list;
+    blocked.fill(0);
+    for (const b of list) for (let x = b.x; x < b.x + b.w; x += 1) for (let y = b.y; y < b.y + b.h; y += 1) mark(x, y, b.type === 'wall' ? 2 : 1);
+    townHall = list.find((b) => b.type === 'townhall') ?? null;
+    mines = list.filter((b) => b.type === 'goldmine' && b.level >= 1);
+    stores = list.filter((b) => b.type === 'vault' && b.level >= 1);
+    if (!stores.length && townHall) stores = [townHall];
+    // props, each on the free tile nearest where it belongs
+    const th = townHall ?? { x: 8, y: 8, w: 4, h: 4 };
+    const door = nearestFree(th.x + Math.floor(th.w / 2), th.y + th.h);
+    const squareI = nearestFree(txOf(door), tyOf(door) + 1);
+    props = { cottages: [], lamps: [], forge: null, statue: null, square: null, field: null, smithSpot: -1, door };
+    props.square = { x: cx(txOf(squareI)), y: cy(tyOf(squareI)) + D * 0.4, i: squareI };
+    if (!raid) {
+      const forgeI = nearestFree(th.x - 2, th.y + th.h - 1, (i) => i === squareI);
+      mark(txOf(forgeI), tyOf(forgeI), 3);
+      props.forge = { x: cx(txOf(forgeI)), y: cy(tyOf(forgeI)) + D * 0.45, i: forgeI, y0: 0, draw: null };
+      props.smithSpot = nearestFree(txOf(forgeI) + 1, tyOf(forgeI), (i) => i === squareI);
+      const statueI = nearestFree(txOf(squareI) - 2, tyOf(squareI), (i) => i === squareI || i === props.smithSpot);
+      mark(txOf(statueI), tyOf(statueI), 3);
+      props.statue = { x: cx(txOf(statueI)), y: cy(tyOf(statueI)) + D * 0.45, i: statueI };
+      // two cottages either side of the road in, clear of the forest edge
+      for (const [x, variant] of [[6, 0], [14, 1]]) {
+        mark(x, PLOT + 1, 3); mark(x + 1, PLOT + 1, 3);
+        props.cottages.push({ x: (x + 1) * TILE, y: (PLOT + 1.95) * D, door: idx(x, PLOT + 2) - 0, variant, smoke: { x: (x + 1) * TILE + 13, y: (PLOT + 1.95) * D - 46 } });
+      }
+      const sq = props.square;
+      props.lamps = [
+        { x: sq.x - TILE * 1.6, y: sq.y + 4 }, { x: sq.x + TILE * 1.6, y: sq.y + 4 },
+        { x: 9.7 * TILE, y: (PLOT + 1.2) * D }, { x: 12.3 * TILE, y: (PLOT + 1.2) * D },
+      ];
+      props.field = { x: -3 * TILE + 6, y: 6 * D, w: 2 * TILE - 8, d: 4 * D };
+    }
+    wallSpots = [];
+    perimeter = [];
+    for (const b of list) {
+      if (b.type !== 'wall') continue;
+      for (const [dx, dy] of [[0, 1], [0, -1], [1, 0], [-1, 0]]) {
+        const x = b.x + dx; const y = b.y + dy;
+        if (inGrid(x, y) && !blocked[idx(x, y)]) wallSpots.push(idx(x, y));
+      }
+    }
+    for (let k = 0; k < PLOT; k += 2) perimeter.push(idx(k, -1), idx(k, PLOT), idx(-1, k), idx(PLOT, k));
+    buildPropItems();
+    for (const v of pool) { v.pathLen = 0; v.timer = Math.min(v.timer, 0.3 + v.i * 0.05); }
+    populate();   // the town hall's level sets how many are out
+  }
+
+  function buildPropItems() {
+    propItems.length = 0;
+    const P = () => cur.P;
+    for (const h of props.cottages) propItems.push({ y: h.y, draw: (c) => drawCottage(c, h, P(), night, cur.t) });
+    if (props.forge) propItems.push({ y: props.forge.y, draw: (c) => drawForge(c, props.forge, P(), cur.t, forgeHot) });
+    if (props.statue) propItems.push({ y: props.statue.y, draw: (c) => { const tier = statueTier(); if (tier) drawStatue(c, props.statue, P(), tier, mood.color, cur.t); } });
+    for (const l of props.lamps) propItems.push({ y: l.y, draw: (c) => drawLamp(c, l, P(), night || duskLights > 0.3) });
+    if (townHall) {
+      const f = footprint(townHall, { width: townHall.w, height: townHall.h });
+      const top = f.y + f.d * 0.42 - heightOf('townhall', townHall.level);
+      propItems.push({
+        y: f.y + f.d + 0.01,
+        draw: (c) => {
+          const PP = P();
+          if (!raid) {
+            const s = flameScale();
+            if (s > 0) drawFlame(c, f.x + f.w * 0.5, top + 6, s, PP, cur.t);
+            drawCat(c, f.x + f.w * 0.78, top + 22, PP, cur.t);
+            if (event === 'ramadan') drawCrescent(c, f.x + f.w * 0.22, top + 4, PP);
+          }
+          const ring = alarm || now < bellUntil;
+          drawBell(c, f.x + f.w * 0.16, f.y + f.d - 30, ring ? Math.sin(now * 14) * 0.55 : 0, PP);
+          if (alarm) drawDoors(c, f.x + f.w / 2, f.y + f.d - 1, PP);
+        },
+      });
+    }
+    for (const b of stores) {
+      if (b.type !== 'vault') continue;
+      const f = footprint(b, { width: b.w, height: b.h });
+      propItems.push({ y: f.y + f.d + 0.02, draw: (c) => drawCoinPile(c, f.x + f.w - 9, f.y + f.d + 2, wallet.gold / Math.max(1, wallet.cap), P()) });
+    }
+  }
+
+  /* --- who's out --- */
+
+  function headcount() {
+    const th = townHall?.level ?? 1;
+    const n = Math.min(V.villagers.max, V.villagers.base + (th - 1) * V.villagers.perTownHall);
+    if (raid) return Math.min(n, low ? V.villagers.lowMin + 2 : 10);
+    return low ? Math.max(V.villagers.lowMin, Math.round(n * V.villagers.lowShare)) : n;
+  }
+
+  function populate() {
+    const n = headcount();
+    for (const v of pool) {
+      if (v.messenger) continue;
+      const on = v.i < n;
+      if (on && !v.active) {
+        v.active = true;
+        v.role = V.roles[v.i % V.roles.length];
+        v.key = v.role === 'guard' ? 'knight' : 'villager';
+        v.size = v.role === 'kid' ? V.villagers.kidSize : V.villagers.size;
+        v.variant = v.role === 'miner' ? 2 : v.role === 'kid' ? (v.i % 2 ? 0 : 3) : v.role === 'farmer' ? 0 : v.i % 4;
+        v.item = v.role === 'miner' ? 'cart' : v.role === 'builder' || v.role === 'smith' ? 'hammer' : v.role === 'farmer' ? 'hoe' : null;
+        // start somewhere free near the middle of things
+        const start = nearestFree(4 + ((v.i * 7) % 12), 4 + ((v.i * 5) % 12));
+        v.x = cx(txOf(start)) + v.ox; v.y = cy(tyOf(start)) + v.oy;
+        v.hidden = false; v.where = null; v.pathLen = 0; v.timer = (v.i % 5) * 0.4; v.doing = null; v.free = false;
+      } else if (!on && v.active) {
+        v.active = false;
+      }
+    }
+  }
+
+  /* --- moods --- */
+
+  const festival = () => !raid && mode === 'own' && mood.total > 0 && mood.done >= mood.total;
+  const sleepy = () => !raid && mode === 'own' && mood.total > 0 && mood.done === 0;
+  const statueTier = () => { if (mode !== 'own') return 0; let tier = 0; for (const s of V.statueTiers) if (mood.streak >= s) tier += 1; return tier; };
+  const flameScale = () => (mode !== 'own' || mood.streak < 1 ? 0 : V.flame.min + (V.flame.max - V.flame.min) * Math.min(1, mood.streak / V.flame.fullAt));
+  const reacting = (kind) => reaction && reaction.kind === kind && now < reaction.until;
+  const staysHome = (v) => sleepy() && (v.role === 'villager' || v.role === 'kid') && v.i % 5 < 2;
+  let forgeHot = 0;
+  let duskLights = 0;
+
+  /* --- what to do next --- */
+
+  const pick = (list, seed) => list[Math.floor(hash2(seed, Math.floor(now / 3)) * list.length) % list.length];
+  const span = ([a, b], seed) => a + (b - a) * hash2(seed, Math.floor(now));
+
+  function plan(v) {
+    v.lift = 0; v.liftTo = 0; v.free = false; v.speedK = 1;
+    const guard = v.role === 'guard';
+    if (v.messenger) {
+      // in from the road with a heart, a word at the town hall, then back out
+      if (v.leg === 0) { v.leg = 1; goTile(v, props.door, 'deliver'); }
+      else if (v.leg === 1) { v.leg = 2; v.item = null; goTile(v, idx(11, PLOT + 2), 'leave'); }
+      else { v.active = false; v.messenger = false; }
+      return;
+    }
+    if (alarm) {
+      if (guard) {
+        v.item = 'torch';
+        const spots = wallSpots.length ? wallSpots : perimeter;
+        if (spots.length) goTile(v, pick(spots, v.i), 'watch');
+        else { v.doing = 'watch'; v.timer = 5; }
+        return;
+      }
+      v.speedK = V.villagers.fleeSpeed;
+      v.item = v.role === 'miner' ? 'cart' : null;
+      if (townHall) goBuilding(v, townHall, 'flee'); else { v.hidden = true; v.where = 'hall'; }
+      return;
+    }
+    if (night) {
+      if (guard) { v.item = 'torch'; goTile(v, pick(wallSpots.length ? wallSpots : perimeter, v.i + 3), 'watch'); return; }
+      goHome(v); return;
+    }
+    if (staysHome(v)) { goHome(v); return; }
+    if (v.role === 'villager' || v.role === 'kid') v.item = null;   // a broom from the repairs goes back
+    if (sleepy()) v.speedK = V.villagers.sleepySpeed;
+    if (guard) v.item = null;
+    if (reacting('celebrate') && !guard) { goTile(v, props.square.i, 'cheer'); return; }
+    if (reacting('repair') && !guard && v.role !== 'kid' && buildings.length) {
+      const b = pick(buildings.filter((x) => x.type !== 'wall'), v.i + 11) ?? townHall;
+      v.item = v.i % 2 ? 'broom' : 'hammer';
+      goBuilding(v, b, v.i % 2 ? 'sweep' : 'repair', true);
+      return;
+    }
+    if (festival() && (v.role === 'villager' || v.role === 'kid')) { goTile(v, props.square.i, 'dance'); return; }
+    switch (v.role) {
+      case 'kid': v.free = true; v.doing = 'tag'; v.timer = 10; return;
+      case 'smith':
+        if (props.smithSpot >= 0 && hash2(v.i, Math.floor(now / 20)) < 0.85) { v.item = 'hammer'; goTile(v, props.smithSpot, 'forge'); }
+        else wander(v);
+        return;
+      case 'farmer':
+        if (props.field) { v.item = 'hoe'; goTile(v, idx(-3 + (hash2(v.i, now) < 0.5 ? 0 : 1), 6 + Math.floor(hash2(now, v.i) * 4)), 'farm'); }
+        else wander(v);
+        return;
+      case 'miner':
+        v.item = 'cart';
+        if (mines.length && stores.length) {
+          if (!v.full) goBuilding(v, pick(mines, v.i), 'dig', true);
+          else goBuilding(v, pick(stores, v.i), 'unload', true);
+        } else wander(v);
+        return;
+      case 'builder': {
+        const sites = buildings.filter((b) => b.building);
+        v.item = 'hammer';
+        if (sites.length) goBuilding(v, pick(sites, v.i), 'build', true);
+        else wander(v);
+        return;
+      }
+      case 'guard':
+        if (townHall && hash2(v.i, Math.floor(now / 9)) < 0.25) goTile(v, props.door, 'salute');
+        else goTile(v, pick(wallSpots.length ? wallSpots : perimeter, v.i + Math.floor(now)), 'watch');
+        return;
+      default:
+        wander(v);
+    }
+  }
+
+  function goHome(v) {
+    if (!props.cottages.length) { v.hidden = true; v.where = 'home'; return; }
+    const h = props.cottages[v.i % props.cottages.length];
+    goTile(v, h.door, 'home');
+  }
+
+  function wander(v) {
+    const r = hash2(v.i * 3, Math.floor(now / 4));
+    if (r < 0.3 && buildings.length) { goBuilding(v, pick(buildings.filter((b) => b.type !== 'wall'), v.i + 5) ?? townHall, 'idle', true); return; }
+    if (r < 0.55) { goTile(v, props.square.i, 'idle'); return; }
+    if (r < 0.75 && props.cottages.length) { goTile(v, props.cottages[v.i % props.cottages.length].door, 'idle'); return; }
+    goTile(v, nearestFree(Math.floor(hash2(v.i, now) * PLOT), Math.floor(hash2(now, v.i + 1) * PLOT)), 'idle');
+  }
+
+  function arrive(v) {
+    v.anim = 'idle';
+    const W = V.work;
+    switch (v.doing) {
+      case 'flee': v.hidden = true; v.where = 'hall'; break;
+      case 'home': v.hidden = true; v.where = 'home'; break;
+      case 'dig': v.anim = 'attack'; v.rate = 1.6; v.timer = W.dig; break;
+      case 'unload': v.timer = W.unload; break;
+      case 'build': case 'repair': {
+        v.anim = 'attack'; v.rate = 2; v.timer = span(W.hammer, v.i);
+        if (v.target && v.doing === 'build') v.liftTo = heightOf(v.target.type, v.target.level) * (0.25 + hash2(v.i, 3) * 0.2);
+        break;
+      }
+      case 'sweep': v.anim = 'attack'; v.rate = 1.2; v.timer = span(W.hammer, v.i + 1); break;
+      case 'forge': v.anim = 'attack'; v.rate = 1.8; v.timer = span(W.forge, v.i); if (props.forge) v.facing = props.forge.x < v.x ? -1 : 1; break;
+      case 'farm': v.anim = 'attack'; v.rate = 1; v.timer = span(W.farm, v.i); break;
+      case 'salute': v.timer = W.salute; v.anim = 'attack'; v.phase = 0.25; v.rate = 0; break;
+      case 'watch': v.timer = span(W.idle, v.i) + 2; break;
+      case 'cheer': case 'dance': v.timer = 4 + hash2(v.i, 9) * 3; break;
+      case 'deliver': v.timer = 4.5; say(v, mood.visitLine ?? 'A heart for you!'); for (let k = 0; k < 6; k += 1) spawn(HEART, v.x, v.y - v.size, (k - 2.5) * 6, -22 - k * 3, 1.6, 0); break;
+      default: v.timer = span(W.idle, v.i);
+    }
+  }
+
+  function say(v, text) { v.bubble = text; v.bubbleUntil = now + V.bubbleSeconds; }
+
+  /* --- moving --- */
+
+  function step(v, dt) {
+    if (!v.active) return;
+    if (v.hidden) {
+      if (v.where === 'hall' && !alarm && now >= v.emergeAt) emerge(v, props.door);
+      else if (v.where === 'home' && !night && !staysHome(v) && now >= v.emergeAt) {
+        const h = props.cottages[v.i % Math.max(1, props.cottages.length)];
+        emerge(v, h ? h.door : props.door);
+      }
+      return;
+    }
+    v.lift += (v.liftTo - v.lift) * Math.min(1, dt * 3);
+    if (v.free) { tag(v); v.timer -= dt; if (v.timer <= 0 || alarm || night) { v.free = false; plan(v); } return; }
+    if (v.pathAt < v.pathLen) {
+      const i = v.path[v.pathAt];
+      const tx = cx(txOf(i)) + v.ox;
+      const ty = cy(tyOf(i)) + v.oy;
+      const dx = tx - v.x; const dy = (ty - v.y) / TILT;
+      const dist = Math.hypot(dx, dy);
+      const move = V.villagers.speed * v.speedK * dt;
+      if (Math.abs(dx) > 0.5) v.facing = dx > 0 ? 1 : -1;
+      if (dist <= move) { v.x = tx; v.y = ty; v.pathAt += 1; if (v.pathAt >= v.pathLen) arrive(v); }
+      else { v.x += (dx / dist) * move; v.y += ((dy / dist) * move) * TILT; }
+      v.anim = 'walk';
+      return;
+    }
+    if (v.timer > 0) {
+      v.timer -= dt;
+      const before = v.phase;
+      if (v.anim === 'attack' && v.rate) v.phase = (v.phase + dt * v.rate) % 1;
+      if (v.anim === 'attack' && before < 0.55 && v.phase >= 0.55) impact(v);
+      if (v.doing === 'watch' && hash2(v.i, Math.floor(now * 2)) > 0.985) v.facing = -v.facing;
+      if (v.doing === 'cheer') v.lift = Math.abs(Math.sin(now * 8 + v.i)) * 6;
+      if (v.doing === 'dance') { v.lift = Math.abs(Math.sin(now * 6 + v.i)) * 4; if (Math.sin(now * 2 + v.i) > 0.95) v.facing = -v.facing; }
+      if (v.doing === 'unload' && v.timer <= 0) { v.full = false; spawn(COIN, v.x + v.facing * 10, v.y - 10, 0, -18, 0.8); }
+      if (v.doing === 'dig' && v.timer <= 0) v.full = true;
+      if (sleepy() && hash2(v.i, Math.floor(now / V.sleepy.yawnEvery)) > 0.8 && Math.floor(now * 10) % (V.sleepy.yawnEvery * 10) === 0) spawn(ZZZ, v.x + 4, v.y - v.size - 4, 4, -10, 2);
+      return;
+    }
+    plan(v);
+  }
+
+  function emerge(v, door) {
+    v.hidden = false; v.where = null;
+    v.x = cx(txOf(door)) + v.ox; v.y = cy(tyOf(door)) + v.oy;
+    v.pathLen = 0; v.timer = 0.2;
+    if (v.role === 'miner') v.item = 'cart';
+    else if (v.role === 'builder' || v.role === 'smith') v.item = 'hammer';
+    else if (v.role === 'farmer') v.item = 'hoe';
+    else v.item = null;
+  }
+
+  function impact(v) {
+    const x = v.x + v.facing * v.size * 0.45;
+    const y = v.y - v.lift - v.size * 0.25;
+    if (v.doing === 'sweep' || v.doing === 'farm' || v.doing === 'dig') {
+      if (!low) for (let k = 0; k < 2; k += 1) spawn(DUST, x, v.y - 2, (k - 0.5) * 14, -8, 0.9);
+    } else {
+      for (let k = 0; k < (low ? 1 : 3); k += 1) spawn(SPARK, x, y, (hash2(k, now) - 0.5) * 60, -30 - hash2(now, k) * 30, 0.45);
+      if (!low && v.doing !== 'forge') spawn(DUST, x, y + 4, 0, -6, 0.8);
+      if (v.doing === 'forge') forgeHot = 1;
+      if (onScreen(v)) keepSound.play('hammer', { gap: 0.32, volume: 0.35 });
+    }
+  }
+
+  /** Kids playing tag round the square: no path, just a chase. */
+  function tag(v) {
+    const sq = props.square;
+    const k = v.role === 'kid' ? (v.i % 2) : 0;
+    const a = now * 1.9 + k * 0.85 + Math.sin(now * 0.7) * 0.3;
+    const r = 20 + Math.sin(now * 1.3) * 6;
+    const x = sq.x + Math.cos(a) * r;
+    const y = sq.y + Math.sin(a) * r * TILT;
+    v.facing = -Math.sin(a) >= 0 ? 1 : -1;
+    v.x = x; v.y = y; v.anim = 'walk';
+  }
+
+  function stepChicken(h, dt) {
+    if (h.peck > 0) { h.peck -= dt; return; }
+    const dx = h.tx - h.x; const dy = h.ty - h.y;
+    const d = Math.hypot(dx, dy);
+    if (d < 1 || !h.tx) {
+      h.wait -= dt;
+      if (h.wait <= 0) {
+        h.tx = (3 + hash2(h.i, now) * 6) * TILE;
+        h.ty = (PLOT + 1.3 + hash2(now, h.i) * 1.4) * D;
+        h.wait = 1 + hash2(h.i + 1, now) * 3;
+        if (hash2(h.i, now + 1) < 0.5) h.peck = 1.2;
+      }
+      return;
+    }
+    const m = Math.min(d, 14 * dt);
+    h.x += (dx / d) * m; h.y += (dy / d) * m;
+    h.facing = dx >= 0 ? 1 : -1;
+  }
+
+  let view = { left: -1e9, right: 1e9, top: -1e9, bottom: 1e9 };
+  const onScreen = (v) => v.x > view.left && v.x < view.right && v.y > view.top && v.y < view.bottom;
+
+  function update(dt) {
+    now += dt;
+    if (now - clockAt > 30) {
+      clockAt = now;
+      clock = villageClock();
+      if (!raid) { weather = weatherAt(); event = eventAt(); }
+    }
+    const hour = params.has('hour') && Number.isFinite(Number(params.get('hour'))) ? Number(params.get('hour')) : clock.hour;
+    const wasNight = night;
+    night = !raid && (hour >= V.night.from || hour < V.night.to);
+    duskLights = hour >= 18.5 || hour < 6.5 ? 1 : 0;
+    if (night !== wasNight) {
+      for (const v of pool) {
+        if (v.active && !v.hidden) { v.pathLen = 0; v.timer = 0.1 + v.i * 0.15; }
+        if (!night && v.hidden && v.where === 'home') v.emergeAt = now + v.i * V.reactions.emergeStagger;
+      }
+    }
+    forgeHot = Math.max(0, forgeHot - dt * 2);
+    for (const v of pool) step(v, dt);
+    for (const h of chickens) stepChicken(h, dt);
+    for (const p of parts) {
+      if (!p.alive) continue;
+      p.age += dt;
+      if (p.age >= p.life) { p.alive = false; continue; }
+      p.x += p.vx * dt; p.y += p.vy * dt;
+      if (p.kind === SPARK || p.kind === CONF) p.vy += 90 * dt;
+      if (p.kind === CONF) p.vx *= 0.98;
+    }
+    // the bell, festival notes, confetti, ambient sound
+    if ((alarm || now < bellUntil) && now >= nextBell) { nextBell = now + V.reactions.bellEvery; keepSound.play('bell', { gap: 1, volume: 0.6 }); }
+    if (festival() && now >= nextNote) { nextNote = now + V.festival.noteEvery; spawn(NOTE, props.square.x + (hash2(now, 1) - 0.5) * 50, props.square.y - 26, (hash2(now, 2) - 0.5) * 10, -16, 2.2, Math.floor(hash2(now, 3) * 6)); }
+    if (reacting('celebrate') && now >= nextConfetti) {
+      nextConfetti = now + V.reactions.confettiEvery * (low ? 3 : 1);
+      spawn(CONF, props.square.x + (hash2(now, 4) - 0.5) * 90, props.square.y - 70, (hash2(now, 5) - 0.5) * 40, 10, 2.2, Math.floor(hash2(now, 6) * 6));
+    }
+    if (!raid && now >= nextAmbient) {
+      nextAmbient = now + 6 + hash2(now, 8) * 8;
+      if (!night && weather.kind === 'clear' && !alarm) keepSound.play('chirp', { gap: 4, volume: 0.35 });
+      else if (weather.kind !== 'clear') keepSound.play('wind', { gap: 6, volume: 0.3 });
+    }
+  }
+
+  /* --- drawing --- */
+
+  function drawVillager(c, v) {
+    const P = cur.P;
+    const t = cur.t;
+    if (v.item === 'cart') drawCart(c, v.x, v.y, v.facing, v.full, P);
+    drawCharacter(c, v.key, v.x, v.y - v.lift, v.size, P, {
+      t: v.free || v.anim === 'walk' ? t * (v.speedK > 1.5 ? 1.6 : 1) : t, anim: v.anim, phase: v.phase, seed: v.i * 1.7, facing: v.facing, variant: v.variant,
+    });
+    drawTool(c, v, P, t);
+  }
+
+  function collect(items, P, t, viewIn, { calm = false, scale = 1, low: lowNow = false } = {}) {
+    cur.P = P; cur.t = t; cur.scale = scale; cur.calm = calm;
+    view = viewIn;
+    if (low !== lowNow) { low = lowNow; populate(); }
+    if (!calm) {
+      const dt = lastT === null ? 0 : Math.min(0.1, Math.max(0, t - lastT));
+      update(dt);
+    }
+    lastT = t;
+    for (const v of pool) {
+      if (!v.active || v.hidden) continue;
+      if (v.x < view.left - 30 || v.x > view.right + 30 || v.y < view.top - 40 || v.y > view.bottom + 40) continue;
+      // in front of the scaffolding it climbs: sorted by its foot plus a little
+      v.y0 = v.y + (v.lift > 1 ? 2 : 0);
+      items.push(proxy(v));
+    }
+    if (!raid) for (const h of chickens) { if (h.x > view.left - 20 && h.x < view.right + 20 && h.y > view.top && h.y < view.bottom + 20) items.push(proxy(h)); }
+    for (const p of propItems) items.push(p);
+  }
+
+  // Items are sorted by `y`; a villager's sort key differs from its foot.
+  const proxies = new Map();
+  function proxy(o) {
+    let p = proxies.get(o);
+    if (!p) { p = { y: 0, draw: o.draw }; proxies.set(o, p); }
+    p.y = o.y0 ?? o.y;
+    if (p.y === 0) p.y = o.y;
+    return p;
+  }
+
+  function drawGround(c, P, t, viewIn) {
+    if (raid) return;
+    if (props.field && props.field.x + props.field.w > viewIn.left) drawField(c, props.field, P, t);
+    if (weather.kind === 'rain' && !low) {
+      for (let k = 0; k < V.weather.puddles; k += 1) {
+        const x = (hash2(k, 31) * (PLOT + 4) - 2) * TILE;
+        const y = (k % 2 ? PLOT + 0.6 + hash2(k, 32) * 2 : -1.2 - hash2(k, 33)) * D;
+        ellipse(c, x, y, 13 + hash2(k, 34) * 8, 4 + hash2(k, 35) * 2, rgba(P.water, 0.55));
+        if (weather.kind === 'rain' && !cur.calm) {
+          const a = (t * 0.9 + hash2(k, 36)) % 1;
+          c.beginPath(); c.ellipse(x, y, 3 + a * 10, (3 + a * 10) * 0.35, 0, 0, TAU);
+          c.strokeStyle = rgba(P.waterLight, 0.6 * (1 - a)); c.lineWidth = 0.8; c.stroke();
+        }
+      }
+    }
+  }
+
+  function drawAir(c, P, t) {
+    // decorations over the square
+    if (!raid && props.square) {
+      const sq = props.square;
+      const a = { x: sq.x - TILE * 1.6, y: sq.y - 30 };
+      const b = { x: sq.x + TILE * 1.6, y: sq.y - 30 };
+      const lit = night || duskLights > 0;
+      if (event) drawGarland(c, a, b, event, P, t, lit);
+      else if (festival()) drawGarland(c, a, b, 'festival', P, t, lit);
+      if (event === 'anniversary' && !cur.calm && Math.floor(t * 3) % 4 === 0) spawn(HEART, sq.x + (hash2(t, 7) - 0.5) * 60, sq.y - 20, 0, -12, 1.8);
+    }
+    for (const p of parts) {
+      if (!p.alive) continue;
+      const k = p.age / p.life;
+      const fade = 1 - k;
+      switch (p.kind) {
+        case DUST: blob(c, p.x, p.y, 4 + k * 8, 3 + k * 6, P.dirtLight, 0.5 * fade); break;
+        case SPARK: line(c, p.x, p.y, p.x - p.vx * 0.03, p.y - p.vy * 0.03, rgba(k < 0.5 ? P.fireCore : P.fire, fade), 1.4); break;
+        case CONF: {
+          c.save(); c.translate(p.x, p.y); c.rotate(p.age * 8 + p.color);
+          c.fillStyle = rgba(P[CONFETTI[p.color % CONFETTI.length]], Math.min(1, fade * 2)); c.fillRect(-2, -1, 4, 2.2);
+          c.restore(); break;
+        }
+        case NOTE: {
+          c.font = `${11}px ${P.font}`; c.textAlign = 'center'; c.textBaseline = 'middle';
+          c.fillStyle = rgba(P[CONFETTI[p.color % CONFETTI.length]], fade); c.fillText(p.color % 2 ? '♪' : '♫', p.x + Math.sin(p.age * 4) * 4, p.y); break;
+        }
+        case HEART: heart(c, p.x + Math.sin(p.age * 5) * 3, p.y, 3, rgba(P.flower2, fade), P); break;
+        case ZZZ: c.font = `bold ${8 + k * 4}px ${P.font}`; c.textAlign = 'center'; c.fillStyle = rgba(P.white, fade); c.fillText('z', p.x, p.y); break;
+        case COIN: circle(c, p.x, p.y, 2.6, rgba(P.btnGold, fade)); break;
+        default: break;
+      }
+    }
+  }
+
+  /** Speech bubbles, after the night tint so they stay readable. */
+  function drawLabels(c, P) {
+    const k = 1 / Math.max(0.7, cur.scale);
+    for (const v of pool) {
+      if (!v.active || v.hidden || !v.bubble || now > v.bubbleUntil) continue;
+      drawBubble(c, v.x, v.y - v.lift - v.size * 1.15, v.bubble, P, Math.min(1.6, k));
+    }
+    if (spot.text && now < spot.until) drawBubble(c, spot.x, spot.y, spot.text, P, Math.min(1.6, k));
+  }
+
+  /** Weather over the screen (identity transform, device pixels). */
+  function drawSky(c, P, t, w, h, dpr, light) {
+    if (raid) return;
+    if (weather.kind === 'rain') {
+      c.save(); c.globalCompositeOperation = 'multiply'; c.fillStyle = rgba(mix(P.stoneLight, P.waterLight, 0.4), 0.22); c.fillRect(0, 0, w, h); c.restore();
+      if (!low && !cur.calm) {
+        c.strokeStyle = rgba(P.waterLight, 0.55);
+        c.lineWidth = 1.2 * dpr;
+        c.beginPath();
+        for (let i = 0; i < V.weather.drops; i += 1) {
+          const sp = 0.8 + hash2(i, 41) * 0.4;
+          const x = ((hash2(i, 42) * (w + 80) + t * 70 * dpr * sp) % (w + 80)) - 40;
+          const y = ((hash2(i, 43) * (h + 80) + t * 560 * dpr * sp) % (h + 80)) - 40;
+          c.moveTo(x, y); c.lineTo(x - 3 * dpr, y + 13 * dpr);
+        }
+        c.stroke();
+      }
+    } else if (weather.kind === 'snow') {
+      c.save(); c.globalCompositeOperation = 'screen'; c.fillStyle = rgba(P.white, 0.08); c.fillRect(0, 0, w, h); c.restore();
+      if (!low && !cur.calm) {
+        c.fillStyle = rgba(P.white, 0.9);
+        for (let i = 0; i < V.weather.flakes; i += 1) {
+          const sp = 0.6 + hash2(i, 44) * 0.6;
+          const x = ((hash2(i, 45) * w + Math.sin(t * 0.8 + i) * 14 * dpr) % w + w) % w;
+          const y = (hash2(i, 46) * h + t * 38 * dpr * sp) % h;
+          c.beginPath(); c.arc(x, y, (1.2 + hash2(i, 47) * 1.6) * dpr, 0, TAU); c.fill();
+        }
+      }
+    }
+  }
+
+  /** Lamps, torches and festival lanterns light up after dark. */
+  function lights(points) {
+    glowCount = 0;
+    const add = (x, y, r) => {
+      let g = glowPool[glowCount];
+      if (!g) { g = { x: 0, y: 0, r: 0 }; glowPool.push(g); }
+      g.x = x; g.y = y; g.r = r; glowCount += 1;
+      points.push(g);
+    };
+    for (const l of props.lamps) add(l.x, l.y - 29, 6);
+    if (props.forge) add(props.forge.x - 4, props.forge.y - 12, 7);
+    for (const h of props.cottages) { add(h.x - 14, h.y - 12, 4); add(h.x + 14, h.y - 12, 4); }
+    for (const v of pool) if (v.active && !v.hidden && v.item === 'torch') add(v.x + v.facing * v.size * 0.3, v.y - v.size * 0.52 - 12, 6);
+  }
+
+  function smoke(points) {
+    for (const h of props.cottages) points.push(h.smoke);
+  }
+
+  /* --- taps --- */
+
+  const spot = { x: 0, y: 0, text: '', until: 0 };
+
+  function lineFor(v) {
+    const L = VILLAGER_LINES;
+    const left = mood.total - mood.done;
+    const day = [];
+    if (mode === 'own' && mood.total > 0) {
+      if (left > 0) day.push(left === 1 ? '1 habit left, boss!' : `${left} habits left, boss!`);
+      else day.push('Every habit done. Party in the square!');
+    }
+    if (mode === 'own' && mood.streak >= 2) day.push(`${mood.streak} days in a row! Don’t stop now.`);
+    if (reacting('repair')) day.push(...L.repair);
+    if (wallet.gold >= wallet.cap && wallet.cap > 1) day.push('The vault is bursting!');
+    const own = L[v.role] ?? [];
+    const all = [...day, ...day, ...own, ...L.any];
+    return all[Math.floor(hash2(v.i, Math.floor(now * 7)) * all.length) % all.length];
+  }
+
+  /** A tap on the world. True if a villager, the forge or the statue took it. */
+  function tap(wx, wy) {
+    let best = null;
+    for (const v of pool) {
+      if (!v.active || v.hidden) continue;
+      const top = v.y - v.lift - v.size * 1.2;
+      if (Math.abs(wx - v.x) < Math.max(9, v.size * 0.5) && wy > top && wy < v.y + 4 && (!best || v.y > best.y)) best = v;
+    }
+    if (best) {
+      say(best, lineFor(best));
+      if (best.role === 'kid') spawn(HEART, best.x, best.y - best.size, 0, -14, 1);
+      keepSound.play('click', { volume: 0.5 });
+      return true;
+    }
+    const f = props.forge;
+    if (f && Math.abs(wx - f.x) < 16 && wy > f.y - 18 && wy < f.y + 4) {
+      forgeHot = 1;
+      for (let k = 0; k < 8; k += 1) spawn(SPARK, f.x - 4, f.y - 12, (hash2(k, now) - 0.5) * 90, -40 - hash2(now, k) * 40, 0.6);
+      keepSound.play('hammer', { volume: 0.5 });
+      return true;
+    }
+    const s = props.statue;
+    if (s && statueTier() && Math.abs(wx - s.x) < 12 && wy > s.y - 40 && wy < s.y + 4) {
+      spot.x = s.x; spot.y = s.y - 40; spot.until = now + V.bubbleSeconds;
+      spot.text = mood.streak === 1 ? 'A 1-day streak. It’s a start!' : `${mood.streak}-day streak`;
+      return true;
+    }
+    for (const h of chickens) {
+      if (Math.abs(wx - h.x) < 8 && wy > h.y - 12 && wy < h.y + 3) {
+        h.peck = 0.8; spot.x = h.x; spot.y = h.y - 12; spot.text = 'Bawk!'; spot.until = now + 1.6;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** A building was tapped: the bell rings, the mine wheel races, anything else bounces. */
+  function poke(b) {
+    if (!b) return;
+    const p = pokes.get(b.id) ?? { spin: 0, until: 0, squashUntil: 0 };
+    p.until = now + V.poke.spin;
+    p.squashUntil = now + V.poke.squash;
+    pokes.set(b.id, p);
+    if (b.type === 'townhall') { bellUntil = now + V.poke.bell; nextBell = now; }
+  }
+
+  /** Extra clock for a poked building's moving parts (the mine wheel spins faster). */
+  function spin(id) {
+    const p = pokes.get(id);
+    if (!p) return 0;
+    if (now < p.until) p.spin += 0.05;
+    return p.spin;
+  }
+
+  /** A bounce for a poked building: { sx, sy } or null. */
+  function squash(id) {
+    const p = pokes.get(id);
+    if (!p || now >= p.squashUntil) return null;
+    const k = 1 - (p.squashUntil - now) / V.poke.squash;
+    const e = Math.sin(k * Math.PI * 3) * (1 - k) * 0.08;
+    return { sx: 1 + e, sy: 1 - e };
+  }
+
+  /* --- the outside world --- */
+
+  function setAlarm(on) {
+    if (on === alarm) return;
+    alarm = on;
+    for (const v of pool) {
+      if (!v.active) continue;
+      if (on) { if (!v.hidden || v.where !== 'home') { v.hidden = false; v.pathLen = 0; v.timer = 0; v.free = false; } }
+      else if (v.hidden && v.where === 'hall') v.emergeAt = now + 0.6 + v.i * V.reactions.emergeStagger;
+      else { v.pathLen = 0; v.timer = 0.2; }
+    }
+    if (on) { nextBell = now; keepSound.play('bell', { volume: 0.7 }); }
+    buildPropItems();
+  }
+
+  function react(kind) {
+    reaction = { kind, until: now + (kind === 'celebrate' ? V.reactions.celebrate : V.reactions.repair) };
+    for (const v of pool) if (v.active && !v.hidden) { v.pathLen = 0; v.timer = 0.1 + v.i * 0.08; }
+    if (kind === 'celebrate') keepSound.play('cheer', { volume: 0.6 });
+  }
+
+  function visit(name, color) {
+    const v = pool[15];
+    if (v.active) return;
+    Object.assign(v, {
+      active: true, messenger: true, role: 'messenger', key: 'villager', variant: 1, size: V.villagers.size,
+      item: 'heart', hidden: false, leg: 0, x: 11 * TILE, y: (PLOT + 2.6) * D, pathLen: 0, timer: 0, free: false, speedK: 1,
+    });
+    mood.visitLine = `${name} sends a heart!`;
+    if (color) v.variant = 1;
+  }
+
+  return {
+    setLayout,
+    setMood(m) { mood = { ...mood, ...m }; },
+    setWallet(w) { wallet = { gold: w.gold ?? 0, cap: Math.max(1, w.cap ?? 1) }; },
+    setAlarm,
+    react,
+    visit,
+    poke,
+    tap,
+    spin,
+    squash,
+    collect,
+    drawGround,
+    drawAir,
+    drawLabels,
+    drawSky,
+    lights,
+    smoke,
+    // in an alarm every flag turns red (the palette's red, so both themes follow)
+    flag: () => (alarm && cur.P ? rgba(cur.P.btnRed) : null),
+    /** 'own' or 'scout': the same village showing my keep or someone else's (no mood, statue or flame there). */
+    setMode(m) { if (!raid) mode = m; },
+    /** For tests (?debug=1): who is out, where, and what they last said. */
+    get villagers() {
+      return pool.filter((v) => v.active && !v.hidden).map((v) => ({ role: v.role, x: Math.round(v.x), y: Math.round(v.y), doing: v.doing, bubble: now < v.bubbleUntil ? v.bubble : '' }));
+    },
+    get state() {
+      return {
+        alarm, night, weather: weather.kind, event, festival: festival(), sleepy: sleepy(),
+        out: pool.filter((v) => v.active && !v.hidden).length, inside: pool.filter((v) => v.active && v.hidden && v.where === 'hall').length,
+        home: pool.filter((v) => v.active && v.hidden && v.where === 'home').length, active: pool.filter((v) => v.active).length,
+        reaction: reaction && now < reaction.until ? reaction.kind : null, particles: parts.filter((p) => p.alive).length,
+        statue: statueTier(), flame: flameScale(),
+      };
+    },
+  };
+}

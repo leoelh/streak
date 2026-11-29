@@ -339,7 +339,14 @@ export const BALANCE = {
    * changes a battle, so BALANCE.version (replays) stays put.
    */
   rivalry: {
-    version: 1,
+    version: 2,
+
+    /**
+     * Only the last few finished raids keep their recording (the keep's
+     * snapshot, the deck, what fell): the rest are trimmed when a raid
+     * finishes, to keep the database small. Their results stay.
+     */
+    replays_kept: 3,
 
     trophies: {
       win: [0, 10, 16, 24],          // gained by stars (index 0 is a failed attack)
@@ -414,6 +421,66 @@ export const BALANCE = {
 
     /** Lets game_season_check take a fake "now". Only ever true on a test database. */
     allow_fake_time: false,
+  },
+
+  /**
+   * The living village round the keep (js/keep-life.js): only looks, so
+   * nothing here is mirrored on the server. Times in seconds, distances in
+   * world pixels (a tile is 32 across) unless named otherwise.
+   */
+  village: {
+    villagers: {
+      base: 8, perTownHall: 2, max: 15,   // 8 at town hall 1, 15 at the most
+      lowShare: 0.5, lowMin: 4,          // Graphics Low: half of them, never fewer than 4
+      size: 20, kidSize: 14,             // drawn height
+      speed: 24, fleeSpeed: 2.1, sleepySpeed: 0.6,   // px a second; multipliers
+    },
+    /** Who does what, in the order villagers are handed out. */
+    roles: ['smith', 'farmer', 'miner', 'builder', 'guard', 'kid', 'kid', 'villager', 'miner', 'guard', 'builder', 'villager', 'villager', 'miner', 'villager'],
+    work: {
+      dig: 3, unload: 2,                 // miners: at the mine, at the vault
+      hammer: [4, 9], idle: [2, 6], farm: [5, 10], salute: 1.6, forge: [5, 12],
+    },
+    night: { from: 21, to: 6 },          // Morocco time: villagers home, guards with torches
+    sleepy: { homeShare: 0.4, yawnEvery: 8 },   // no habit done yet today
+    reactions: {
+      bellEvery: 1.6,                    // the warning bell while a raid is on
+      emergeStagger: 0.5,                // villagers coming back out, one by one
+      repair: 120,                       // after a raid that got a star: repairing and sweeping
+      celebrate: 12,                     // after the keep held: cheering and confetti
+      confettiEvery: 0.12,
+    },
+    festival: { lanterns: 9, noteEvery: 0.6 },   // every habit done today
+    statueTiers: [1, 7, 30, 100],        // a statue from a 1-day streak; grander at 7, 30, 100
+    flame: { min: 0.45, max: 1.8, fullAt: 60 },   // the town hall's streak flame, by streak days
+    chickens: 3,
+    bubbleSeconds: 3.4,                  // a villager's speech bubble
+    poke: { spin: 2.2, squash: 0.45, bell: 2.4 },   // a tapped building: mine wheel, bounce, bell
+    particles: { high: 110, low: 36 },   // dust, sparks, confetti, notes, hearts, z's
+    weather: {
+      slotHours: 3,                      // the weather changes every 3 hours
+      rain: 0.3, snow: 0.55,             // chance of rain; in winter, the share of that which is snow
+      snowMonths: [11, 0, 1],            // December, January, February (0-based)
+      drops: 90, flakes: 70, puddles: 8, // particles drawn (none on Low)
+    },
+    /**
+     * Decorations by date (Morocco time, inclusive). Islamic dates follow the
+     * moon, so these are the expected days: move them when the dates are
+     * announced. `anniversary` is 'MM-DD' each year, or null for none.
+     */
+    events: [
+      { key: 'ramadan', name: 'Ramadan', from: '2026-02-18', to: '2026-03-19' },
+      { key: 'eid', name: 'Eid al-Fitr', from: '2026-03-20', to: '2026-03-22' },
+      { key: 'eid', name: 'Eid al-Adha', from: '2026-05-27', to: '2026-05-29' },
+      { key: 'ramadan', name: 'Ramadan', from: '2027-02-08', to: '2027-03-09' },
+      { key: 'eid', name: 'Eid al-Fitr', from: '2027-03-10', to: '2027-03-12' },
+      { key: 'eid', name: 'Eid al-Adha', from: '2027-05-16', to: '2027-05-18' },
+      { key: 'ramadan', name: 'Ramadan', from: '2028-01-28', to: '2028-02-25' },
+      { key: 'eid', name: 'Eid al-Fitr', from: '2028-02-26', to: '2028-02-28' },
+      { key: 'eid', name: 'Eid al-Adha', from: '2028-05-05', to: '2028-05-07' },
+    ],
+    anniversary: null,
+    timezone: 'Africa/Casablanca',
   },
 };
 

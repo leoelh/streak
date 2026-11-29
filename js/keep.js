@@ -21,34 +21,35 @@
  * (notifications.js) carries the news, never the chat.
  */
 
-import './keep-debug.js?v=58';   // ?debug=1 only: the memory overlay; first, to see every canvas
-import { supabase, describeError } from './supabase.js?v=58';
-import { requireSession } from './auth.js?v=58';
-import { requireActiveProfile, listProfiles } from './profiles.js?v=58';
-import { el, clear, toast, setBusy, applyProfileTheme, emptyState, initials, skeletonList, fireConfetti } from './ui.js?v=58';
-import { announceWallet, COIN_SVG } from './gold.js?v=58';
-import { deviceTimezone, openChest } from './rewards.js?v=58';
-import { initNotifications, refreshNotifications } from './notifications.js?v=58';
-import { leagueBadge, leagueOf, nextLeague, spanText, shieldLeft, seasonName, LEAGUES } from './keep-league.js?v=58';
-import { drawShieldDome } from './keep-world.js?v=58';
+import './keep-debug.js?v=59';   // ?debug=1 only: the memory overlay; first, to see every canvas
+import { supabase, describeError } from './supabase.js?v=59';
+import { requireSession } from './auth.js?v=59';
+import { requireActiveProfile, listProfiles } from './profiles.js?v=59';
+import { el, clear, toast, setBusy, applyProfileTheme, emptyState, initials, skeletonList, fireConfetti } from './ui.js?v=59';
+import { announceWallet, COIN_SVG } from './gold.js?v=59';
+import { deviceTimezone, openChest } from './rewards.js?v=59';
+import { initNotifications, refreshNotifications, notify } from './notifications.js?v=59';
+import { createVillage } from './keep-life.js?v=59';
+import { leagueBadge, leagueOf, nextLeague, spanText, shieldLeft, seasonName, LEAGUES } from './keep-league.js?v=59';
+import { drawShieldDome } from './keep-world.js?v=59';
 import {
   GAME_NAME, CHARACTERS, RARITIES, BUILDING_INFO, BUILDERS, MAX_CHARACTER_LEVEL, GRID,
   characterInfo, statsAt, levelNow, isBuilding, secondsLeft, formatDuration, gemsToFinish,
   mineStock, formatNumber,
-} from './keep-data.js?v=58';
-import { readKeepPalette, characterCanvas, paintPortrait } from './keep-art.js?v=58';
-import { buildingIcon } from './keep-art-buildings.js?v=58';
-import { createBaseScene } from './keep-scene.js?v=58';
+} from './keep-data.js?v=59';
+import { readKeepPalette, characterCanvas, paintPortrait } from './keep-art.js?v=59';
+import { buildingIcon } from './keep-art-buildings.js?v=59';
+import { createBaseScene } from './keep-scene.js?v=59';
 import {
   BALANCE, buildingAt, troopAt, rulesMatch, DEFENSES, campaignRulesMatch, rivalryRulesMatch, trophyPreview, achievementInfo,
-} from './keep-balance.js?v=58';
-import { openRaid, shortName } from './keep-battle.js?v=58';
-import { openCampaign, mapThumbnail } from './keep-campaign.js?v=58';
-import { openWorldMap } from './keep-worldmap.js?v=58';
-import { WORLDS, levelSpec, dailySpec, endlessSpec, weeklySpec, fromIndex, indexOf } from './keep-levels.js?v=58';
-import { heroStats, heroLevelFor } from './keep-td.js?v=58';
-import { keepSound } from './keep-sound.js?v=58';
-import { releaseCanvases, graphics, setGraphics } from './keep-paint.js?v=58';
+} from './keep-balance.js?v=59';
+import { openRaid, shortName } from './keep-battle.js?v=59';
+import { openCampaign, mapThumbnail } from './keep-campaign.js?v=59';
+import { openWorldMap } from './keep-worldmap.js?v=59';
+import { WORLDS, levelSpec, dailySpec, endlessSpec, weeklySpec, fromIndex, indexOf } from './keep-levels.js?v=59';
+import { heroStats, heroLevelFor } from './keep-td.js?v=59';
+import { keepSound } from './keep-sound.js?v=59';
+import { releaseCanvases, graphics, setGraphics } from './keep-paint.js?v=59';
 
 const NOT_SET_UP = new Set(['PGRST202', '42883', '42P01', 'PGRST205']);
 
@@ -82,6 +83,7 @@ const state = {
 let refs = {};
 let scene = null;
 let P = null;
+let life = null;          // the living village (keep-life.js)
 let leagueMonth = -1;
 
 /* ================================================================== data == */
@@ -275,6 +277,7 @@ function reducedMotion() {
 function setWallet(wallet) {
   if (!wallet) return;
   state.wallet = { ...state.wallet, ...wallet };
+  if (life && !state.scouting) life.setWallet({ gold: state.wallet.gold, cap: capacity() });
   announceWallet(state.profile.id, state.wallet);
   renderHud();
 }
@@ -785,6 +788,8 @@ async function startScouting(other, { revenge = null } = {}) {
       return;
     }
     state.scouting = { profile: other, buildings: keep.buildings, wallet: keep.wallet, loot: lootFor(keep.buildings, keep.wallet, revenge), revenge };
+    const day = new Date().toISOString().slice(0, 10);
+    notify(other.id, 'visit', { by: state.profile.id }, { key: `visit:${state.profile.id}:${day}` }).catch(() => {});
     closeSheet();
     refs.banner.hidden = false;
     clear(refs.banner).append(
@@ -1089,6 +1094,20 @@ function revengeOpen(r) {
   return Date.now() - ended < BALANCE.rivalry.revenge.hours * 3600000;
 }
 
+/**
+ * Does this raid still have its replay? The server keeps only the newest
+ * few finished raids' recordings (BALANCE.rivalry.replays_kept) and trims
+ * the rest when a raid ends; the same rule, worked out from the log.
+ */
+function hasReplay(r) {
+  if (state.league.missing) return true;
+  const when = (x) => Date.parse(x.finished_at ?? x.created_at);
+  const newest = [...state.raids.defense, ...state.raids.attack]
+    .sort((a, b) => when(b) - when(a))
+    .slice(0, BALANCE.rivalry.replays_kept);
+  return newest.some((x) => x.id === r.id);
+}
+
 function revengeCount() {
   return state.raids.defense.filter(revengeOpen).length;
 }
@@ -1151,7 +1170,9 @@ function renderLogSheet() {
               title: `Revenge lasts ${revengeLeft(r)} more`,
               onclick: () => startRevenge(r),
             }, ['🔥 Revenge', el('small', { class: 'raid-log__left', text: revengeLeft(r) })]) : null,
-            el('button', { class: 'btn btn--sm btn--secondary', type: 'button', text: 'Watch replay', onclick: (e) => watchReplay(r, e.currentTarget) }),
+            hasReplay(r)
+              ? el('button', { class: 'btn btn--sm btn--secondary', type: 'button', text: 'Watch replay', onclick: (e) => watchReplay(r, e.currentTarget) })
+              : el('span', { class: 'raid-log__noreplay', title: `Only the last ${BALANCE.rivalry.replays_kept} raids keep a replay`, text: 'No replay' }),
           ]),
         ]);
       })));
@@ -1190,6 +1211,7 @@ async function watchReplay(row, button) {
     const [full] = await read(supabase.from('game_attacks').select('*').eq('id', row.id), 'Couldn’t load that replay.');
     if (button?.isConnected) setBusy(button, false);
     if (!full) throw new KeepError('That raid isn’t there any more.');
+    if (!full.layout?.length) throw new KeepError(`Only the last ${BALANCE.rivalry.replays_kept} raids keep a replay. This one’s result is still in the Log.`);
     scene.suspend(true);
     const mine = full.defender === state.profile.id;
     const line = mine
@@ -1307,6 +1329,8 @@ function closeAway() {
   if (!away) return;
   const { screen, inerted } = away;
   away = null;
+  // the villagers come out: repairs and sweeping after a loss, a party after a defence
+  if (awayReaction) { life?.react(awayReaction); awayReaction = null; }
   screen.dataset.leaving = 'true';
   setTimeout(() => {
     screen.remove();
@@ -1335,11 +1359,12 @@ function showAway(rows) {
         el('span', { class: 'keep-away__cost num', text: `−${formatNumber(r.gold_stolen)} gold${r.defender_trophies_delta ? ` · ${r.defender_trophies_delta > 0 ? '+' : '−'}${Math.abs(r.defender_trophies_delta)} 🏆` : ''} · ${ago(r.created_at)}` }),
       ]),
       el('div', { class: 'keep-away__acts' }, [
-        el('button', { class: 'btn btn--sm btn--secondary', type: 'button', text: 'Watch replay', onclick: (e) => { closeAway(); watchReplay(r, e.currentTarget); } }),
+        hasReplay(r) ? el('button', { class: 'btn btn--sm btn--secondary', type: 'button', text: 'Watch replay', onclick: (e) => { closeAway(); watchReplay(r, e.currentTarget); } }) : null,
         revengeOpen(r) ? el('button', { class: 'btn btn--sm btn--primary', type: 'button', text: '🔥 Revenge', onclick: () => startRevenge(r) }) : null,
       ]),
     ]);
   }));
+  awayReaction = rows[0].stars ? 'repair' : 'celebrate';
   const screen = el('div', { class: 'keep-away', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'keep-away-title' }, [
     el('div', { class: 'keep-away__card' }, [
       el('p', { class: 'keep-away__kicker', text: 'While you were away…' }),
@@ -1708,7 +1733,8 @@ function renderHelpSheet() {
     section('⚔️', 'Raids',
       `${LOOT.attacksPerDay} raids a day. Scout a keep, pick up to ${BALANCE.battle.deckMax} heroes, then drop them on the grass round it.`,
       'One star at 50% destroyed, one for the town hall, one at 100%.',
-      `You take up to ${LOOT.vaultPercent}% of their gold (scaled by how much you destroyed) and half of what’s waiting in each mine you knock down. Nobody is raided below ${LOOT.defenderFloor} gold.`),
+      `You take up to ${LOOT.vaultPercent}% of their gold (scaled by how much you destroyed) and half of what’s waiting in each mine you knock down. Nobody is raided below ${LOOT.defenderFloor} gold.`,
+      `Only the last ${BALANCE.rivalry.replays_kept} raids keep a replay; older ones keep their result in the Log.`),
     section('🔥', 'Revenge',
       `When someone raids you and gets a star, you have ${R.revenge.hours} hours to hit back, once. A revenge goes through their shield and doesn’t use one of your ${LOOT.attacksPerDay} raids.`,
       `Win it with ${R.revenge.min_stars} stars or more and you take back what they stole, plus ${R.revenge.bonus_percent}%. A revenge can’t be answered with another one.`),
@@ -1723,6 +1749,9 @@ function renderHelpSheet() {
       `A season is one calendar month. When it ends, everyone opens a chest by their league, and trophies above ${R.season.reset_above} keep ${R.season.keep_percent}% of what’s above it. Past seasons stay on the Rivalry sheet.`),
     section('🗺️', 'The campaign',
       'A hundred levels against the Gloom over five worlds, plus Today’s map, Endless and the Weekly boss. It pays a little gold, cards and hero XP; real life pays more.'),
+    section('🏡', 'The village',
+      'Villagers live round your keep: miners cart gold to the vault, builders climb the scaffolding, guards walk the walls. When a raid comes they run into the town hall, and afterwards they repair, or celebrate if the keep held.',
+      'Finish every habit for a festival in the square; with none done yet, the village is sleepy. Your streak raises a statue and feeds a flame on the town hall. Tap a villager to hear what’s on their mind, and tap a mine’s coin bubble to collect.'),
     section('🎁', 'Achievements',
       `${R.achievements.length} of them, from a first raid won to level 100. Each one opens a chest on the Rivalry sheet.`),
     section('🔔', 'Notifications',
@@ -1860,7 +1889,7 @@ async function finishNow(b, button) {
 }
 
 async function collect(b, button) {
-  setBusy(button, true, 'Collecting…');
+  if (button) setBusy(button, true, 'Collecting…');
   try {
     const result = await call('game_collect', { p_profile: state.profile.id, p_building: b.id }, 'Couldn’t collect that gold.');
     // The server wound the mine's clock forward; read the row back so the
@@ -1871,7 +1900,7 @@ async function collect(b, button) {
     toast(result.collected ? `+${formatNumber(result.collected)} gold collected.` : 'Nothing to collect yet.', { type: result.collected ? 'success' : 'info', duration: 2200 });
     renderSheet();
   } catch (error) {
-    setBusy(button, false);
+    if (button?.isConnected) setBusy(button, false);
     toast(error.message, { type: 'error' });
   }
 }
@@ -2380,6 +2409,110 @@ function pushScene() {
     mode: scouting ? 'scout' : 'own',
     flag: scouting ? scouting.profile.avatar_color : state.profile.avatar_color,
   });
+  refreshLife();
+}
+
+/* ============================================================== village == */
+
+/** The village's view of the keep on screen: footprints, levels, what's being built. */
+function refreshLife() {
+  if (!life) return;
+  const list = state.scouting ? state.scouting.buildings : state.buildings;
+  life.setMode(state.scouting ? 'scout' : 'own');
+  life.setLayout(list.filter((b) => state.types.get(b.type)).map((b) => ({
+    id: b.id, type: b.type, x: b.x, y: b.y, w: state.types.get(b.type).width, h: state.types.get(b.type).height,
+    level: levelNow(b), building: isBuilding(b),
+  })));
+  if (!state.scouting) life.setWallet({ gold: state.wallet.gold, cap: capacity() });
+}
+
+/** '#d9530b' → [217, 83, 11], for the statue's sash. */
+function rgbOf(hex) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(String(hex ?? '').trim());
+  if (!m) return [200, 90, 40];
+  const n = parseInt(m[1], 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+const VISITS_KEY = 'streak.keep.visitsShown';
+let villageMissing = false;
+let villageAlarm = false;
+let villageLoading = false;
+let awayReaction = null;
+
+/**
+ * Today's habits and streak (festival, sleepy, statue, flame), a raid being
+ * played on this keep right now (the alarm), and visitors (a messenger).
+ * One small read, on the bell's 30-second beat while the keep is open.
+ */
+async function loadVillage() {
+  if (!life || villageMissing || villageLoading || state.raid || state.battleOpen) return;
+  villageLoading = true;
+  try {
+    const v = await call('game_village', { p_profile: state.profile.id }, 'Couldn’t check on the village.', T);
+    life.setMood({ total: v.habits ?? 0, done: v.done ?? 0, streak: v.streak ?? 0, color: rgbOf(state.profile.avatar_color) });
+    if (v.under_attack && !villageAlarm) {
+      villageAlarm = true;
+      life.setAlarm(true);
+      toast('Your keep is under attack! The villagers are running for the town hall.', { type: 'info', duration: 6000 });
+    } else if (!v.under_attack && villageAlarm) {
+      villageAlarm = false;
+      life.setAlarm(false);
+      // The raid is over: its "While you were away" card now (the villagers
+      // react when it closes), or straight to repairs or a party if a battle
+      // or the map is in the way.
+      await refreshRaids({ announce: true });
+      if (!away) {
+        const last = state.raids.defense[0];
+        if (last) life.react(last.stars ? 'repair' : 'celebrate');
+      }
+    }
+    // a messenger for each visitor not shown yet this session
+    let shown = [];
+    try { shown = JSON.parse(sessionStorage.getItem(VISITS_KEY) ?? '[]'); } catch { shown = []; }
+    const fresh = (v.visits ?? []).filter((x) => !shown.includes(`${x.by}:${x.at}`) && x.by !== state.profile.id);
+    if (fresh.length) {
+      const who = profileOf(fresh[fresh.length - 1].by);
+      life.visit(who?.name ?? 'Someone', who?.avatar_color);
+      try { sessionStorage.setItem(VISITS_KEY, JSON.stringify([...shown, ...fresh.map((x) => `${x.by}:${x.at}`)].slice(-20))); } catch { /* this visit only */ }
+    }
+  } catch (error) {
+    if (NOT_SET_UP.has(error.code)) villageMissing = true;
+  } finally {
+    villageLoading = false;
+  }
+}
+
+/** Coins from a mine's bubble fly up to the gold counter. */
+function coinFlight(from, n = 6) {
+  const target = refs.res.querySelector('.keep-res--gold .keep-res__coin') ?? refs.res;
+  const to = target.getBoundingClientRect();
+  if (reducedMotion() || !to.width) return;
+  for (let i = 0; i < n; i += 1) {
+    const coinEl = el('span', { class: 'keep-coin-fly', 'aria-hidden': 'true' });
+    coinEl.innerHTML = COIN_SVG;
+    coinEl.style.left = `${from.x - 10}px`;
+    coinEl.style.top = `${from.y - 10}px`;
+    document.body.append(coinEl);
+    const dx = to.left + to.width / 2 - from.x;
+    const dy = to.top + to.height / 2 - from.y;
+    const lift = -40 - Math.random() * 40;
+    coinEl.animate([
+      { transform: 'translate(0, 0) scale(0.6)', opacity: 0 },
+      { transform: `translate(${dx * 0.35 + (Math.random() - 0.5) * 40}px, ${lift}px) scale(1)`, opacity: 1, offset: 0.35 },
+      { transform: `translate(${dx}px, ${dy}px) scale(0.7)`, opacity: 0.9 },
+    ], { duration: 620 + i * 70, easing: 'cubic-bezier(0.45, 0, 0.55, 1)', fill: 'forwards' }).finished
+      .catch(() => {}).finally(() => coinEl.remove());
+  }
+}
+
+/** A tap on a mine's coin bubble: collect straight away, coins to the counter. */
+async function collectFromBubble(b, at) {
+  if (state.scouting) return;
+  keepSound.wake();
+  keepSound.play('coin');
+  coinFlight(at);
+  await collect(b, null);
 }
 
 function select(id) {
@@ -2422,6 +2555,7 @@ function tick() {
       toast(`${typeName(b.type)} level ${levelNow(b)} is ready.`, { type: 'success', duration: 2600 });
     }
     renderHud();
+    refreshLife();
     if (state.sheet === 'build') renderSheet();
   }
   lastBusy = busy;
@@ -2499,12 +2633,18 @@ export async function initKeepPage() {
   }
   announceWallet(profile.id, state.wallet, { animate: false });
 
+  life = createVillage({ mode: 'own' });
+  if (new URLSearchParams(window.location.search).get('debug') === '1') window.__village = life;
   scene = createBaseScene(refs.canvas, {
+    life,
     onTap(b) {
       cancelPlacing();
+      keepSound.wake();
       if (!b) { closeSheet(); return; }
+      life.poke(b);      // the bell rings, the mine wheel races, anything else bounces
       select(b.id);
     },
+    onCollect: (b, at) => collectFromBubble(b, at),
     onMove: moveBuilding,
     onGhost() { if (state.placing) renderPlaceBar(); },
     locked: () => Boolean(state.scouting),
@@ -2561,6 +2701,7 @@ export async function initKeepPage() {
 
   // The bell's poll says when a raid landed, a shield moved or a chest is waiting.
   window.addEventListener('streak:notify-poll', (event) => {
+    loadVillage();
     const d = event.detail ?? {};
     state.league.achievementsWaiting = Math.max(0, (d.rewards ?? 0) - state.league.unclaimed.length);
     if (state.raid || state.battleOpen) return;
@@ -2582,6 +2723,7 @@ export async function initKeepPage() {
   const linked = ['raid', 'revenge', 'replay', 'season', 'open'].some((k) => new URLSearchParams(window.location.search).has(k));
   loadLeague().then(async () => {
     leagueMonth = new Date().getMonth();
+    loadVillage();
     await refreshRaids({ announce: !linked && recall(PLACE_KEY) !== 'campaign' });
     if (linked) {
       openFromLink(window.location.search);

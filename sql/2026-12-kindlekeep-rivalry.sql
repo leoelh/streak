@@ -39,7 +39,7 @@ create table if not exists public.game_rivalry_rules (
 );
 
 insert into public.game_rivalry_rules (id, rules) values (1, '{
-  "version": 1,
+  "version": 2,
   "life": {
     "habit_gold": 50,
     "task_gold": 15,
@@ -49,7 +49,8 @@ insert into public.game_rivalry_rules (id, rules) values (1, '{
     "habit_shield_hours": 4
   },
   "rivalry": {
-    "version": 1,
+    "version": 2,
+    "replays_kept": 3,
     "trophies": {
       "win": [0, 10, 16, 24],
       "per_100_above": 4,

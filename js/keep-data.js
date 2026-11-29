@@ -13,7 +13,7 @@
  * imports nothing.
  */
 
-import { troopAt } from './keep-balance.js?v=58';
+import { troopAt } from './keep-balance.js?v=59';
 
 export const GAME_NAME = 'Kindlekeep';
 export const GRID = 20;
@@ -178,3 +178,20 @@ export function mineStock(b, level, now = Date.now()) {
 }
 
 export const formatNumber = (n) => Math.round(Number(n) || 0).toLocaleString();
+
+/**
+ * What villagers say when tapped (keep-life.js adds lines about your day:
+ * habits left, the streak, a full vault). Short enough for a bubble.
+ */
+export const VILLAGER_LINES = {
+  any: ['Is it payday?', 'Lovely day for a walk.', 'Have you seen my chicken?', 'I could do with a nap.', 'Nice keep you’ve got.', 'Mind the puddles!', 'Who left this cart here?'],
+  miner: ['Gold doesn’t dig itself.', 'Another cartful, boss!', 'My back, my poor back.'],
+  builder: ['Almost done… probably.', 'Measure twice, hammer once.', 'Hard hat? What hard hat?'],
+  guard: ['All quiet on the wall.', 'Halt! Oh, it’s you.', 'I saw a bird. Very suspicious.'],
+  smith: ['Hot iron, mind your fingers!', 'Need a new sword?', 'Clang! Clang!'],
+  farmer: ['The carrots are coming along.', 'Rain would be nice.', 'Don’t step on the beans!'],
+  kid: ['You’re it!', 'Can’t catch me!', 'Tag! Tag!'],
+  messenger: ['Special delivery!'],
+  villager: ['Fresh bread at the square!', 'Did you hear the bell earlier?'],
+  repair: ['They knocked over my cabbages!', 'Good as new in no time.', 'Who does this to a wall?'],
+};

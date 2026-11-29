@@ -137,4 +137,22 @@ const SFX = {
   lose: (v) => [392, 330, 262].forEach((f, i) => tone({ type: 'sawtooth', from: f, to: f * 0.97, dur: 0.4, gain: 0.08, delay: i * 0.22, volume: v })),
   levelup: (v) => [523, 784, 1047, 1568].forEach((f, i) => tone({ type: 'triangle', from: f, dur: 0.22, gain: 0.13, delay: i * 0.09, volume: v })),
   click: (v) => tone({ type: 'triangle', from: 900, to: 700, dur: 0.05, gain: 0.06, volume: v }),
+  // the village (keep-life.js)
+  bell: (v) => {
+    // a church-ish bell: a strike and its ringing overtones
+    for (const [f, g] of [[660, 0.12], [1320, 0.05], [1980, 0.03]]) tone({ type: 'sine', from: f, to: f * 0.995, dur: 1.2, gain: g, volume: v });
+    noise({ dur: 0.04, gain: 0.08, filter: 'highpass', from: 4000, volume: v });
+  },
+  hammer: (v) => {
+    noise({ dur: 0.05, gain: 0.18, filter: 'bandpass', from: 2400, q: 6, volume: v });
+    tone({ type: 'square', from: 1900, to: 1700, dur: 0.05, gain: 0.03, volume: v });
+  },
+  cheer: (v) => {
+    noise({ dur: 1.1, gain: 0.12, filter: 'bandpass', from: 900, to: 1500, q: 0.7, volume: v });
+    [523, 659, 784].forEach((f, i) => tone({ type: 'triangle', from: f, dur: 0.25, gain: 0.07, delay: 0.15 + i * 0.12, volume: v }));
+  },
+  chirp: (v) => {
+    for (let i = 0; i < 3; i += 1) tone({ type: 'sine', from: 2600 + i * 180, to: 3600, dur: 0.07, gain: 0.04, delay: i * 0.11, volume: v });
+  },
+  wind: (v) => noise({ dur: 2.2, gain: 0.05, filter: 'lowpass', from: 300, to: 700, volume: v }),
 };

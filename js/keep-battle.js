@@ -15,15 +15,16 @@
  * own randomness is the sim's seeded generator, so a replay is exact.
  */
 
-import { el, clear, prefersReducedMotion, fireConfetti, countUp } from './ui.js?v=58';
-import { COIN_SVG } from './gold.js?v=58';
-import { BALANCE, DEFENSES, buildingAt } from './keep-balance.js?v=58';
-import { createBattle, createReplay, inDeployZone, roundPos } from './keep-sim.js?v=58';
-import { createBaseScene } from './keep-scene.js?v=58';
-import { TILE, TILT, drawCharacter, characterCanvas, rgba, mix, readKeepPalette } from './keep-art.js?v=58';
-import { HEIGHTS } from './keep-art-buildings.js?v=58';
-import { characterInfo, formatNumber } from './keep-data.js?v=58';
-import { leagueOf, leagueBadge } from './keep-league.js?v=58';
+import { el, clear, prefersReducedMotion, fireConfetti, countUp } from './ui.js?v=59';
+import { COIN_SVG } from './gold.js?v=59';
+import { BALANCE, DEFENSES, buildingAt } from './keep-balance.js?v=59';
+import { createBattle, createReplay, inDeployZone, roundPos } from './keep-sim.js?v=59';
+import { createBaseScene } from './keep-scene.js?v=59';
+import { TILE, TILT, drawCharacter, characterCanvas, rgba, mix, readKeepPalette } from './keep-art.js?v=59';
+import { HEIGHTS } from './keep-art-buildings.js?v=59';
+import { characterInfo, formatNumber } from './keep-data.js?v=59';
+import { leagueOf, leagueBadge } from './keep-league.js?v=59';
+import { createVillage } from './keep-life.js?v=59';
 
 /** How tall each troop is drawn, in world pixels (a tile is 32 across). */
 const SIZE = {
@@ -221,12 +222,18 @@ export function openRaid(opts) {
 
   /* =========================================================== the scene == */
 
+  // The defender's villagers: the bell rings, flags go red, and everyone
+  // runs into the town hall while guards take torches to the walls.
+  const village = createVillage({ mode: 'raid' });
+  village.setLayout(attack.layout.map((b) => ({ id: b.id, type: b.type, x: b.x, y: b.y, w: b.w, h: b.h, level: b.level, building: false })));
+
   const scene = createBaseScene(canvas, {
     beforeDraw: frame,
     busy: () => true,
     afterDraw: draw,
     onTap: tap,
     locked: () => true,
+    life: village,
   });
   const view = {};
   scene.setData({

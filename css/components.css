@@ -8582,6 +8582,7 @@ button.keep-chip:active { transform: scale(0.94); }
   font-size: var(--text-2xs);
   font-weight: var(--weight-semibold);
 }
+.raid-log__noreplay { font-size: var(--text-xs); color: var(--text-faint); text-align: center; white-space: nowrap; }
 .raid-log__revenged { font-size: var(--text-xs); color: var(--positive); font-weight: var(--weight-semibold); }
 @media (max-width: 420px) {
   .raid-log__row { flex-wrap: wrap; }
@@ -8758,6 +8759,10 @@ button.keep-chip:active { transform: scale(0.94); }
 .help-sec { display: flex; flex-direction: column; gap: 6px; }
 .help-sec__title { font-family: var(--font-game); font-weight: 400; font-size: 1.15rem; }
 .help-sec p { font-size: var(--text-sm); line-height: var(--leading-snug); color: var(--text-muted); }
+
+/* Kindlekeep's village: coins from a mine's bubble fly to the gold counter. */
+.keep-coin-fly { position: fixed; z-index: var(--z-game); width: 20px; height: 20px; pointer-events: none; filter: drop-shadow(0 2px 0 color-mix(in srgb, var(--keep-outline) 70%, transparent)); }
+.keep-coin-fly svg { width: 100%; height: 100%; }
 
 /* ==========================================================================
    Form fields on touch screens — keep this last in the file

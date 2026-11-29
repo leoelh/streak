@@ -14,18 +14,19 @@
  *   wheel / trackpad: zoom around the pointer; arrows pan, + and − zoom
  */
 
-import { TILE, TILT, readKeepPalette } from './keep-art.js?v=58';
+import { TILE, TILT, readKeepPalette } from './keep-art.js?v=59';
 import {
   drawBuilding, drawBuildingOverlay, drawRubble, footprint, heightOf, lightsOf, smokeOf,
-} from './keep-art-buildings.js?v=58';
+} from './keep-art-buildings.js?v=59';
 import {
   WORLD_PX, drawGround, drawWater, treesInView, drawTree, villagers, drawCritters, drawSmoke, drawFireflies,
   drawFog, daylight, drawDaylight, drawGlows, drawHaze,
-} from './keep-world.js?v=58';
-import { beginFrame, bucketFor, clearSprites, canvasScale, fitScale } from './keep-paint.js?v=58';
+} from './keep-world.js?v=59';
+import { beginFrame, bucketFor, clearSprites, canvasScale, fitScale, graphics } from './keep-paint.js?v=59';
+import { villageClock } from './keep-life.js?v=59';
 import {
   GRID, HIDDEN_FROM_SCOUTS, levelNow, isBuilding, buildProgress, secondsLeft, formatDuration, mineStock,
-} from './keep-data.js?v=58';
+} from './keep-data.js?v=59';
 
 const PLOT_W = GRID * TILE;
 const PLOT_D = GRID * TILE * TILT;
@@ -34,6 +35,10 @@ const TAP_SLOP = 8;
 export function createBaseScene(canvas, hooks = {}) {
   const ctx = canvas.getContext('2d');
   let P = readKeepPalette();
+  // The living village (keep-life.js): villagers, props, weather. Optional.
+  const life = hooks.life ?? null;
+  let hourAt = -1e9;
+  let hourNow = 12;
 
   const data = {
     buildings: [],
@@ -101,6 +106,23 @@ export function createBaseScene(canvas, hooks = {}) {
       const f = footprint(b, def(b.type));
       const tall = heightOf(b.type, data.mode === 'attack' ? b.level : levelNow(b));
       if (w.x >= f.x - 2 && w.x <= f.x + f.w + 2 && w.y >= f.y - tall && w.y <= f.y + f.d + 2) return b;
+    }
+    return null;
+  }
+
+  /** A gold mine whose coin bubble is under this world point (same place drawBuildingOverlay draws it). */
+  function bubbleAt(w) {
+    const now = Date.now();
+    const k = 1 / Math.max(0.6, cam.s);
+    for (const b of data.buildings) {
+      if (b.type !== 'goldmine' || levelNow(b, now) < 1 || isBuilding(b, now)) continue;
+      const level = levelNow(b, now);
+      if (mineStock(b, data.levels.get(`goldmine:${level}`), now) < 1) continue;
+      const f = footprint(b, def(b.type));
+      const r = 11 * Math.min(1.5, k);
+      const x = f.x + f.w / 2;
+      const y = f.y - (heightOf(b.type, level) + 10) - r;
+      if (Math.hypot(w.x - x, w.y - y) < r + 9) return b;
     }
     return null;
   }
@@ -258,11 +280,13 @@ export function createBaseScene(canvas, hooks = {}) {
     const calm = still();
     const tt = calm ? 0.6 : t;          // the clock the scenery moves by
     const bucket = bucketFor(k);
-    const light = battle ? { tint: null, lights: 0 } : daylight(new Date(), hourOverride);
+    if (now - hourAt > 30000) { hourAt = now; hourNow = villageClock().hour; }
+    const light = battle ? { tint: null, lights: 0 } : daylight(new Date(), hourOverride ?? hourNow);
     const dark = P.grass[1] < 150;
 
     drawGround(c, P, v, bucket, { grid: Boolean(ghost) });
     drawWater(c, P, v, tt, bucket);
+    life?.drawGround(c, P, tt, v);
 
     const walls = new Set(data.buildings
       .filter((b) => b.type === 'wall' && b.id !== ghost?.id && !(battle && battle.stateOf(b.id)?.destroyed))
@@ -281,7 +305,9 @@ export function createBaseScene(canvas, hooks = {}) {
         stock = { amount, full: row && amount >= row.capacity };
       }
       return {
-        t: tt, level, building, stock, walls, flag: data.flag, scale: cam.s, dpr: css.dpr, selected: b.id === selectedId,
+        // a tapped mine's wheel runs ahead for a moment (life.spin); flags go red in an alarm
+        t: tt + (life?.spin(b.id) ?? 0), level, building, stock, walls, flag: life?.flag() ?? data.flag,
+        scale: cam.s, dpr: css.dpr, selected: b.id === selectedId,
       };
     };
 
@@ -297,7 +323,7 @@ export function createBaseScene(canvas, hooks = {}) {
       if (battle) {
         const st = battle.stateOf(b.id) ?? {};
         if (st.destroyed) { drawRubble(c, b, d, P); continue; }
-        const o = { t: tt, level: b.level, walls, flag: data.flag, scale: cam.s, dpr: css.dpr, aim: st.aim, attack: st.attack };
+        const o = { t: tt, level: b.level, walls, flag: life?.flag() ?? data.flag, scale: cam.s, dpr: css.dpr, aim: st.aim, attack: st.attack };
         items.push({
           y: f.y + f.d,
           draw: () => {
@@ -314,12 +340,26 @@ export function createBaseScene(canvas, hooks = {}) {
         continue;
       }
       const o = options(b);
-      items.push({ y: f.y + f.d, draw: () => drawBuilding(c, b, d, P, o) });
+      const sq = life?.squash(b.id);
+      items.push({
+        y: f.y + f.d,
+        draw: sq
+          ? () => {
+              // a tapped building bounces on its foot
+              const fx = f.x + f.w / 2;
+              const fy = f.y + f.d;
+              c.save(); c.translate(fx, fy); c.scale(sq.sx, sq.sy); c.translate(-fx, -fy);
+              drawBuilding(c, b, d, P, o);
+              c.restore();
+            }
+          : () => drawBuilding(c, b, d, P, o),
+      });
       if (light.lights > 0) glowPoints.push(...lightsOf(b, d, o.level));
       if (!calm) smokePoints.push(...smokeOf(b, d, o.level));
     }
     for (const tr of treesInView(v, Boolean(battle))) items.push({ y: tr.y, draw: () => drawTree(c, P, tr, tt, bucket, calm) });
-    if (!battle && !calm) items.push(...villagers(P, t, v));
+    if (life) life.collect(items, P, t, v, { calm, scale: cam.s, low: graphics() === 'low' });
+    else if (!battle && !calm) items.push(...villagers(P, t, v));
     items.sort((a, b) => a.y - b.y);
     for (const it of items) it.draw(c);
 
@@ -329,7 +369,9 @@ export function createBaseScene(canvas, hooks = {}) {
       drawBuilding(c, g, def(ghost.type), P, { ...o, selected: false, ghost: { valid: ghost.valid }, lift: 6 });
     }
 
+    life?.drawAir(c, P, tt);
     if (!battle) {
+      if (!calm) life?.smoke(smokePoints);
       drawSmoke(c, P, smokePoints, t);
       if (!calm) drawCritters(c, P, t, v, light.tint === 'night');
     }
@@ -341,6 +383,7 @@ export function createBaseScene(canvas, hooks = {}) {
       c.setTransform(1, 0, 0, 1, 0, 0);
       drawDaylight(c, P, canvas.width, canvas.height, light, dark);
       c.restore();
+      if (light.lights > 0) life?.lights(glowPoints);
       drawGlows(c, P, glowPoints, light.lights, t);
       if (light.tint === 'night' && !calm) drawFireflies(c, P, t, v);
     }
@@ -350,6 +393,14 @@ export function createBaseScene(canvas, hooks = {}) {
         if (!def(b.type) || !visible(b) || b.id === ghost?.id) continue;
         drawBuildingOverlay(c, b, def(b.type), P, options(b));
       }
+    }
+    if (life) {
+      // weather over the whole screen, then speech bubbles over the weather
+      c.save();
+      c.setTransform(1, 0, 0, 1, 0, 0);
+      life.drawSky(c, P, t, canvas.width, canvas.height, css.dpr, light);
+      c.restore();
+      life.drawLabels(c, P);
     }
     c.save();
     c.setTransform(css.dpr, 0, 0, css.dpr, 0, 0);
@@ -548,6 +599,9 @@ export function createBaseScene(canvas, hooks = {}) {
     // A tap.
     if (!g.moved) {
       const w = toWorld(p.x, p.y);
+      const mine = data.mode === 'own' ? bubbleAt(w) : null;
+      if (mine) { hooks.onCollect?.(mine, { x: e.clientX, y: e.clientY }); return; }
+      if (data.mode !== 'attack' && life?.tap(w.x, w.y)) return;
       const b = hit(w);
       hooks.onTap?.(b, { x: Math.floor(w.x / TILE), y: Math.floor(w.y / (TILE * TILT)) }, { x: w.x / TILE, y: w.y / (TILE * TILT) });
     }

@@ -15,10 +15,10 @@
  * in keep-art-buildings.js, the landscape in keep-world.js.
  */
 
-import { characterInfo, RARITIES } from './keep-data.js?v=58';
+import { characterInfo, RARITIES } from './keep-data.js?v=59';
 import {
   TAU, rgba, mix, shade, rrect, circle, ellipse, paint, pathOf, line, blob, canvasScale,
-} from './keep-paint.js?v=58';
+} from './keep-paint.js?v=59';
 
 export { rgba, mix };
 export const TILE = 32;      // world pixels per tile, across

@@ -20,9 +20,9 @@
  * notify() below.
  */
 
-import { supabase, describeError } from './supabase.js?v=58';
-import { listProfiles } from './profiles.js?v=58';
-import { paintGamesDot, countMyTurns, setGamesDotRefresher } from './turns.js?v=58';
+import { supabase, describeError } from './supabase.js?v=59';
+import { listProfiles } from './profiles.js?v=59';
+import { paintGamesDot, countMyTurns, setGamesDotRefresher } from './turns.js?v=59';
 
 const POLL_MS = 30_000;
 const MIN_GAP_MS = 10_000;        // coming back to the app polls at once, but never in bursts
@@ -133,6 +133,8 @@ export function describe(n, nameOf, meId) {
     case 'daily_result':
       if (!p.winner) return { icon: '🤝', text: 'Yesterday’s daily challenge was a tie', href: 'games.html#daily' };
       return { icon: '🏅', text: p.winner === meId ? 'You won yesterday’s daily challenge' : `${nameOf(p.winner)} won yesterday’s daily challenge`, href: 'games.html#daily' };
+    case 'visit':
+      return { icon: '💌', text: `${by} came by to look at your keep`, href: 'keep.html' };
     case 'legacy':
       return { icon: '🎮', text: p.body ?? 'A game update', href: 'games.html' };
     default:
