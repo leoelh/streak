@@ -14,26 +14,27 @@
  * place this page talks to Supabase.
  */
 
-import { supabase, describeError } from './supabase.js?v=53';
-import { requireSession } from './auth.js?v=53';
-import { requireActiveProfile, listProfiles } from './profiles.js?v=53';
-import { el, clear, toast, setBusy, applyProfileTheme, emptyState, initials, skeletonList, fireConfetti } from './ui.js?v=53';
-import { announceWallet, COIN_SVG } from './gold.js?v=53';
-import { deviceTimezone } from './rewards.js?v=53';
+import { supabase, describeError } from './supabase.js?v=54';
+import { requireSession } from './auth.js?v=54';
+import { requireActiveProfile, listProfiles } from './profiles.js?v=54';
+import { el, clear, toast, setBusy, applyProfileTheme, emptyState, initials, skeletonList, fireConfetti } from './ui.js?v=54';
+import { announceWallet, COIN_SVG } from './gold.js?v=54';
+import { deviceTimezone } from './rewards.js?v=54';
 import {
   GAME_NAME, CHARACTERS, RARITIES, BUILDING_INFO, BUILDERS, MAX_CHARACTER_LEVEL, GRID,
   characterInfo, statsAt, levelNow, isBuilding, secondsLeft, formatDuration, gemsToFinish,
   mineStock, formatNumber,
-} from './keep-data.js?v=53';
-import { readKeepPalette, characterCanvas, paintPortrait } from './keep-art.js?v=53';
-import { buildingIcon } from './keep-art-buildings.js?v=53';
-import { createBaseScene } from './keep-scene.js?v=53';
-import { BALANCE, buildingAt, troopAt, rulesMatch, DEFENSES } from './keep-balance.js?v=53';
-import { openRaid, shortName } from './keep-battle.js?v=53';
-import { openCampaign, mapThumbnail } from './keep-campaign.js?v=53';
-import { MAPS } from './keep-maps.js?v=53';
-import { heroStats } from './keep-td.js?v=53';
-import { keepSound } from './keep-sound.js?v=53';
+} from './keep-data.js?v=54';
+import { readKeepPalette, characterCanvas, paintPortrait } from './keep-art.js?v=54';
+import { buildingIcon } from './keep-art-buildings.js?v=54';
+import { createBaseScene } from './keep-scene.js?v=54';
+import { BALANCE, buildingAt, troopAt, rulesMatch, DEFENSES, campaignRulesMatch } from './keep-balance.js?v=54';
+import { openRaid, shortName } from './keep-battle.js?v=54';
+import { openCampaign, mapThumbnail } from './keep-campaign.js?v=54';
+import { openWorldMap } from './keep-worldmap.js?v=54';
+import { WORLDS, levelSpec, dailySpec, endlessSpec, weeklySpec, fromIndex, indexOf } from './keep-levels.js?v=54';
+import { heroStats, heroLevelFor } from './keep-td.js?v=54';
+import { keepSound } from './keep-sound.js?v=54';
 
 const NOT_SET_UP = new Set(['PGRST202', '42883', '42P01', 'PGRST205']);
 
@@ -55,7 +56,7 @@ const state = {
   raid: null,           // the open raid or replay
   raids: { loaded: false, missing: false, defense: [], attack: [], today: 0, unseen: 0 },
   logView: 'defense',
-  campaign: { loaded: false, missing: false, maps: new Map(), progress: new Map() },
+  campaign: { loaded: false, missing: false, tier: 0, progress: new Map(), daily: [], endless: [], weekly: [] },
   battleOpen: false,
 };
 
@@ -174,7 +175,7 @@ function renderHud() {
   refs.title.textContent = scouting ? `${scouting.profile.name}’s keep` : GAME_NAME;
   refs.sub.textContent = scouting
     ? `Town hall ${townHall(buildings)} · scouting`
-    : `${state.profile.name} · Town hall ${townHall()}`;
+    : `${state.profile.name} · Town hall ${townHall()}${state.campaign.tier ? ` · ★ Prestige ${state.campaign.tier}` : ''}`;
 
   clear(refs.res);
   if (scouting) {
@@ -1220,166 +1221,292 @@ async function upgradeHero(key, button) {
 
 const HERO_PICK_KEY = 'streak.keep.campaignHero';
 
+/** Everything the campaign hub shows: tier, progress, and both profiles' Daily, Endless and Weekly. */
 async function loadCampaign() {
   try {
-    const [maps, progress] = await Promise.all([
-      supabase.from('game_campaign_maps').select('*').order('sort'),
-      supabase.from('game_campaign_progress').select('*').eq('profile_id', state.profile.id),
+    const open = await call('game_campaign_open', { p_profile: state.profile.id }, 'Couldn’t open the campaign.');
+    const since = new Date(Date.parse(`${open.today}T12:00:00Z`) - 70 * 86400000).toISOString().slice(0, 10);
+    const [progress, daily, endless, weekly] = await Promise.all([
+      read(supabase.from('game_campaign_progress').select('*').eq('profile_id', state.profile.id).eq('tier', open.tier), 'Couldn’t load your campaign.'),
+      read(supabase.from('game_campaign_daily').select('*').gte('day', since), 'Couldn’t load the Daily map.'),
+      read(supabase.from('game_campaign_endless').select('*'), 'Couldn’t load Endless.'),
+      read(supabase.from('game_campaign_weekly').select('*').eq('week', open.week), 'Couldn’t load the Weekly boss.'),
     ]);
-    if (maps.error || progress.error) {
-      const error = maps.error ?? progress.error;
-      if (NOT_SET_UP.has(error.code)) {
-        state.campaign = { ...state.campaign, loaded: true, missing: true };
-        return;
-      }
-      throw new Error(describeError(error, 'Couldn’t load the campaign.'));
-    }
     state.campaign = {
       loaded: true,
       missing: false,
-      maps: new Map(maps.data.map((m) => [m.key, m])),
-      progress: new Map(progress.data.map((p) => [p.map, p])),
+      stale: !campaignRulesMatch(open.rules),
+      tier: open.tier,
+      today: open.today,
+      week: open.week,
+      progress: new Map(progress.map((p) => [`${p.world}-${p.level}`, p])),
+      daily,
+      endless,
+      weekly,
     };
+    if (open.wallet) setWallet(open.wallet);
   } catch (error) {
-    state.campaign.loaded = true;
-    toast(error.message || 'Couldn’t load the campaign.', { type: 'error' });
+    state.campaign = { ...state.campaign, loaded: true, missing: NOT_SET_UP.has(error.code), error: error.message };
   }
+  renderHud();
+}
+
+function heroPickedKey() {
+  try { return localStorage.getItem(HERO_PICK_KEY); } catch { return null; }
 }
 
 function pickedHero() {
   const owned = ownedHeroes();
-  let key = null;
-  try { key = localStorage.getItem(HERO_PICK_KEY); } catch { /* a convenience only */ }
-  return owned.find((c) => c.character === key) ?? owned[0] ?? null;
+  return owned.find((c) => c.character === heroPickedKey()) ?? owned[0] ?? null;
 }
 
-function starsOn(key) {
-  return state.campaign.progress.get(key)?.stars ?? 0;
+/** The row of heroes to take into battle, with each one's campaign level. */
+function heroPicker() {
+  const hero = pickedHero();
+  const row = el('div', { class: 'camp-pick', role: 'radiogroup', 'aria-label': 'Hero for the battle' });
+  const caption = el('span', { class: 'camp-pick__ability' });
+  const describe = (c) => {
+    const info = characterInfo(c.character);
+    const st = heroStats(c.character, c.level, c.xp ?? 0);
+    caption.textContent = `${info.name}: ${st.ability?.name ?? ''} · campaign level ${st.campLevel}`;
+  };
+  for (const c of ownedHeroes()) {
+    const info = characterInfo(c.character);
+    const camp = heroLevelFor(c.xp ?? 0);
+    const b = el('button', {
+      class: `camp-pick__hero hero-card--${info.rarity}`,
+      type: 'button',
+      role: 'radio',
+      'aria-checked': String(hero?.character === c.character),
+      'aria-label': `${info.name}, campaign level ${camp}`,
+      style: `--rarity: var(${RARITIES[info.rarity].token})`,
+      onclick: () => {
+        try { localStorage.setItem(HERO_PICK_KEY, c.character); } catch { /* a convenience only */ }
+        for (const x of row.children) x.setAttribute('aria-checked', String(x === b));
+        describe(c);
+      },
+    }, [characterCanvas(c.character, 48, P), el('span', { class: 'camp-pick__name', text: shortName(c.character) }), el('span', { class: 'camp-pick__lv num', title: 'Campaign level', text: String(camp) })]);
+    row.append(b);
+  }
+  if (hero) describe(hero);
+  return el('div', { class: 'camp-pick__wrap' }, [
+    el('div', { class: 'camp-pick__head' }, [el('span', { class: 'camp-pick__title', text: 'Your hero' }), caption]),
+    row,
+  ]);
+}
+
+function nextLevel() {
+  for (let i = 0; i < 100; i += 1) {
+    const { world, level } = fromIndex(i);
+    if ((state.campaign.progress.get(`${world}-${level}`)?.stars ?? 0) < 1) return { world, level };
+  }
+  return null;
+}
+
+/** Days in a row this profile had the best Daily score, counting back from yesterday. */
+function dailyStreak() {
+  const C = state.campaign;
+  let n = 0;
+  for (let k = 1; k < 70; k += 1) {
+    const day = new Date(Date.parse(`${C.today}T12:00:00Z`) - k * 86400000).toISOString().slice(0, 10);
+    const rows = C.daily.filter((r) => r.day === day && r.score !== null);
+    const mine = rows.find((r) => r.profile_id === state.profile.id);
+    if (!mine || mine.score < Math.max(...rows.map((r) => r.score))) break;
+    n += 1;
+  }
+  return n;
+}
+
+const whoIs = (id) => (id === state.profile.id ? 'You' : nameOf(id));
+
+function scoreLine(rows, field, unit) {
+  if (!rows.length) return 'Nobody yet.';
+  return [...rows].sort((a, b) => b[field] - a[field]).map((r) => `${whoIs(r.profile_id)} ${formatNumber(r[field])}${unit}`).join(' · ');
 }
 
 function renderCampaignSheet() {
   const C = state.campaign;
   if (!C.loaded) {
     loadCampaign().then(() => { if (state.sheet === 'campaign') renderSheet(); });
-    refs.sheet.append(sheetHead('Campaign', 'Loading the maps…'), el('div', { class: 'keep-sheet__body' }, skeletonList(3)));
+    refs.sheet.append(sheetHead('Campaign', 'Loading…'), el('div', { class: 'keep-sheet__body' }, skeletonList(3)));
     return;
   }
-  if (C.missing) {
-    refs.sheet.append(sheetHead('Campaign', 'One database step first'), el('div', { class: 'keep-sheet__body' }, emptyState({
+  if (C.missing || C.error) {
+    refs.sheet.append(sheetHead('Campaign', C.missing ? 'One database step first' : 'Couldn’t open it'), el('div', { class: 'keep-sheet__body' }, emptyState(C.missing ? {
       title: 'The campaign needs one database step',
-      body: 'Run sql/2026-11-kindlekeep-campaign.sql in the Supabase SQL editor, then reload this page.',
+      body: 'Run sql/2026-11-kindlekeep-worlds.sql in the Supabase SQL editor, then reload this page.',
       actionLabel: 'Reload',
       onAction: () => window.location.reload(),
-    })));
+    } : { title: 'Couldn’t open the campaign', body: C.error, actionLabel: 'Try again', onAction: () => { state.campaign.loaded = false; renderSheet(); } })));
     return;
   }
-  const total = MAPS.reduce((n, m) => n + starsOn(m.key), 0);
-  const hero = pickedHero();
+  const total = [...C.progress.values()].reduce((n, p) => n + p.stars + (p.heroic ? 1 : 0) + (p.iron ? 1 : 0), 0);
+  const won = [...C.progress.values()].filter((p) => p.stars >= 1).length;
+  const nxt = nextLevel();
+  const worldOpen = Boolean(C.progress.get('1-20')?.stars) || C.tier > 0;
+  const dailyOpen = Boolean(C.progress.get('1-5')?.stars) || C.tier > 0;
+  const today = C.daily.filter((r) => r.day === C.today);
+  const mineToday = today.find((r) => r.profile_id === state.profile.id);
+  const weekEndless = C.endless.filter((r) => r.week === C.week);
+  const best = new Map();
+  for (const r of C.endless) best.set(r.profile_id, Math.max(best.get(r.profile_id) ?? 0, r.best));
+  const myWeekly = C.weekly.find((r) => r.profile_id === state.profile.id);
+  const attemptsLeft = BALANCE.campaign.rewards.weekly_attempts - (myWeekly?.attempts ?? 0);
+  const daily = dailySpec(C.today);
+  const endless = endlessSpec(C.week);
+  const weekly = weeklySpec(C.week);
+  const streak = dailyStreak();
 
-  // Who fights alongside the towers.
-  const heroes = ownedHeroes();
-  const picker = el('div', { class: 'camp-pick', role: 'radiogroup', 'aria-label': 'Hero for the battle' }, heroes.map((c) => {
-    const info = characterInfo(c.character);
-    const on = hero?.character === c.character;
-    return el('button', {
-      class: `camp-pick__hero hero-card--${info.rarity}`,
-      type: 'button',
-      role: 'radio',
-      'aria-checked': String(on),
-      style: `--rarity: var(${RARITIES[info.rarity].token})`,
-      onclick: () => {
-        try { localStorage.setItem(HERO_PICK_KEY, c.character); } catch { /* a convenience only */ }
-        renderSheet();
-      },
-    }, [characterCanvas(c.character, 48, P), el('span', { class: 'camp-pick__name', text: shortName(c.character) }), el('span', { class: 'camp-pick__lv num', text: String(c.level) })]);
-  }));
-  const heroInfo = hero ? characterInfo(hero.character) : null;
-  const ability = hero ? heroStats(hero.character, hero.level).ability : null;
-
-  const cards = MAPS.map((m, i) => {
-    const row = C.maps.get(m.key);
-    const stars = starsOn(m.key);
-    const prev = i > 0 ? MAPS[i - 1] : null;
-    const locked = prev && starsOn(prev.key) < 1;
-    const waves = row?.waves ?? 0;
-    const reward = row
-      ? stars >= 3
-        ? `All stars won. Each win pays ${row.win_gold} gold, 3 a day.`
-        : `Each new star pays ${row.star_gold} gold and ${row.star_cards} hero cards.`
-      : '';
-    const thumb = mapThumbnail(m.key, 132, 96, P);
-    return el('article', { class: `camp-card${locked ? ' is-locked' : ''}`, 'aria-label': `${m.name}, ${stars} of 3 stars${locked ? ', locked' : ''}` }, [
-      el('div', { class: 'camp-card__art' }, [thumb, el('span', { class: 'camp-card__n num', text: String(i + 1) })]),
-      el('div', { class: 'camp-card__text' }, [
-        el('h3', { class: 'camp-card__name', text: m.name }),
-        el('span', { class: 'camp-card__stars', 'aria-hidden': 'true' }, [1, 2, 3].map((n) => el('span', { class: n <= stars ? 'is-on' : '', text: '★' }))),
-        el('p', { class: 'camp-card__blurb', text: m.blurb }),
-        el('p', { class: 'camp-card__meta', text: locked ? `Win ${prev.name} to unlock.` : `${waves} waves · ${reward}` }),
-        locked ? null : el('button', {
-          class: 'btn-game btn-game--small',
-          type: 'button',
-          disabled: !hero,
-          onclick: (e) => { keepSound.wake(); startCampaign(m.key, e.currentTarget); },
-        }, stars ? 'Play again' : 'Play'),
-      ]),
-    ]);
-  });
-
-  const body = el('div', { class: 'keep-sheet__body' }, [
-    el('div', { class: 'camp-pick__head' }, [
-      el('span', { class: 'camp-pick__title', text: 'Your hero' }),
-      heroInfo && ability ? el('span', { class: 'camp-pick__ability', text: `${heroInfo.name}: ${ability.name}` }) : null,
+  const modeCard = (kind, spec, title, lines, action, extra = null) => el('article', { class: `camp-mode camp-mode--${kind}` }, [
+    el('div', { class: 'camp-card__art' }, [mapThumbnail(spec, 104, 104, P), extra]),
+    el('div', { class: 'camp-card__text' }, [
+      el('h3', { class: 'camp-card__name', text: title }),
+      ...lines.filter(Boolean).map((t) => el('p', { class: 'camp-card__meta', text: t })),
+      action,
     ]),
-    picker,
-    ...cards,
-    el('p', { class: 'faint keep-hint', text: 'Gold from the campaign is a bonus. Ticking a habit still pays 50, more than a map.' }),
   ]);
-  refs.sheet.append(sheetHead('Campaign', `${total} of ${MAPS.length * 3} stars`), body);
+
+  const nextSpec = nxt ? levelSpec(nxt.world, nxt.level, { tier: C.tier }) : null;
+  const body = el('div', { class: 'keep-sheet__body' }, [
+    C.stale ? el('p', { class: 'keep-reason is-bad', text: 'The campaign’s rules were updated. Reload the page before playing.' }) : null,
+    heroPicker(),
+    el('article', { class: 'camp-mode camp-mode--map' }, [
+      el('div', { class: 'camp-card__art' }, [mapThumbnail(nextSpec ?? levelSpec(5, 20), 104, 104, P), el('span', { class: 'camp-card__n num', text: nxt ? `${nxt.world}-${nxt.level}` : '★' })]),
+      el('div', { class: 'camp-card__text' }, [
+        el('h3', { class: 'camp-card__name', text: nxt ? WORLDS[nxt.world - 1].name : 'Every level won' }),
+        el('p', { class: 'camp-card__meta', text: `${won} of 100 levels · ${total} of 500 stars${C.tier ? ` · tier ${C.tier}` : ''}` }),
+        el('span', { class: 'camp-progress', 'aria-hidden': 'true' }, el('span', { style: `transform: scaleX(${(won / 100).toFixed(3)})` })),
+        el('div', { class: 'camp-mode__actions' }, [
+          nxt ? el('button', { class: 'btn-game btn-game--small', type: 'button', text: `Play ${nxt.world}-${nxt.level}`, onclick: (e) => startCampaign('normal', nxt, e.currentTarget) }) : null,
+          el('button', { class: 'btn-game btn-game--blue btn-game--small', type: 'button', text: 'Open the map', onclick: () => openMap() }),
+        ]),
+      ]),
+    ]),
+    modeCard('daily', daily, 'Today’s map', [
+      `${daily.worldInfo.name} · the same for everyone, one try a day.`,
+      today.length ? `Today: ${scoreLine(today.filter((r) => r.score !== null), 'score', '')}` : 'Nobody has played it yet today.',
+      streak ? `Daily wins in a row: ${streak}` : null,
+    ], el('button', {
+      class: 'btn-game btn-game--small', type: 'button', disabled: !dailyOpen || Boolean(mineToday),
+      text: mineToday ? 'Played today' : dailyOpen ? 'Play today’s map' : 'Opens at 1-5',
+      onclick: (e) => startCampaign('daily', null, e.currentTarget),
+    })),
+    modeCard('endless', endless, 'Endless', [
+      `${endless.worldInfo.name} this week · a new mutation every ${BALANCE.campaign.modes.endless.mutationEvery} waves.`,
+      `This week: ${scoreLine(weekEndless, 'best', ' waves')}`,
+      best.size ? `Best ever: ${[...best].sort((a, b) => b[1] - a[1]).map(([id, b]) => `${whoIs(id)} ${b}`).join(' · ')}` : null,
+    ], el('button', {
+      class: 'btn-game btn-game--small', type: 'button', disabled: !worldOpen,
+      text: worldOpen ? 'Play Endless' : 'Opens after world 1',
+      onclick: (e) => startCampaign('endless', null, e.currentTarget),
+    })),
+    modeCard('weekly', weekly, BALANCE.campaign.bosses[weekly.boss].name, [
+      'This week’s boss. Damage from every attempt adds up; most by Sunday wins a chest.',
+      `This week: ${scoreLine(C.weekly, 'damage', '')}`,
+      `${Math.max(0, attemptsLeft)} of ${BALANCE.campaign.rewards.weekly_attempts} attempts left`,
+    ], el('button', {
+      class: 'btn-game btn-game--red btn-game--small', type: 'button', disabled: !dailyOpen || attemptsLeft <= 0,
+      text: !dailyOpen ? 'Opens at 1-5' : attemptsLeft > 0 ? 'Fight the boss' : 'No attempts left',
+      onclick: (e) => startCampaign('weekly', null, e.currentTarget),
+    })),
+    won >= 100 ? el('article', { class: 'camp-mode camp-mode--prestige' }, [
+      el('div', { class: 'camp-card__text' }, [
+        el('h3', { class: 'camp-card__name', text: `Prestige: tier ${C.tier + 1}` }),
+        el('p', { class: 'camp-card__meta', text: `Start the campaign again: enemies ${Math.round(BALANCE.campaign.modes.tier.hp * 100)}% tougher, rewards ${Math.round(BALANCE.campaign.rewards.tier_bonus * 100)}% better, and a badge for your keep.` }),
+        el('button', { class: 'btn-game btn-game--gold btn-game--small', type: 'button', text: `Go to tier ${C.tier + 1}`, onclick: (e) => prestige(e.currentTarget) }),
+      ]),
+    ]) : null,
+    el('p', { class: 'faint keep-hint', text: 'Gold from the campaign is a bonus. Ticking a habit still pays 50, more than any level.' }),
+  ]);
+  refs.sheet.append(sheetHead('Campaign', `${total} of 500 stars${C.tier ? ` · tier ${C.tier}` : ''}`), body);
 }
 
-async function startCampaign(mapKey, button) {
+let worldMap = null;
+
+function openMap() {
+  closeSheet();
+  scene.suspend(true);
+  refs.keep.inert = true;
+  worldMap = openWorldMap({
+    progress: new Map(state.campaign.progress),
+    tier: state.campaign.tier,
+    heroPicker,
+    play: (world, level, mode) => startCampaign(mode, { world, level }, null),
+    onClose: () => {
+      worldMap = null;
+      if (!state.battleOpen) { refs.keep.inert = false; scene.suspend(false); }
+    },
+  });
+}
+
+async function prestige(button) {
+  setBusy(button, true, 'Starting over…');
+  try {
+    const result = await call('game_campaign_prestige', { p_profile: state.profile.id }, 'Couldn’t start the next tier.');
+    toast(`Tier ${result.tier}: the campaign starts again, tougher and richer.`, { type: 'success' });
+    fireConfetti({ colours: ['--game-gold', '--keep-btn-gold', '--keep-gem'], count: 60 });
+    state.campaign.loaded = false;
+    renderSheet();
+  } catch (error) {
+    setBusy(button, false);
+    toast(error.message, { type: 'error' });
+  }
+}
+
+async function startCampaign(mode, at, button) {
+  if (state.campaign.stale) { toast('The campaign’s rules were updated. Reload the page first.', { type: 'error' }); return; }
   const hero = pickedHero();
   if (!hero) return;
   if (button) setBusy(button, true, 'Opening…');
   let run;
   try {
-    run = await call('game_campaign_start', { p_profile: state.profile.id, p_map: mapKey, p_hero: hero.character }, 'Couldn’t start that battle.');
+    run = await call('game_campaign_start', {
+      p_profile: state.profile.id, p_mode: mode, p_world: at?.world ?? null, p_level: at?.level ?? null, p_hero: hero.character,
+    }, 'Couldn’t start that battle.');
   } catch (error) {
-    if (button) setBusy(button, false);
+    if (button?.isConnected) setBusy(button, false);
     toast(error.message, { type: 'error' });
     return;
   }
   if (button?.isConnected) setBusy(button, false);
+  const spec = mode === 'daily' ? dailySpec(run.today)
+    : mode === 'endless' ? endlessSpec(run.week)
+      : mode === 'weekly' ? weeklySpec(run.week)
+        : levelSpec(at.world, at.level, { tier: run.tier, mode });
+  const following = at && mode === 'normal' ? fromIndex(indexOf(at.world, at.level) + 1) : null;
   state.battleOpen = true;
   scene.suspend(true);
   refs.keep.inert = true;
+  worldMap?.hide(true);
   openCampaign({
-    mapKey,
+    spec,
     heroKey: hero.character,
     heroLevel: hero.level,
+    heroXp: hero.xp ?? 0,
     flag: state.profile.avatar_color,
-    finish: (stars) => call('game_campaign_finish', { p_profile: state.profile.id, p_run: run.run, p_stars: stars }, 'Couldn’t save the result.'),
-    onClose: async (result, { replay } = {}) => {
+    next: following && following.world <= 5,
+    finish: (result) => call('game_campaign_finish', { p_profile: state.profile.id, p_run: run.run, p_result: result }, 'Couldn’t save the result.'),
+    onClose: async (result, { replay, next } = {}) => {
       state.battleOpen = false;
+      if (result?.wallet) setWallet(result.wallet);
+      try {
+        const keep = await loadKeep(state.profile.id);
+        state.characters = keep.characters;
+      } catch { /* the rewards are saved; the list catches up on the next open */ }
+      await loadCampaign();
+      if (replay) { startCampaign(mode, at, null); return; }
+      if (next && following) { startCampaign('normal', following, null); return; }
+      if (worldMap) {
+        worldMap.close();
+        openMap();
+        return;
+      }
       refs.keep.inert = false;
       scene.suspend(false);
-      if (result?.wallet) {
-        setWallet(result.wallet);
-        const p = state.campaign.progress.get(mapKey) ?? { map: mapKey, stars: 0, wins: 0 };
-        state.campaign.progress.set(mapKey, { ...p, stars: Math.max(p.stars, result.best ?? 0) });
-        if ((result.rewards ?? []).some((r) => r.kind === 'cards')) {
-          try {
-            const keep = await loadKeep(state.profile.id);
-            state.characters = keep.characters;
-          } catch { /* the cards are saved; the list catches up on the next open */ }
-        }
-      }
       if (state.sheet) renderSheet();
-      if (replay) startCampaign(mapKey, null);
     },
   });
 }
-
 
 /* ================================================================ scene == */
 
@@ -1527,7 +1654,7 @@ export async function initKeepPage() {
   window.matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', repaint);
 
   document.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape' || refs.heroModal.open || state.raid || state.battleOpen) return;
+    if (e.key !== 'Escape' || refs.heroModal.open || state.raid || state.battleOpen || worldMap) return;
     if (state.placing) cancelPlacing();
     else if (state.sheet) closeSheet();
     else if (state.scouting) { stopScouting(); renderTabs(); }
@@ -1552,6 +1679,7 @@ export async function initKeepPage() {
   });
 
   refreshRaids({ announce: true });
+  loadCampaign();
 
   // First visit: open the Build list so there's an obvious first move.
   if (state.buildings.length === 1) {

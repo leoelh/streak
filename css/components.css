@@ -7588,6 +7588,206 @@ button.game-chip:active { transform: scale(0.92); }
 }
 
 
+/* --- the campaign hub (the Campaign tab's sheet) --------------------------- */
+.camp-pick__wrap { display: flex; flex-direction: column; gap: 4px; flex-shrink: 0; }
+.camp-mode {
+  flex-shrink: 0;
+  display: grid;
+  grid-template-columns: 104px minmax(0, 1fr);
+  gap: var(--space-3);
+  padding: var(--space-2);
+  border-radius: 18px;
+  background: var(--surface-2);
+  border: 2px solid color-mix(in srgb, var(--keep-outline) 25%, transparent);
+  box-shadow: 0 3px 0 color-mix(in srgb, var(--keep-outline) 22%, transparent);
+}
+.camp-mode .camp-card__art { height: 104px; }
+.camp-mode .camp-card__n { width: auto; min-width: 26px; padding: 0 6px; border-radius: var(--radius-pill); font-size: 0.8rem; }
+.camp-mode--daily { background: color-mix(in srgb, var(--keep-btn-gold) 12%, var(--surface-2)); }
+.camp-mode--endless { background: color-mix(in srgb, var(--keep-magic) 12%, var(--surface-2)); }
+.camp-mode--weekly { background: color-mix(in srgb, var(--keep-btn-red) 12%, var(--surface-2)); }
+.camp-mode--prestige { grid-template-columns: 1fr; background: linear-gradient(135deg, color-mix(in srgb, var(--keep-btn-gold) 30%, var(--surface-2)), var(--surface-2)); }
+.camp-mode__actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: 4px; }
+.camp-progress {
+  display: block;
+  width: 100%;
+  height: 10px;
+  margin: 2px 0;
+  border-radius: var(--radius-pill);
+  border: 2px solid var(--keep-outline);
+  background: var(--surface-sunk);
+  overflow: hidden;
+}
+.camp-progress span { display: block; height: 100%; background: linear-gradient(180deg, var(--keep-btn-gold), var(--keep-btn-gold-dark)); transform-origin: left center; }
+.prestige-badge {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 0 8px;
+  border-radius: var(--radius-pill);
+  background: linear-gradient(180deg, var(--keep-btn-gold), var(--keep-btn-gold-dark));
+  color: var(--keep-outline);
+  font-family: var(--font-game);
+  font-size: 0.8rem;
+  border: 1.5px solid var(--keep-outline);
+}
+
+/* --- the world map ----------------------------------------------------------- */
+.wmap {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-game);
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  background: var(--keep-hud);
+  overscroll-behavior: none;
+}
+.wmap[hidden] { display: none; }
+.wmap__head {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: calc(var(--safe-top) + 8px) max(12px, var(--safe-right)) 10px max(12px, var(--safe-left));
+  background: linear-gradient(180deg, var(--keep-hud), color-mix(in srgb, var(--keep-hud) 85%, transparent));
+  box-shadow: 0 4px 0 color-mix(in srgb, var(--keep-outline) 50%, transparent);
+}
+.wmap__title { font-family: var(--font-game); font-weight: 400; font-size: 1.5rem; color: var(--keep-hud-text); line-height: 1.05; }
+.wmap__sub { color: color-mix(in srgb, var(--keep-hud-text) 75%, transparent); font-size: var(--text-sm); }
+.wmap__scroll {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
+}
+.wmap__world { position: relative; max-width: 640px; margin: 0 auto; }
+.wmap__art { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.wmap__nodes { position: absolute; inset: 0; list-style: none; margin: 0; padding: 0; }
+.wmap__node-wrap { position: absolute; transform: translate(-50%, -50%); }
+.wmap__node {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  border: 3px solid var(--keep-outline);
+  background: radial-gradient(circle at 38% 30%, color-mix(in srgb, var(--keep-btn-blue) 40%, var(--game-white)), var(--keep-btn-blue-dark));
+  box-shadow: 0 4px 0 var(--keep-outline), 0 8px 14px color-mix(in srgb, var(--keep-outline) 35%, transparent);
+  color: var(--game-white);
+  transition: transform 100ms var(--ease-out);
+}
+.wmap__node:active { transform: translateY(3px); box-shadow: 0 1px 0 var(--keep-outline); }
+.wmap__node:focus-visible { outline: 3px solid var(--keep-btn-gold); outline-offset: 4px; }
+.wmap__node.is-done { background: radial-gradient(circle at 38% 30%, color-mix(in srgb, var(--keep-btn-green) 40%, var(--game-white)), var(--keep-btn-green-dark)); }
+.wmap__node.is-boss { width: 68px; height: 68px; background: radial-gradient(circle at 38% 30%, color-mix(in srgb, var(--keep-btn-red) 40%, var(--game-white)), var(--keep-btn-red-dark)); }
+.wmap__node.is-locked { background: radial-gradient(circle at 38% 30%, var(--keep-stone-light), var(--keep-stone-dark)); color: var(--keep-outline); filter: saturate(0.4); }
+.wmap__node.is-next { animation: node-pulse 1.4s var(--ease-in-out) infinite; }
+@keyframes node-pulse {
+  50% { box-shadow: 0 4px 0 var(--keep-outline), 0 0 0 9px color-mix(in srgb, var(--keep-btn-gold) 55%, transparent); transform: scale(1.06); }
+}
+.wmap__num { font-family: var(--font-game); font-size: 1.3rem; text-shadow: 0 2px 0 var(--keep-outline); }
+.wmap__stars {
+  position: absolute;
+  bottom: -14px;
+  left: 50%;
+  display: flex;
+  transform: translateX(-50%);
+  font-size: 15px;
+  line-height: 1;
+  color: color-mix(in srgb, var(--keep-outline) 30%, var(--keep-stone));
+  -webkit-text-stroke: 1px var(--keep-outline);
+}
+.wmap__stars .is-on { color: var(--keep-btn-gold); }
+.wmap__marks { position: absolute; top: -8px; right: -10px; display: flex; gap: 1px; }
+.wmap__marks i {
+  display: grid; place-items: center;
+  width: 20px; height: 20px;
+  border-radius: 50%;
+  font-style: normal; font-size: 11px;
+  border: 1.5px solid var(--keep-outline);
+  background: var(--keep-btn-red);
+  color: var(--game-white);
+}
+.wmap__marks i.is-iron { background: var(--keep-stone-dark); }
+.wmap__sheet {
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  width: min(560px, calc(100% - 16px));
+  max-height: 78%;
+  transform: translateX(-50%);
+  margin-bottom: calc(var(--safe-bottom) + 8px);
+  border-radius: 24px;
+  background: var(--surface);
+  border: 2px solid color-mix(in srgb, var(--keep-outline) 30%, transparent);
+  box-shadow: 0 6px 0 color-mix(in srgb, var(--keep-outline) 35%, transparent), 0 18px 40px color-mix(in srgb, var(--keep-outline) 40%, transparent);
+  animation: sheet-in 260ms var(--ease-out);
+}
+.wmap__sheet[hidden] { display: none; }
+.wmap__level-stars { display: flex; align-items: center; gap: 4px; font-size: 2rem; flex-wrap: wrap; }
+.camp-star.is-static { animation: none; transform: none; font-size: 2rem; }
+.wmap__badge {
+  margin-left: 6px;
+  padding: 2px 10px;
+  border-radius: var(--radius-pill);
+  border: 2px solid color-mix(in srgb, var(--keep-outline) 35%, transparent);
+  font-family: var(--font-game);
+  font-size: 0.85rem;
+  color: var(--text-faint);
+}
+.wmap__badge.is-on { background: var(--keep-btn-gold); color: var(--keep-outline); border-color: var(--keep-outline); }
+.wmap__play { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2); padding-bottom: 4px; }
+.wmap__play .btn-game:first-child { grid-column: 1 / -1; }
+
+/* --- battle additions ------------------------------------------------------- */
+.camp-boss {
+  position: absolute;
+  left: 50%;
+  top: calc(var(--safe-top) + 58px);
+  z-index: 2;
+  width: min(330px, calc(100% - 32px));
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  pointer-events: none;
+}
+.camp-boss[hidden] { display: none; }
+.camp-boss__name { font-family: var(--font-game); font-size: 1rem; color: var(--game-white); text-shadow: 0 2px 0 var(--keep-outline); }
+.camp-boss__track {
+  position: relative;
+  width: 100%;
+  height: 14px;
+  border-radius: var(--radius-pill);
+  border: 2px solid var(--keep-outline);
+  background: color-mix(in srgb, var(--keep-hud) 85%, transparent);
+  overflow: hidden;
+}
+.camp-boss__fill, .camp-boss__shield { position: absolute; inset: 0; transform-origin: left center; }
+.camp-boss__fill { background: linear-gradient(180deg, var(--keep-btn-red), var(--keep-btn-red-dark)); transition: transform 120ms linear; }
+.camp-boss__shield { background: color-mix(in srgb, var(--keep-gem) 70%, transparent); height: 5px; top: auto; }
+.camp-boss.is-under .camp-boss__name::after { content: ' (underground)'; opacity: 0.8; }
+.camp-boss.is-enraged .camp-boss__fill { animation: boss-rage 0.5s steps(2) infinite; }
+@keyframes boss-rage { 50% { filter: brightness(1.5); } }
+.camp-boss:not([hidden]) ~ .camp-wave { top: calc(var(--safe-top) + 104px); }
+.camp.is-weekly .camp-pill--lives { display: none; }
+.camp-menu__opt--rally { left: -52px; top: 46px; animation-delay: 120ms; width: 44px; height: 44px; margin: -22px 0 0 -22px; }
+.camp-menu__opt.is-special { width: 62px; height: 62px; margin: -31px 0 0 -31px; background: radial-gradient(circle at 40% 30%, color-mix(in srgb, var(--keep-magic) 45%, var(--game-white)), var(--keep-gloom-dark)); }
+.camp-menu__opt.is-special .camp-menu__cost { color: var(--keep-btn-gold); }
+.camp-score { display: flex; flex-direction: column; align-items: center; }
+.camp-score b { font-family: var(--font-game); font-weight: 400; font-size: 3rem; line-height: 1; color: var(--keep-btn-gold-dark); }
+.camp-score span { font-size: var(--text-sm); color: var(--text-muted); }
+
+@media (prefers-reduced-motion: reduce) {
+  :root[data-motion='system'] .wmap__node.is-next,
+  :root[data-motion='system'] .camp-boss.is-enraged .camp-boss__fill { animation: none; }
+}
+
 /* ---------- the Kindlekeep card on the Games page ------------------------ */
 
 .keep-card {

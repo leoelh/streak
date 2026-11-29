@@ -14,18 +14,18 @@
  *   wheel / trackpad: zoom around the pointer; arrows pan, + and − zoom
  */
 
-import { TILE, TILT, readKeepPalette } from './keep-art.js?v=53';
+import { TILE, TILT, readKeepPalette } from './keep-art.js?v=54';
 import {
   drawBuilding, drawBuildingOverlay, drawRubble, footprint, heightOf, lightsOf, smokeOf,
-} from './keep-art-buildings.js?v=53';
+} from './keep-art-buildings.js?v=54';
 import {
   WORLD_PX, drawGround, drawWater, treesInView, drawTree, villagers, drawCritters, drawSmoke, drawFireflies,
   drawFog, daylight, drawDaylight, drawGlows, drawHaze,
-} from './keep-world.js?v=53';
-import { beginFrame, bucketFor, clearSprites } from './keep-paint.js?v=53';
+} from './keep-world.js?v=54';
+import { beginFrame, bucketFor, clearSprites } from './keep-paint.js?v=54';
 import {
   GRID, HIDDEN_FROM_SCOUTS, levelNow, isBuilding, buildProgress, secondsLeft, formatDuration, mineStock,
-} from './keep-data.js?v=53';
+} from './keep-data.js?v=54';
 
 const PLOT_W = GRID * TILE;
 const PLOT_D = GRID * TILE * TILT;

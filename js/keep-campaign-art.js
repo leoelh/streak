@@ -7,15 +7,21 @@
  * size (paintMapGround) and everything else is drawn over it each frame.
  */
 
-import { TILE, TILT, coin } from './keep-art.js?v=53';
+import { TILE, TILT, coin } from './keep-art.js?v=54';
 import {
   TAU, rgba, mix, shade, rrect, circle, ellipse, paint, texture, blob, seeded, hash2, gameText, line,
-} from './keep-paint.js?v=53';
-import { distToPolyline } from './keep-maps.js?v=53';
+} from './keep-paint.js?v=54';
+import { distToPolyline } from './keep-maps.js?v=54';
 
 /* ============================================================== ground == */
 
+// Each world's ground: grass and earth, sand and rock, snow, swamp, ash.
 const BIOMES = {
+  valley: (P) => ({ base: P.grass, light: P.grassLight, dark: P.grassDark, road: P.dirt, roadLight: P.dirtLight, roadDark: P.dirtDark, tex: 'grass', tufts: true, river: 'water' }),
+  canyon: (P) => ({ base: mix(P.sand, P.dirt, 0.35), light: P.sand, dark: mix(P.dirt, P.fire, 0.12), road: mix(P.dirtLight, P.white, 0.2), roadLight: mix(P.sand, P.white, 0.4), roadDark: P.dirt, tex: 'speck', tufts: false, river: 'water' }),
+  frost: (P) => ({ base: mix(P.white, P.waterLight, 0.18), light: P.white, dark: mix(P.stoneLight, P.waterLight, 0.4), road: mix(P.stone, P.dirt, 0.35), roadLight: mix(P.stoneLight, P.white, 0.4), roadDark: P.stoneDark, tex: 'speck', tufts: false, river: 'ice' }),
+  swamp: (P) => ({ base: mix(P.grassDeep, P.mud, 0.35), light: mix(P.grassDark, P.leaf, 0.3), dark: mix(P.grassDeep, P.outline, 0.25), road: mix(P.mud, P.dirtDark, 0.3), roadLight: P.mud, roadDark: mix(P.outline, P.mud, 0.5), tex: 'grass', tufts: true, river: 'water' }),
+  volcano: (P) => ({ base: mix(P.cliffDark, P.dirtDark, 0.45), light: mix(P.cliff, P.dirt, 0.35), dark: mix(P.cliffDark, P.outline, 0.3), road: mix(P.dirtDark, P.cliff, 0.3), roadLight: mix(P.dirt, P.cliffLight, 0.3), roadDark: mix(P.outline, P.dirtDark, 0.5), tex: 'speck', tufts: false, river: 'lava' }),
   meadow: (P) => ({ base: P.grass, light: P.grassLight, dark: P.grassDark, road: P.dirt, roadLight: P.dirtLight, roadDark: P.dirtDark, tex: 'grass' }),
   river: (P) => ({ base: mix(P.grass, P.meadow, 0.3), light: P.grassLight, dark: P.grassDark, road: P.dirt, roadLight: P.dirtLight, roadDark: P.dirtDark, tex: 'grass' }),
   hollows: (P) => ({ base: mix(P.grassDark, P.grass, 0.45), light: P.grass, dark: P.grassDeep, road: mix(P.dirt, P.dirtDark, 0.3), roadLight: P.dirt, roadDark: P.dirtDark, tex: 'grass' }),
@@ -23,7 +29,7 @@ const BIOMES = {
 };
 
 export function biome(P, key) {
-  return (BIOMES[key] ?? BIOMES.meadow)(P);
+  return (BIOMES[key] ?? BIOMES.valley)(P);
 }
 
 function strokePath(c, pts, width, color) {
@@ -50,7 +56,7 @@ function offsetPath(pts, off) {
  * ({ left, top, right, bottom }, which may reach past the 400 × 720 map).
  */
 export function paintMapGround(c, P, map, area) {
-  const B = biome(P, map.info.biome);
+  const B = biome(P, map.biome);
   c.fillStyle = rgba(B.base);
   c.fillRect(area.left, area.top, area.right - area.left, area.bottom - area.top);
   for (let gy = Math.floor(area.top / 56) - 1; gy <= Math.ceil(area.bottom / 56); gy += 1) {
@@ -64,12 +70,23 @@ export function paintMapGround(c, P, map, area) {
 
   // river and banks
   if (map.river) {
+    const [deep, mid, light] = B.river === 'lava' ? [mix(P.roofDark, P.outline, 0.3), P.fire, P.fireCore]
+      : B.river === 'ice' ? [mix(P.waterLight, P.roofAlt, 0.4), P.waterLight, P.white] : [P.waterDeep, P.water, mix(P.water, P.waterLight, 0.55)];
     strokePath(c, map.river, 74, rgba(shade(P, B.roadDark, 0.1)));
-    strokePath(c, map.river, 66, rgba(P.dirtLight));
-    strokePath(c, map.river, 58, rgba(P.waterDeep));
-    strokePath(c, map.river, 42, rgba(P.water));
-    strokePath(c, map.river, 16, rgba(mix(P.water, P.waterLight, 0.55)));
+    strokePath(c, map.river, 66, rgba(B.river === 'water' ? P.dirtLight : B.roadDark));
+    strokePath(c, map.river, 58, rgba(deep));
+    strokePath(c, map.river, 42, rgba(mid));
+    strokePath(c, map.river, 16, rgba(light, B.river === 'ice' ? 0.7 : 1));
+    if (B.river === 'ice') {
+      const rnd = seeded(31);
+      for (let i = 0; i < map.river.length - 1; i += 1) {
+        const [ax, ay] = map.river[i];
+        line(c, ax - 10, ay - 8 + rnd() * 6, ax + 12, ay + 6 - rnd() * 6, rgba(P.white, 0.8), 1.2);
+      }
+    }
   }
+  for (const p of map.pools ?? []) pool(c, P, p);
+  for (const d of map.drifts ?? []) blob(c, d.x, d.y, d.r * 1.6, d.r * 0.8, P.white, 0.75);
 
   // roads
   for (const p of map.paths) {
@@ -92,7 +109,7 @@ export function paintMapGround(c, P, map, area) {
     }
   }
 
-  // ember: dark cracks in the ash (the glow is drawn live)
+  // volcanic: dark cracks in the ash (the glow is drawn live)
   for (const k of map.cracks) {
     const rnd = seeded(k.seed + 1);
     c.beginPath();
@@ -112,6 +129,7 @@ export function paintMapGround(c, P, map, area) {
   for (let i = 0; i < 260; i += 1) {
     const x = area.left + rnd() * (area.right - area.left);
     const y = area.top + rnd() * (area.bottom - area.top);
+    if (!B.tufts) break;
     if (map.paths.some((p) => distToPolyline(x, y, p.pts) < 28)) continue;
     if (map.river && distToPolyline(x, y, map.river) < 36) continue;
     c.strokeStyle = rgba(B.dark, 0.5);
@@ -121,16 +139,50 @@ export function paintMapGround(c, P, map, area) {
     for (const dx of [-2, 0, 2]) { c.moveTo(x + dx, y); c.quadraticCurveTo(x + dx * 1.4, y - 3, x + dx * 2, y - 5); }
     c.stroke();
   }
-  if (map.info.biome !== 'ember') {
+  if (map.flowers.length) {
     for (const f of map.flowers) {
       circle(c, f.x, f.y, f.r + 0.6, rgba(P.outline, 0.5));
       circle(c, f.x, f.y, f.r, rgba(P[`flower${f.color}`]));
     }
   }
-  for (const r of map.rocks) rock(c, P, r.x, r.y, r.r, r.seed, map.info.biome === 'ember');
+  for (const m of map.mesas ?? []) mesa(c, P, m);
+  for (const r of map.rocks) rock(c, P, r.x, r.y, r.r, r.seed, map.biome === 'volcano');
 
   // build pads
   for (const s of map.spots) pad(c, P, s.x, s.y);
+}
+
+/** A swamp pool: dark water with reeds and a lily pad. */
+function pool(c, P, p) {
+  c.beginPath(); c.ellipse(p.x, p.y, p.r * 1.5, p.r * 0.8, 0, 0, TAU);
+  paint(c, rgba(mix(P.mud, P.outline, 0.2)), P, 1.4);
+  c.beginPath(); c.ellipse(p.x, p.y + 1, p.r * 1.3, p.r * 0.66, 0, 0, TAU);
+  const g = c.createLinearGradient(0, p.y - p.r, 0, p.y + p.r);
+  g.addColorStop(0, rgba(mix(P.waterDeep, P.leafDark, 0.4)));
+  g.addColorStop(1, rgba(mix(P.water, P.leaf, 0.3)));
+  c.fillStyle = g; c.fill();
+  ellipse(c, p.x - p.r * 0.4, p.y - p.r * 0.15, p.r * 0.35, p.r * 0.14, rgba(P.white, 0.35));
+  c.beginPath(); c.ellipse(p.x + p.r * 0.5, p.y + p.r * 0.1, 5, 3, 0, 0.4, TAU); paint(c, rgba(P.leaf), P, 0.9);
+  for (const dx of [-1.3, -1.1, 1.2]) {
+    line(c, p.x + dx * p.r, p.y, p.x + dx * p.r + 2, p.y - 12, rgba(P.outline), 2.6);
+    line(c, p.x + dx * p.r, p.y, p.x + dx * p.r + 2, p.y - 12, rgba(P.leafDark), 1.4);
+  }
+}
+
+/** A canyon mesa: a flat-topped stack of striped rock. */
+function mesa(c, P, m) {
+  const w = m.r * 1.6;
+  const h = m.r * 1.4;
+  blob(c, m.x + w * 0.4, m.y + 4, w * 1.1, w * 0.4, P.outline, 0.3);
+  c.beginPath();
+  c.moveTo(m.x - w, m.y); c.lineTo(m.x - w * 0.8, m.y - h); c.lineTo(m.x + w * 0.85, m.y - h); c.lineTo(m.x + w, m.y);
+  c.quadraticCurveTo(m.x, m.y + w * 0.25, m.x - w, m.y);
+  const g = c.createLinearGradient(m.x - w, 0, m.x + w, 0);
+  g.addColorStop(0, rgba(mix(P.dirtLight, P.fire, 0.15)));
+  g.addColorStop(1, rgba(mix(P.dirtDark, P.fire, 0.15)));
+  paint(c, g, P, 1.5);
+  for (let k = 1; k < 4; k += 1) line(c, m.x - w * (0.8 + k * 0.05), m.y - h + (h * k) / 4, m.x + w * (0.85 + k * 0.04), m.y - h + (h * k) / 4, rgba(P.outline, 0.25), 1.2);
+  c.beginPath(); c.ellipse(m.x + w * 0.02, m.y - h, w * 0.83, w * 0.22, 0, 0, TAU); paint(c, rgba(mix(P.sand, P.white, 0.2)), P, 1.3);
 }
 
 function rock(c, P, x, y, r, seed, dark) {
@@ -223,8 +275,9 @@ export function drawBridge(c, P, b) {
 /* ============================================================ live bits == */
 
 /** Light moving on the river. */
-export function drawRiverShimmer(c, P, river, t) {
-  if (!river) return;
+export function drawRiverShimmer(c, P, river, t, kind = 'water') {
+  if (!river || kind === 'ice') return;
+  const glow = kind === 'lava';
   c.save();
   c.lineCap = 'round';
   for (let i = 0; i < river.length - 1; i += 1) {
@@ -235,8 +288,8 @@ export function drawRiverShimmer(c, P, river, t) {
       const x = ax + (bx - ax) * f;
       const y = ay + (by - ay) * f + (hash2(k, i) - 0.5) * 30;
       const a = Math.sin(f * Math.PI) * 0.6;
-      c.strokeStyle = rgba(P.foam, a);
-      c.lineWidth = 1.8;
+      c.strokeStyle = rgba(glow ? P.fireCore : P.foam, a);
+      c.lineWidth = glow ? 2.6 : 1.8;
       c.beginPath(); c.moveTo(x - 7, y); c.quadraticCurveTo(x, y - 2.5, x + 7, y); c.stroke();
     }
   }
@@ -312,6 +365,41 @@ export function drawProjectile(c, P, p) {
       c.beginPath(); c.moveTo(-9, 0); c.lineTo(-12, -3); c.lineTo(-6, 0); c.lineTo(-12, 3); c.closePath();
       paint(c, rgba(p.kind === 'dart' ? P.fish5 : P.flower1), P, 0.6);
       c.restore();
+      break;
+    }
+    case 'beam': {
+      // the Arcane Spire: a bright lance from the tower to the target
+      c.save();
+      c.globalCompositeOperation = 'lighter';
+      c.lineCap = 'round';
+      c.strokeStyle = rgba(P.magic, 0.55); c.lineWidth = 9;
+      c.beginPath(); c.moveTo(p.sx, p.sy); c.lineTo(p.x, p.y); c.stroke();
+      c.strokeStyle = rgba(P.white, 0.95); c.lineWidth = 3;
+      c.beginPath(); c.moveTo(p.sx, p.sy); c.lineTo(p.x, p.y); c.stroke();
+      blob(c, p.x, p.y, 16, 16, P.magic, 0.8);
+      c.restore();
+      break;
+    }
+    case 'frostbolt': {
+      c.save();
+      c.globalCompositeOperation = 'lighter';
+      blob(c, p.x, p.y, 15, 15, P.waterLight, 0.75);
+      for (let i = 1; i <= 4; i += 1) blob(c, p.x - dx * i, p.y - dy * i, 8 - i, 8 - i, P.white, 0.35 - i * 0.06);
+      c.restore();
+      c.save(); c.translate(p.x, p.y); c.rotate(p.t * 8);
+      c.beginPath(); c.moveTo(0, -6); c.lineTo(4, 0); c.lineTo(0, 6); c.lineTo(-4, 0); c.closePath();
+      paint(c, rgba(P.white), P, 0.8);
+      c.restore();
+      break;
+    }
+    case 'shell': {
+      circle(c, p.x, p.y, 8, rgba(P.outline));
+      const g2 = c.createRadialGradient(p.x - 2.4, p.y - 2.6, 0, p.x, p.y, 7.4);
+      g2.addColorStop(0, rgba(shade(P, P.steel, 0.15)));
+      g2.addColorStop(1, rgba(P.outline));
+      circle(c, p.x, p.y, 6.8, g2);
+      if (p.burn) blob(c, p.x - dx * 2, p.y - dy * 2, 10, 10, P.fire, 0.7);
+      else blob(c, p.x - dx * 2, p.y - dy * 2, 8, 8, P.stoneLight, 0.5);
       break;
     }
     case 'ball': {
@@ -507,8 +595,20 @@ export function drawHealth(c, P, x, y, hp, max, w = 22, color = null) {
   c.fill();
 }
 
-/** Things stuck on an enemy: stunned stars, roots, the blue of a slow. */
+/** Things stuck on an enemy: stunned stars, roots, the blue of a slow, a shield, burning. */
 export function drawStatus(c, P, e, x, y, t, size) {
+  if (e.shield > 0 && e.shieldMax > 0) {
+    // a shimmering bubble that thins as it's broken
+    const k = Math.max(0.25, e.shield / e.shieldMax);
+    c.save();
+    c.beginPath(); c.ellipse(x, y - size * 0.5, size * 0.62, size * 0.7, 0, 0, TAU);
+    c.fillStyle = rgba(P.gem, 0.16 * k); c.fill();
+    c.lineWidth = 1.6 + k; c.strokeStyle = rgba(P.gem, 0.45 + 0.4 * k); c.stroke();
+    c.beginPath(); c.ellipse(x - size * 0.2, y - size * 0.85, size * 0.18, size * 0.08, -0.5, 0, TAU);
+    c.fillStyle = rgba(P.white, 0.6 * k); c.fill();
+    c.restore();
+  }
+  if (e.slow > 0) blob(c, x, y - size * 0.3, size * 0.5, size * 0.35, P.waterLight, 0.35);
   if (e.stun > 0) {
     for (let i = 0; i < 3; i += 1) {
       const a = t * 5 + (i * TAU) / 3;

@@ -10,21 +10,22 @@
  * (keep.js) through `finish`; nothing here decides gold.
  */
 
-import { el, clear, prefersReducedMotion, fireConfetti } from './ui.js?v=53';
-import { COIN_SVG } from './gold.js?v=53';
-import { BALANCE } from './keep-balance.js?v=53';
-import { createBattle, towerStats, heroStats } from './keep-td.js?v=53';
-import { prepareMap, MAP_W, MAP_H, mapInfo, MAPS } from './keep-maps.js?v=53';
-import { drawCharacter, characterCanvas, readKeepPalette, rgba } from './keep-art.js?v=53';
-import { drawTowerArt } from './keep-art-buildings.js?v=53';
-import { drawTree } from './keep-world.js?v=53';
-import { beginFrame, bucketFor, clearSprites, blob, gameText } from './keep-paint.js?v=53';
+import { el, clear, prefersReducedMotion, fireConfetti } from './ui.js?v=54';
+import { COIN_SVG } from './gold.js?v=54';
+import { BALANCE } from './keep-balance.js?v=54';
+import { createBattle, towerStats, heroStats, heroLevelFor } from './keep-td.js?v=54';
+import { prepareLevelMap, MAP_W, MAP_H } from './keep-maps.js?v=54';
+import { drawCharacter, characterCanvas, readKeepPalette, rgba, worldSkin, ENEMY_ART } from './keep-art.js?v=54';
+import { biome } from './keep-campaign-art.js?v=54';
+import { drawTowerArt } from './keep-art-buildings.js?v=54';
+import { drawTree } from './keep-world.js?v=54';
+import { beginFrame, bucketFor, clearSprites, blob, gameText } from './keep-paint.js?v=54';
 import {
   paintMapGround, drawRiverShimmer, drawCrackGlow, drawEntrance, bridgeSpots, drawBridge,
   drawProjectile, drawEffect, drawRange, drawHealth, drawStatus,
-} from './keep-campaign-art.js?v=53';
-import { keepSound } from './keep-sound.js?v=53';
-import { characterInfo } from './keep-data.js?v=53';
+} from './keep-campaign-art.js?v=54';
+import { keepSound } from './keep-sound.js?v=54';
+import { characterInfo } from './keep-data.js?v=54';
 
 const C = BALANCE.campaign;
 const TOWER_ART = { archer: ['archer', [1, 3, 5]], cannon: ['cannon', [1, 3, 5]], mage: ['magetower', [1, 2, 3]], barracks: ['barracks', [1, 2, 3]] };
@@ -34,12 +35,15 @@ const ABILITY_ICON = {
 };
 const SPELL_ICON = { meteor: '☄️', reinforce: '⚔️' };
 const HERO_SIZE = { giant: 44, golem: 46, ram: 40, scout: 40 };
+// Each special flies its own pennant colour over the tower.
+const SPECIAL_COLOUR = { longbow: 'leaf', volley: 'roof', mortar: 'stoneDark', firebrand: 'fire', arcane: 'magic', frost: 'waterLight', knights: 'roofAlt', rangers: 'pine' };
+const SPECIAL_ICON = { longbow: '🎯', volley: '🏹', mortar: '💥', firebrand: '🔥', arcane: '✨', frost: '❄️', knights: '🛡️', rangers: '🌲' };
 
 /* ============================================================ thumbnail == */
 
-/** A painted picture of a map's ground, for the campaign list. */
-export function mapThumbnail(key, w, h, P) {
-  const map = prepareMap(key);
+/** A painted picture of a level's ground, for the campaign screens. */
+export function mapThumbnail(spec, w, h, P) {
+  const map = prepareLevelMap(spec);
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(w * dpr);
@@ -63,17 +67,24 @@ export function mapThumbnail(key, w, h, P) {
 
 /**
  * Opens a battle. opts:
- *   mapKey, heroKey (or null), heroLevel, flag (the owner's colour)
- *   finish(stars) -> Promise<result>   asks the server what the battle paid
+ *   spec                                a level or mode, from keep-levels.js
+ *   heroKey (or null), heroLevel, heroXp, flag (the owner's colour)
+ *   finish(result) -> Promise<result>   asks the server what the battle paid
+ *                                       (result: stars, score, waves or damage)
  *   onClose(result|null, { replay })    back to the keep (or straight into a replay)
  */
 export function openCampaign(opts) {
   const P0 = readKeepPalette();
   let P = P0;
-  const map = prepareMap(opts.mapKey);
-  const info = mapInfo(opts.mapKey);
-  const battle = createBattle({ mapKey: opts.mapKey, heroKey: opts.heroKey, heroLevel: opts.heroLevel });
+  const spec = opts.spec;
+  const map = prepareLevelMap(spec);
+  const info = { name: spec.name };
+  const battle = createBattle({ spec, heroKey: opts.heroKey, heroLevel: opts.heroLevel, heroXp: opts.heroXp ?? 0 });
   const S = battle.state;
+  const B = biome(P, spec.biome);
+  let skin = worldSkin(P, spec.biome);
+  const endless = spec.kind === 'endless';
+  const weekly = spec.kind === 'weekly';
   const reduced = prefersReducedMotion();
   const bridges = bridgeSpots(map);
 
@@ -96,12 +107,18 @@ export function openCampaign(opts) {
   const hint = el('div', { class: 'camp-hint', role: 'status' });
   const bar = el('div', { class: 'camp-bar' });
   const panel = el('div', { class: 'camp-panel', hidden: true });
+  const bossName = el('span', { class: 'camp-boss__name' });
+  const bossFill = el('span', { class: 'camp-boss__fill' });
+  const bossShield = el('span', { class: 'camp-boss__shield' });
+  const bossBar = el('div', { class: 'camp-boss', hidden: true, 'aria-live': 'polite' }, [bossName, el('span', { class: 'camp-boss__track' }, [bossFill, bossShield])]);
+  const scoreEl = el('b', { class: 'num' });
 
   const hud = el('header', { class: 'camp-hud' }, [
     pauseBtn,
     el('span', { class: 'camp-pill camp-pill--lives', 'aria-label': 'Lives' }, [el('span', { class: 'camp-pill__icon', 'aria-hidden': 'true', text: '❤️' }), livesEl]),
     goldPill,
     el('span', { class: 'camp-pill', 'aria-label': 'Wave' }, [el('span', { class: 'camp-pill__icon', 'aria-hidden': 'true', text: '💀' }), waveEl]),
+    weekly ? el('span', { class: 'camp-pill camp-pill--score', 'aria-label': 'Damage dealt' }, [el('span', { class: 'camp-pill__icon', 'aria-hidden': 'true', text: '⚔️' }), scoreEl]) : null,
     el('span', { class: 'camp-hud__gap' }),
     speedBtn,
     soundBtn,
@@ -116,7 +133,7 @@ export function openCampaign(opts) {
     heroBar = el('span', { class: 'camp-hero__hp' }, el('span'));
     heroBtn = el('button', {
       class: 'camp-hero', type: 'button', 'aria-label': `Select ${hinfo.name}, then tap where to send them`,
-    }, [characterCanvas(S.hero.key, 52, P), heroBar, el('span', { class: 'camp-hero__lv num', text: `${opts.heroLevel}` })]);
+    }, [characterCanvas(S.hero.key, 52, P), heroBar, el('span', { class: 'camp-hero__lv num', title: 'Campaign level', text: `${heroLevelFor(opts.heroXp ?? 0)}` })]);
     const ab = S.hero.stats.ability;
     abilityBtn = el('button', {
       class: 'camp-skill', type: 'button', 'aria-label': `${ab.name}: ${ab.blurb}`, title: `${ab.name}: ${ab.blurb}`,
@@ -133,9 +150,10 @@ export function openCampaign(opts) {
 
   const root = el('div', { class: 'camp', role: 'dialog', 'aria-modal': 'true', 'aria-label': `${info.name}: campaign battle` }, [
     el('div', { class: 'camp__stage' }, [canvas, spotsLayer, menu]),
-    hud, waveBtn, banner, hint, bar, panel,
+    hud, bossBar, waveBtn, banner, hint, bar, panel,
   ]);
   document.body.append(root);
+  if (weekly) root.classList.add('is-weekly');
   const ctx = canvas.getContext('2d');
 
   // A phone can deliver the tap that opened the battle a second time, onto
@@ -237,21 +255,29 @@ export function openCampaign(opts) {
       const where = ['top', 'left', 'right', 'bottom'];
       kinds.forEach((kind, k) => {
         const st = towerStats(kind, 1);
-        opt(where[k], TOWER_ICON[kind], st.name, st.cost, () => act(battle.build(i, kind)), { price: st.cost });
+        const allowed = battle.canBuild(kind);
+        opt(where[k], TOWER_ICON[kind], st.name, st.cost, () => act(battle.build(i, kind)), allowed
+          ? { price: st.cost }
+          : { disabled: true, reason: `Iron challenge: ${C.towers[spec.iron].plural} only.` });
       });
-      menu.dataset.title = 'Build';
+      menu.dataset.title = spec.iron ? `Build · ${C.towers[spec.iron].plural} only` : 'Build';
     } else {
-      const st = towerStats(tower.kind, tower.level);
+      const st = towerStats(tower.kind, tower.level, tower.special);
       if (st.nextCost) {
         opt('top', '⬆️', `Upgrade to level ${tower.level + 1}`, st.nextCost, () => act(battle.upgrade(i)), { price: st.nextCost, tone: 'up' });
+      } else if (st.specials.length) {
+        // Level 3: the choice of two specials.
+        st.specials.forEach((sp, k) => {
+          opt(k ? 'right' : 'left', SPECIAL_ICON[sp.key] ?? '⭐', `${sp.name}: ${sp.blurb}`, sp.cost, () => act(battle.upgrade(i, sp.key)), { price: sp.cost, tone: 'special' });
+        });
       } else {
-        opt('top', '⭐', 'Fully upgraded', null, () => {}, { disabled: true, reason: 'Already at its best.' });
+        opt('top', SPECIAL_ICON[tower.special] ?? '⭐', `${st.name}: at its best`, null, () => {}, { disabled: true, reason: 'Already at its best.' });
       }
       opt('bottom', '💰', `Sell for ${Math.round(tower.spent * C.sellBack)} gold`, Math.round(tower.spent * C.sellBack), () => act(battle.sell(i)), { tone: 'sell' });
       if (tower.kind === 'barracks') {
-        opt('left', '🚩', 'Move the rally point', null, () => { rallyFor = i; closeMenu(); say('Tap the road where the soldiers should stand.'); });
+        opt('rally', '🚩', 'Move the rally point', null, () => { rallyFor = i; closeMenu(); say('Tap the road where the soldiers should stand.'); });
       }
-      menu.dataset.title = `${st.name} · level ${tower.level}`;
+      menu.dataset.title = tower.special ? st.name : st.specials.length ? `${st.name} · pick a special` : `${st.name} · level ${tower.level}`;
     }
     const at = toScreen(map.spots[i].x, map.spots[i].y - 18);
     menu.style.left = `${at.x}px`;
@@ -394,8 +420,21 @@ export function openCampaign(opts) {
       if (shown.lives !== null && S.lives < shown.lives) { livesEl.parentElement.classList.remove('is-hurt'); void livesEl.offsetWidth; livesEl.parentElement.classList.add('is-hurt'); }
       livesEl.textContent = String(S.lives); shown.lives = S.lives;
     }
-    const w = `${Math.max(1, S.wave)}/${S.waves}`;
+    const w = endless ? `${Math.max(1, S.wave)}` : `${Math.max(1, S.wave)}/${S.waves}`;
     if (shown.wave !== w) { waveEl.textContent = w; shown.wave = w; }
+    if (weekly) {
+      const dmg = Math.round(S.stats.bossDamage);
+      if (shown.score !== dmg) { scoreEl.textContent = dmg.toLocaleString(); shown.score = dmg; }
+    }
+    const boss = S.enemies.find((e) => e.def.boss && e.hp > 0);
+    if (boss) {
+      bossBar.hidden = false;
+      if (bossName.textContent !== boss.def.name) bossName.textContent = boss.def.name;
+      bossFill.style.transform = `scaleX(${Math.max(0, boss.hp / boss.max).toFixed(3)})`;
+      bossShield.style.transform = `scaleX(${boss.shieldMax ? Math.max(0, boss.shield / boss.shieldMax).toFixed(3) : 0})`;
+      bossBar.classList.toggle('is-under', Boolean(boss.under));
+      bossBar.classList.toggle('is-enraged', Boolean(boss.enraged));
+    } else if (!bossBar.hidden) bossBar.hidden = true;
 
     // The wave button: start, then a countdown with the early bonus.
     let label = '';
@@ -589,14 +628,55 @@ export function openCampaign(opts) {
       case 'lastKill':
         if (!reduced) slowmo = C.slowMo.seconds;
         break;
+      case 'boss':
+        showBanner(`${ev.name} approaches!`, 'boss');
+        shake = Math.max(shake, 8);
+        keepSound.play('wave');
+        break;
+      case 'mutation':
+        showBanner(`Mutation: ${ev.mutation.name}`, 'boss');
+        say(ev.mutation.blurb);
+        keepSound.play('ability');
+        break;
+      case 'shieldBreak':
+        effects.push({ kind: 'ring', x: ev.x, y: ev.y, life: 0.4, max: 0.4, size: 30, color: P.gem });
+        for (let i = 0; i < 6; i += 1) effects.push({ kind: 'spark', x: ev.x, y: ev.y, vx: (Math.random() - 0.5) * 160, vy: -Math.random() * 120, life: 0.35, max: 0.35, color: P.gem });
+        keepSound.play('zap', { volume: 0.6 });
+        break;
+      case 'shieldUp':
+        effects.push({ kind: 'ring', x: ev.x, y: ev.y - 20, life: 0.6, max: 0.6, size: 60, color: P.gem });
+        say('Its shield is back up. Magic breaks shields twice as fast.');
+        break;
+      case 'split':
+        puff(ev.x, ev.y - 6, 5, 12, skin?.gloom ?? P.gloom, 16);
+        break;
+      case 'burrow':
+      case 'surface':
+        puff(ev.x, ev.y, 6, 12, B.roadDark, 18);
+        for (let i = 0; i < 5; i += 1) effects.push({ kind: 'debris', x: ev.x, y: ev.y, vx: (Math.random() - 0.5) * 120, vy: (Math.random() - 0.5) * 60, z: 2, vz: 60 + Math.random() * 80, life: 0.7, max: 0.7, size: 1.6 + Math.random() * 1.6, spin: Math.random() - 0.5, color: B.roadDark });
+        break;
+      case 'summon':
+        effects.push({ kind: 'ring', x: ev.x, y: ev.y, life: 0.6, max: 0.6, size: ev.r * 1.5, color: P.magic });
+        break;
+      case 'enrage':
+        showBanner(`${ev.name} is enraged!`, 'boss');
+        effects.push({ kind: 'flash', x: ev.x, y: ev.y - 30, life: 0.5, max: 0.5, size: 60, color: P.fire });
+        shake = Math.max(shake, 6);
+        break;
+      case 'freeze':
+        effects.push({ kind: 'bolt', chain: [{ x1: ev.from.x, y1: ev.from.y - 50, x2: ev.x, y2: ev.y - 30 }], life: 0.4, max: 0.4 });
+        effects.push({ kind: 'ring', x: ev.x, y: ev.y, life: 0.6, max: 0.6, size: 40, color: P.waterLight });
+        say('A tower is frozen for a moment.');
+        keepSound.play('zap');
+        break;
       case 'won':
         endIn = 1.6;
-        showBanner('Victory!', 'win');
+        showBanner(weekly ? 'The boss has gone' : 'Victory!', 'win');
         keepSound.play('win');
         break;
       case 'lost':
         endIn = 1.2;
-        showBanner('The keep has fallen', 'lose');
+        showBanner(endless ? `Survived ${battle.score()} waves` : 'The keep has fallen', 'lose');
         keepSound.play('lose');
         break;
       default: break;
@@ -668,7 +748,7 @@ export function openCampaign(opts) {
     c.setTransform(k, 0, 0, k, (view.ox + sx) * view.dpr, (view.oy + sy) * view.dpr);
     const bucket = bucketFor(k);
 
-    drawRiverShimmer(c, P, map.river, t);
+    drawRiverShimmer(c, P, map.river, t, B.river);
     for (const b of bridges) drawBridge(c, P, b);
     if (map.cracks.length) drawCrackGlow(c, P, map.cracks, t);
 
@@ -696,7 +776,7 @@ export function openCampaign(opts) {
     }
     items.push({ y: map.gate.y + 30, draw: () => drawGate(c, t, k) });
     for (const tw of S.towers.values()) items.push({ y: tw.y + 18, draw: () => drawTower(c, tw, t, k) });
-    for (const e of S.enemies) items.push({ y: e.y + (C.enemies[e.kind].flying ? 30 : 0), draw: () => drawEnemy(c, e, t) });
+    for (const e of S.enemies) items.push({ y: e.y + (e.def.flying ? 30 : 0), draw: () => drawEnemy(c, e, t) });
     for (const s of S.soldiers) if (!s.dead) items.push({ y: s.y, draw: () => drawSoldier(c, s, t) });
     if (S.hero) items.push({ y: S.hero.y, draw: () => drawHero(c, S.hero, t) });
     items.sort((a, b) => a.y - b.y);
@@ -727,7 +807,7 @@ export function openCampaign(opts) {
 
   function drawTower(c, tw, t, k) {
     const [type, levels] = TOWER_ART[tw.kind];
-    const level = levels[tw.level - 1];
+    const level = levels[Math.min(3, tw.level) - 1];
     c.save();
     c.translate(tw.x, tw.y);
     c.scale(0.72, 0.72);
@@ -736,28 +816,62 @@ export function openCampaign(opts) {
       t, scale: k * 0.72 / view.dpr, dpr: view.dpr, aim: tw.aim, recoil: tw.recoil, attack,
     });
     c.restore();
+    if (tw.special) {
+      // a special's pennant, high over the tower
+      const col = P[SPECIAL_COLOUR[tw.special]] ?? P.gold;
+      const top = tw.y - 92;
+      c.save();
+      c.strokeStyle = rgba(P.outline); c.lineWidth = 2.4;
+      c.beginPath(); c.moveTo(tw.x + 14, top + 26); c.lineTo(tw.x + 14, top); c.stroke();
+      const wave = Math.sin(t * 5 + tw.x) * 1.6;
+      c.beginPath(); c.moveTo(tw.x + 15, top); c.lineTo(tw.x + 30, top + 4 + wave); c.lineTo(tw.x + 15, top + 10); c.closePath();
+      c.fillStyle = rgba(col); c.fill(); c.lineWidth = 1.2; c.stroke();
+      c.restore();
+      blob(c, tw.x, tw.y - 40, 30, 30, col, 0.12 + Math.sin(t * 2 + tw.x) * 0.04);
+    }
+    if (tw.frozen > 0) {
+      c.save();
+      c.globalAlpha = Math.min(1, tw.frozen) * 0.75;
+      blob(c, tw.x, tw.y - 30, 34, 46, P.waterLight, 0.6);
+      for (let i = 0; i < 5; i += 1) {
+        const x = tw.x - 18 + i * 9;
+        c.beginPath(); c.moveTo(x, tw.y - 4); c.lineTo(x + 3, tw.y - 22 - (i % 2) * 10); c.lineTo(x + 6, tw.y - 4); c.closePath();
+        c.fillStyle = rgba(P.white, 0.85); c.fill(); c.lineWidth = 1; c.strokeStyle = rgba(P.waterLight); c.stroke();
+      }
+      c.restore();
+    }
   }
 
   function drawEnemy(c, e, t) {
-    const def = C.enemies[e.kind];
+    const def = e.def;
     const size = def.size;
+    if (e.under) {
+      // underground: a mound of earth moving along the road
+      const wob = Math.sin(t * 14 + e.seed) * 1.5;
+      blob(c, e.x, e.y, size * 0.55, size * 0.22, P.outline, 0.3);
+      c.beginPath(); c.ellipse(e.x, e.y - 3, size * 0.45 + wob, size * 0.2, 0, Math.PI, 0); c.closePath();
+      c.fillStyle = rgba(B.roadDark); c.fill(); c.lineWidth = 1.2; c.strokeStyle = rgba(P.outline); c.stroke();
+      return;
+    }
+    const art = def.boss ? def.art : ENEMY_ART[e.kind] ?? e.kind;
     const held = e.blocker && e.attackT > 0;
     const anim = e.stun > 0 || e.root > 0 ? 'idle' : held || e.attackT > 0 ? 'attack' : 'walk';
     const phase = e.attackT > 0 ? 1 - e.attackT / 0.4 : 0;
     const y = e.y - e.z;
     if (e.z > 0) blob(c, e.x, e.y, size * 0.4, size * 0.14, P.outline, 0.3);
-    const opt = { t, anim, phase, seed: e.seed, facing: e.facing, shadow: e.z <= 0 };
-    drawCharacter(c, e.kind, e.x, y, size, P, opt);
+    const opt = { t, anim, phase, seed: e.seed, facing: e.facing, shadow: e.z <= 0, skin };
+    if (def.boss && e.enraged) blob(c, e.x, y - size * 0.5, size * 0.8, size * 0.8, P.fire, 0.35 + Math.sin(t * 8) * 0.1);
+    drawCharacter(c, art, e.x, y, size, P, opt);
     if (e.flash > 0.05) {
       c.save();
       c.globalCompositeOperation = 'lighter';
       c.globalAlpha = e.flash * 0.65;
-      drawCharacter(c, e.kind, e.x, y, size, P, { ...opt, shadow: false });
+      drawCharacter(c, art, e.x, y, size, P, { ...opt, shadow: false });
       c.restore();
     }
     drawStatus(c, P, e, e.x, y, t, size);
     const barY = y - size * (def.flying ? 1.55 : 1.12);
-    drawHealth(c, P, e.x, barY, e.hp, e.max, def.boss ? 52 : 22, def.boss ? P.btnRed : null);
+    if (!def.boss) drawHealth(c, P, e.x, barY, e.hp, e.max, 22);
   }
 
   function drawSoldier(c, s, t) {
@@ -860,14 +974,16 @@ export function openCampaign(opts) {
     if (kind === 'pause') {
       panel.append(el('div', { class: 'camp-panel__card' }, [
         el('h2', { class: 'camp-panel__title', text: 'Paused' }),
-        el('p', { class: 'camp-panel__sub', text: `${info.name} · wave ${Math.max(1, S.wave)} of ${S.waves}` }),
+        el('p', { class: 'camp-panel__sub', text: endless ? `${info.name} · wave ${Math.max(1, S.wave)}` : `${info.name} · wave ${Math.max(1, S.wave)} of ${S.waves}` }),
         el('div', { class: 'camp-panel__actions' }, [
           el('button', { class: 'btn-game', type: 'button', text: 'Keep playing', onclick: resume }),
           el('button', {
-            class: 'btn-game btn-game--red', type: 'button', text: 'Leave the battle',
+            class: 'btn-game btn-game--red', type: 'button', text: endless || weekly ? 'End here and keep my score' : 'Leave the battle',
             onclick: () => {
-              // Leaving counts as a loss: the run closes and pays nothing.
+              // Leaving a level counts as a loss and pays nothing; leaving
+              // Endless or the Weekly boss keeps what was scored so far.
               ended = true;
+              if (endless || weekly || spec.kind === 'daily') { paused = false; panel.hidden = true; finishBattle(true); return; }
               opts.finish(0).catch(() => null);
               close(null);
             },
@@ -878,19 +994,34 @@ export function openCampaign(opts) {
       return;
     }
     // results
-    const won = S.over === 'won';
-    const stars = won ? battle.stars() : 0;
-    const starRow = el('div', { class: 'camp-stars', 'aria-label': `${stars} of 3 stars` },
-      [1, 2, 3].map((n) => el('span', { class: `camp-star${n <= stars ? ' is-on' : ''}`, style: `--i: ${n}`, text: '★', 'aria-hidden': 'true' })));
+    const scored = endless || weekly || spec.kind === 'daily';
+    const won = S.over === 'won' && !endless;
+    const stars = won && !scored ? battle.stars() : 0;
+    const score = battle.score();
+    const starRow = scored
+      ? el('div', { class: 'camp-score' }, [
+          el('b', { class: 'num', text: score.toLocaleString() }),
+          el('span', { text: endless ? (score === 1 ? 'wave survived' : 'waves survived') : weekly ? 'damage dealt' : 'points' }),
+        ])
+      : el('div', { class: 'camp-stars', 'aria-label': `${stars} of 3 stars` },
+        [1, 2, 3].map((n) => el('span', { class: `camp-star${n <= stars ? ' is-on' : ''}`, style: `--i: ${n}`, text: '★', 'aria-hidden': 'true' })));
     const loot = el('div', { class: 'camp-loot', 'aria-live': 'polite' });
-    const card = el('div', { class: `camp-panel__card camp-panel__card--${won ? 'win' : 'lose'}` }, [
-      el('h2', { class: 'camp-panel__title', text: won ? 'Victory!' : 'Defeat' }),
+    const title = endless ? 'The keep held for' : weekly ? 'The boss has gone' : spec.kind === 'daily' ? (won ? 'Daily map won!' : 'Daily map lost') : won ? (spec.mode === 'heroic' ? 'Heroic victory!' : spec.mode === 'iron' ? 'Iron victory!' : 'Victory!') : 'Defeat';
+    const sub = endless ? `${S.stats.kills} of the Gloom beaten. Your best this week is what counts.`
+      : weekly ? 'Damage from every attempt this week adds up. Most damage by Sunday wins a chest.'
+        : spec.kind === 'daily' ? 'One try a day. The best score today wins bonus gold.'
+          : won ? `${S.lives} of ${S.maxLives} lives kept · ${S.stats.kills} of the Gloom beaten`
+            : `Reached wave ${S.wave} of ${S.waves}. More towers near the bends help.`;
+    const replayable = spec.kind === 'level' || endless;
+    const card = el('div', { class: `camp-panel__card camp-panel__card--${won || scored ? 'win' : 'lose'}` }, [
+      el('h2', { class: 'camp-panel__title', text: title }),
       starRow,
-      el('p', { class: 'camp-panel__sub', text: won ? `${S.lives} of ${C.lives} lives kept · ${S.stats.kills} of the Gloom beaten` : `Reached wave ${S.wave} of ${S.waves}. More towers near the bends help.` }),
+      el('p', { class: 'camp-panel__sub', text: sub }),
       loot,
       el('div', { class: 'camp-panel__actions' }, [
-        el('button', { class: 'btn-game btn-game--blue', type: 'button', text: won ? 'Play again' : 'Try again', onclick: () => close(result, { replay: true }) }),
-        el('button', { class: 'btn-game', type: 'button', text: 'Back to the keep', onclick: () => close(result) }),
+        replayable ? el('button', { class: 'btn-game btn-game--blue', type: 'button', text: won || endless ? 'Play again' : 'Try again', onclick: () => close(result, { replay: true }) }) : null,
+        won && spec.kind === 'level' && opts.next ? el('button', { class: 'btn-game btn-game--gold', type: 'button', text: 'Next level', onclick: () => close(result, { next: true }) }) : null,
+        el('button', { class: 'btn-game', type: 'button', text: 'Back to the map', onclick: () => close(result) }),
       ]),
     ]);
     panel.append(card);
@@ -919,6 +1050,12 @@ export function openCampaign(opts) {
         const coinEl = el('span', { class: 'camp-loot__coin', 'aria-hidden': 'true' });
         coinEl.innerHTML = COIN_SVG;
         loot.append(el('div', { class: 'camp-loot__item' }, [coinEl, el('b', { class: 'num', text: `+${r.amount}` }), el('span', { text: 'gold' })]));
+      } else if (r.kind === 'xp') {
+        loot.append(el('div', { class: 'camp-loot__item' }, [
+          characterCanvas(r.character, 40, P),
+          el('b', { class: 'num', text: `+${r.amount} XP` }),
+          el('span', { text: `${characterInfo(r.character)?.name ?? r.character} · campaign level ${heroLevelFor(r.total)}` }),
+        ]));
       } else if (r.kind === 'cards') {
         loot.append(el('div', { class: 'camp-loot__item' }, [
           characterCanvas(r.character, 40, P),
@@ -930,18 +1067,19 @@ export function openCampaign(opts) {
   }
 
   let finalResult = null;
-  async function finishBattle() {
-    const won = S.over === 'won';
+  async function finishBattle(early = false) {
+    if (early && !S.over) S.over = 'ended';
+    const scored = endless || weekly || spec.kind === 'daily';
     showPanel('results', 'saving');
     try {
-      finalResult = await opts.finish(won ? battle.stars() : 0);
+      finalResult = await opts.finish(scored ? battle.score() : S.over === 'won' ? battle.stars() : 0);
       showPanel('results', finalResult);
     } catch (error) {
       showPanel('results', { error: error.message || 'Couldn’t save the result. Check the connection and try again.' });
     }
   }
 
-  function close(result, { replay = false } = {}) {
+  function close(result, { replay = false, next = false } = {}) {
     cancelAnimationFrame(raf);
     document.removeEventListener('visibilitychange', onHide);
     document.removeEventListener('keydown', onKey);
@@ -951,20 +1089,23 @@ export function openCampaign(opts) {
     canvas.width = 0;
     canvas.height = 0;
     root.remove();
-    opts.onClose?.(result ?? finalResult, { replay });
+    opts.onClose?.(result ?? finalResult, { replay, next });
   }
 
   const observer = new ResizeObserver(layout);
   observer.observe(root);
-  const themeObserver = new MutationObserver(() => { P = readKeepPalette(); clearSprites(); paintGround(); });
+  const themeObserver = new MutationObserver(() => { P = readKeepPalette(); skin = worldSkin(P, spec.biome); clearSprites(); paintGround(); });
   themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
   layout();
   showBanner(info.name, 'title');
-  say(S.hero ? 'Tap a build spot for towers. Tap your hero, then a spot, to move them.' : 'Tap a build spot to build a tower.');
+  if (spec.tip) { say(spec.tip); clearTimeout(hintTimer); hintTimer = setTimeout(() => hint.classList.remove('is-on'), 7000); }
+  else if (spec.iron) say(`Iron challenge: ${C.towers[spec.iron].plural} only.`);
+  else if (spec.mode === 'heroic') say('Heroic: tougher enemies, and one life.');
+  else say(S.hero ? 'Tap a build spot for towers. Tap your hero, then a spot, to move them.' : 'Tap a build spot to build a tower.');
   raf = requestAnimationFrame(frame);
   waveBtn.focus({ preventScroll: true });
 
   return { close: () => close(null), state: S, battle };
 }
 
-export { MAPS, heroStats };
+export { heroStats };

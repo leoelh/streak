@@ -18,11 +18,11 @@
  * Positions are in tiles (TILE across, TILE×TILT deep), like the buildings.
  */
 
-import { TILE, TILT, drawCharacter } from './keep-art.js?v=53';
+import { TILE, TILT, drawCharacter } from './keep-art.js?v=54';
 import {
   TAU, rgba, mix, shade, rrect, circle, ellipse, paint, texture, blob,
   sprite, drawSprite, seeded, hash2,
-} from './keep-paint.js?v=53';
+} from './keep-paint.js?v=54';
 
 const D = TILE * TILT;           // world pixels per tile, going down
 export const PLOT = 20;
@@ -540,7 +540,47 @@ function paintBridge(c, P) {
 function paintTree(c, P, kind, size, variant) {
   const s = size;
   blob(c, 8 * s, 2 * s, 20 * s, 8 * s, P.outline, 0.38);
-  if (kind === 'pine') {
+  if (kind === 'cactus') {
+    // a saguaro: a ribbed trunk and two arms
+    const green = mix(P.leaf, P.pine, 0.4);
+    const limb = (x, y, w, h) => {
+      c.beginPath(); rrect(c, x - w / 2, y - h, w, h, w / 2);
+      const g = c.createLinearGradient(x - w / 2, 0, x + w / 2, 0);
+      g.addColorStop(0, rgba(shade(P, green, -0.25))); g.addColorStop(1, rgba(shade(P, green, 0.25)));
+      paint(c, g, P, 1.3);
+      line(c, x, y - h + w * 0.4, x, y - 2, rgba(P.outline, 0.3), 0.9);
+    };
+    limb(-9 * s, -14 * s, 6 * s, 14 * s);
+    c.beginPath(); rrect(c, -12 * s, -16 * s, 6 * s, 6 * s, 2 * s); paint(c, rgba(green), P, 1.2);
+    limb(9 * s, -20 * s, 6 * s, 12 * s);
+    limb(0, 0, 10 * s, 40 * s);
+    circle(c, 1 * s, -39 * s, 2.2 * s, rgba(P.flower1));
+    return;
+  }
+  if (kind === 'deadtree') {
+    const bark = mix(P.woodDark, P.cliffDark, 0.4);
+    c.beginPath(); c.moveTo(-3 * s, 0); c.lineTo(-2 * s, -26 * s); c.lineTo(2 * s, -26 * s); c.lineTo(3.5 * s, 0); c.closePath();
+    paint(c, rgba(bark), P, 1.2);
+    for (const [x1, y1, x2, y2] of [[0, -22, -14, -36], [0, -24, 12, -40], [-8, -30, -12, -44], [6, -33, 16, -38], [0, -26, 2, -46]]) {
+      line(c, x1 * s, y1 * s, x2 * s, y2 * s, rgba(P.outline), 3.4 * s);
+      line(c, x1 * s, y1 * s, x2 * s, y2 * s, rgba(bark), 2 * s);
+    }
+    return;
+  }
+  if (kind === 'willow') {
+    // drooping fronds over a dark crown
+    c.beginPath(); rrect(c, -2.5 * s, -18 * s, 5 * s, 18 * s, 2); paint(c, rgba(P.woodDark), P, 1.2);
+    const leaf = mix(P.leaf, P.pineDark, 0.35);
+    c.beginPath(); c.ellipse(0, -30 * s, 18 * s, 13 * s, 0, 0, TAU); paint(c, rgba(leaf), P, 1.3);
+    for (let i = -3; i <= 3; i += 1) {
+      c.beginPath(); c.moveTo(i * 5 * s, -26 * s); c.quadraticCurveTo(i * 6.5 * s, -16 * s, i * 6 * s, -6 * s);
+      c.lineWidth = 3.4 * s; c.strokeStyle = rgba(P.outline, 0.8); c.stroke();
+      c.lineWidth = 2.2 * s; c.strokeStyle = rgba(shade(P, leaf, -0.15)); c.stroke();
+    }
+    c.beginPath(); c.ellipse(-5 * s, -35 * s, 8 * s, 4 * s, -0.3, 0, TAU); c.fillStyle = rgba(P.white, 0.18); c.fill();
+    return;
+  }
+  if (kind === 'pine' || kind === 'snowpine') {
     c.beginPath(); rrect(c, -2.5 * s, -10 * s, 5 * s, 12 * s, 2); paint(c, rgba(P.woodDark), P, 1.2);
     const tiers = 3;
     for (let k = 0; k < tiers; k += 1) {
@@ -555,6 +595,15 @@ function paintTree(c, P, kind, size, variant) {
       g.addColorStop(0, rgba(shade(P, P.pine, -0.25)));
       g.addColorStop(1, rgba(P.pineDark));
       paint(c, g, P, 1.3);
+      if (kind === 'snowpine') {
+        // snow on each tier's shoulders
+        c.beginPath();
+        c.moveTo(-w * 0.55, y - 5 * s);
+        c.quadraticCurveTo(-w * 0.2, y - 12 * s, 0, y - 22 * s);
+        c.quadraticCurveTo(w * 0.15, y - 12 * s, w * 0.4, y - 6 * s);
+        c.quadraticCurveTo(0, y - 9 * s, -w * 0.55, y - 5 * s);
+        c.fillStyle = rgba(P.white, 0.92); c.fill();
+      }
     }
     return;
   }

@@ -18,7 +18,7 @@ One shared app, several **profiles**. A profile is a person (starts with two, mo
 3. **Planner** — a week at a glance, and each day split into hours with timed events
 4. **Finances** — income and expenses by category, monthly view
 5. **Trading** — trade journal with structured fields and performance charts
-6. **Games** — tic-tac-toe and Connect 4 against each other, a move at a time; spear fishing and archery for high scores; a daily challenge with the same round for everyone; and **Kindlekeep**, a base-building strategy game paid for in gold earned by ticking habits and finishing tasks, where the profiles raid each other's keeps and defend the realm in a tower-defence campaign
+6. **Games** — tic-tac-toe and Connect 4 against each other, a move at a time; spear fishing and archery for high scores; a daily challenge with the same round for everyone; and **Kindlekeep**, a base-building strategy game paid for in gold earned by ticking habits and finishing tasks, where the profiles raid each other's keeps and defend the realm in a tower-defence campaign: 100 generated levels over five worlds, Endless, a Daily map and a Weekly boss
 
 ---
 
@@ -89,10 +89,12 @@ One shared app, several **profiles**. A profile is a person (starts with two, mo
 │   ├── keep-balance.js     # Kindlekeep BALANCE: every troop, defence, energy and loot number
 │   ├── keep-sim.js         # Kindlekeep's battle: deterministic, no DOM (raids, replays, tests)
 │   ├── keep-battle.js      # Kindlekeep raid screen: hand, energy, drawing, results, replays
-│   ├── keep-maps.js        # Kindlekeep campaign maps: roads, build spots (worked out), scenery
-│   ├── keep-td.js          # Kindlekeep campaign battle: towers, enemies, hero, spells, waves (no DOM)
-│   ├── keep-campaign.js    # Kindlekeep campaign screen: canvas loop, HUD, build menus, effects, results
-│   ├── keep-campaign-art.js # Kindlekeep campaign drawings: map ground, pads, projectiles, effects
+│   ├── keep-levels.js      # Kindlekeep campaign levels from a seed: 5 worlds × 20, tutorial, Daily, Endless, Weekly
+│   ├── keep-maps.js        # Kindlekeep campaign map geometry: measured roads, build spots (worked out), scenery
+│   ├── keep-td.js          # Kindlekeep campaign battle: towers, specials, enemies, bosses, hero, spells, waves (no DOM)
+│   ├── keep-campaign.js    # Kindlekeep campaign screen: canvas loop, HUD, build menus, boss bar, effects, results
+│   ├── keep-campaign-art.js # Kindlekeep campaign drawings: biome ground, pads, projectiles, effects
+│   ├── keep-worldmap.js    # Kindlekeep world map: 100 level nodes on a scrolling painted road, the level sheet
 │   ├── keep-sound.js       # Kindlekeep sound effects, synthesised (off by default)
 │   ├── accounts.js
 │   ├── finances.js
@@ -319,17 +321,22 @@ game_attacks (
   created_at, finished_at
 )
 
--- The campaign (sql/2026-11-kindlekeep-campaign.sql). game_rewards' source
--- also allows 'campaign': source_id '<map>:star:<n>' on 2000-01-01 (once
--- ever), or 'win:<n>' on the day (n = 1..3).
-game_campaign_maps (key pk, name, sort unique, waves,
-  min_seconds,              -- a win sent sooner is refused
-  star_gold, star_cards,    -- each star, the first time it's earned
-  win_gold)                 -- any other win, at most 3 paid a day
-game_campaign_progress (profile_id, map, stars 0..3, wins, updated_at, pk (profile_id, map))
-game_campaign_runs (id uuid pk, profile_id, map, hero,
-  status text check (status in ('active','won','lost','abandoned')),
-  stars, started_at, finished_at)
+-- The campaign (sql/2026-11-kindlekeep-worlds.sql, which replaces the first
+-- campaign file). game_rewards' source also allows 'campaign':
+--   't<tier>:<w>-<l>:s<n>' / ':heroic' / ':iron' on 2000-01-01 (once ever),
+--   'replay:<n>' on the day, 'daily:play' / 'daily:win' on the day,
+--   'endless:<waves>' on the week; the Weekly boss's chest is a daily_chest
+--   row with source_id 'weekly-boss' on the week.
+game_characters.xp int        -- campaign XP; the campaign level comes from it
+game_campaign_rules (id = 1, rules jsonb)   -- MIRRORS BALANCE.campaign.rewards
+game_campaign_state (profile_id pk, tier int, prestiged_at)
+game_campaign_progress (profile_id, tier, world 1..5, level 1..20, stars 0..3,
+  heroic bool, iron bool, wins, pk (profile_id, tier, world, level))
+game_campaign_runs (id uuid pk, profile_id, mode check in ('normal','heroic','iron','daily','endless','weekly'),
+  tier, world, level, period date, hero, status, result, started_at, finished_at)
+game_campaign_daily (profile_id, day, score, finished_at, pk (profile_id, day))       -- one try a day
+game_campaign_endless (profile_id, week, best, pk (profile_id, week))
+game_campaign_weekly (profile_id, week, attempts, damage, pk (profile_id, week))
 ```
 
 **RLS is mandatory on every table**, and the policy is the same one everywhere:
@@ -339,7 +346,7 @@ game_campaign_runs (id uuid pk, profile_id, map, hero,
 
 One policy per table, `for all`, `to authenticated`, `using (true) with check (true)`. RLS is doing one job here: keeping the anon key from reading the database. It is not a per-profile boundary, because there isn't one.
 
-**The one exception is the Kindlekeep tables (`game_profiles`, `game_buildings`, `game_characters`, `game_rewards`, `game_attacks`, `game_battle_rules`, the three `game_campaign_*` tables and the catalogue):** a single `for select to authenticated using (true)` policy and no write policy, so the app can read them but only the game's `security definer` functions can change them. That's what stops a client from writing gold to itself. Those functions are granted to `authenticated` only; the `game__*` helpers are granted to no one.
+**The one exception is the Kindlekeep tables (`game_profiles`, `game_buildings`, `game_characters`, `game_rewards`, `game_attacks`, `game_battle_rules`, the `game_campaign_*` tables and the catalogue):** a single `for select to authenticated using (true)` policy and no write policy, so the app can read them but only the game's `security definer` functions can change them. That's what stops a client from writing gold to itself. Those functions are granted to `authenticated` only; the `game__*` helpers are granted to no one.
 
 Storage follows the same rule: the `task-audio` bucket is private (5 MB per file, audio types only) with one `for all to authenticated` policy on `storage.objects` scoped by `bucket_id = 'task-audio'`.
 
@@ -519,16 +526,19 @@ Health and damage grow 10% a level, up to level 5. Leveling costs pieces plus go
 
 ### Kindlekeep campaign (round 3)
 
-A tower-defence campaign against the Gloom, played alone: waves march down a road toward the keep, towers and the hero stop them. It's the action between ticks of real life, and it pays, but a little: **habits stay the main source of gold.** Opened from the Campaign tab.
+A Kingdom Rush-style tower-defence campaign against the Gloom, built so it never runs out. It's the action between ticks of real life, and it pays, but a little: **habits stay the main source of gold.** The Campaign tab is a hub: your hero, the world map, Today's map, Endless, the Weekly boss, and Prestige once all 100 levels are won.
 
-- **Maps** (`js/keep-maps.js`): Meadow Road, Riverbend, Twin Hollows, Ember Pass, each a 400 × 720 portrait world with its own biome. A map unlocks with a star on the one before it. Build spots aren't placed by hand: `prepareMap` picks the spots 50–70px off the road that cover the most of it and never crowd each other. Wide screens see thinner forest past the sides.
-- **The battle** (`js/keep-td.js`, no DOM, fixed 1/60s steps): four towers on build spots, each upgraded twice (archer: fast, hits flyers; cannon: splash, ground only; mage: magic damage that ignores armour; barracks: three soldiers who stand in the road and hold enemies, with a movable rally point). Selling returns 60%. The Gloom: gloomlings (fast), mudbrutes (tough), shellbacks (armour stops most physical damage), duskbats (fly over soldiers), hexers (heal their friends), and the Bog Tyrant at the end of Ember Pass. 20 lives; 18+ left is three stars, 10+ two, any win one. Waves come by themselves 20s apart; calling one early pays bonus battle gold.
-- **The hero** joins the battle: one of yours, its stats from its raid stats at its level. It fights by itself; tap it (or its portrait), then a spot, to send it. Each hero has a special with a cooldown (`BALANCE.campaign.abilities`): fire slam, arrow rain, kite dive, blade dash, big fizz, lantern glow, boulder toss, chain storm, stampede, root grasp. Two spells for everyone: meteor rain and reinforcements, dropped where you tap.
-- **On screen** (`js/keep-campaign.js`, drawings in `js/keep-campaign-art.js`): build spots are real buttons (so Tab and Enter work) with a radial build menu and an upgrade/sell menu, affordability updating live. Arrow trails, glowing magic, fireballs and meteors with trails, explosions with debris, sparks and smoke, shockwave rings, screen shake, hit flashes, knockback that lifts enemies off the ground, damage numbers, coins that pop out of the fallen and fly into the gold counter, slow motion on a wave's last kill, banners for waves and the boss. Pause, 2× speed, sound. The ground is painted once per screen size; it fits the 400 × 720 world between the HUD and the bar. The first tap after it opens is ignored (a phone can deliver the opening tap twice).
-- **Sound** (`js/keep-sound.js`): synthesised with Web Audio, off by default, the same switch as the Games page (`localStorage 'streak.games.sound'`).
-- **What it pays is the server's** (`sql/2026-11-kindlekeep-campaign.sql`): `game_campaign_start(profile, map, hero)` checks the unlock and the hero and opens a run; `game_campaign_finish(profile, run, stars)` pays each star the first time it's earned on a map (`star_gold`, and `star_cards` × new stars as one stack of cards for one hero you have), and any other win `win_gold`, three paid wins a day. A win sent faster than the map's `min_seconds`, or 90 minutes after the start, pays nothing. Postgres can't replay the battle, so a forged result is possible, but the whole campaign can never pay more than a few hundred gold and some cards, plus at most 54 gold a day.
-- **Balance**: the battle's numbers (towers, enemies, hero conversion, abilities, spells, every map's gold and waves) are `BALANCE.campaign` in `keep-balance.js`; the payouts are rows in `game_campaign_maps`. Neither touches the raid's `game_battle_rules`, and the campaign never changes `BALANCE.version`.
-- **Tested** with a headless bot (round-robin towers, upgrades, abilities, spells): Meadow Road falls to anything; Riverbend needs a hero and some care; Twin Hollows and Ember Pass are only won by the strongest setups. And against a real Postgres: unlocks, hero ownership, too quick, too slow, someone else's run, stars once ever, three paid replays a day, read-only tables.
+- **100 levels, generated** (`js/keep-levels.js`): 5 worlds × 20 (Green Valley, Desert Canyon, Frozen Peaks, Murk Swamp, Ember Lands), each with its own landscape, palette, enemy roster and pace (`worlds[].unlock`), and a boss at levels 10 and 20. A level is built from a seed (`level:<w>-<l>`, mulberry32): the road (it crosses the map 3–5 times, sometimes from two entrances; a river only ever runs in the gap between two runs, so bridges cross it), the build spots (`prepareLevelMap` picks the spots that cover the most road), the scenery and the waves. The same level is identical for both profiles. Difficulty ramps with the level's index 0–99: more waves, bigger waves (threat budgets), tougher enemies, more starting gold and bigger bounties to match. World 1's levels 1–5 are written by hand as the tutorial, each with a tip.
+- **The battle** (`js/keep-td.js`, no DOM, fixed 1/60s steps): archer, cannon, mage and barracks on build spots, three levels each, then a choice of **two specials** (Longbow Lodge or Volley Tower; Siege Mortar or Firebrand Bombard; Arcane Spire or Frost Sanctum; Knight Hall or Ranger Lodge). Enemy kinds: grunt, runner (fast), brute, armored (armour stops most physical damage), flyer (over soldiers; only archers and mages hit it), healer, shielded (a shield soaks damage first; magic breaks it twice as fast), splitter (bursts into splitlings), burrower (dives under part of the road). Bosses trample past soldiers and have mechanics: summon, enrage, shield, freeze (stops a tower), burrow, heal, split. 20 lives; 18+ left is three stars, 10+ two, any win one. Waves come by themselves 18s apart; calling one early pays bonus battle gold.
+- **Challenges**: once a level is won, **Heroic** (enemies ×1.25, one life) and **Iron** (one tower kind, picked by the level's seed) each earn an extra star: 5 a level, 500 in all.
+- **Modes**: **Endless** (opens after world 1): one generated map a week, waves forever, a new mutation every 10 waves that stacks (swift, ironclad, swarm, vigour, warded, frenzy); the score is waves survived; this week's and all-time bests for both profiles. **Today's map** (opens at 1-5): a map from the date, the same for both, one try a day; the best score of a finished day wins bonus gold, and daily wins in a row count as a streak. **Weekly boss**: the World-Eater, far too strong to kill; damage from up to 3 attempts a week adds up, and the most damage by Sunday wins a chest. **Prestige**: after all 100 levels, start again one tier up (enemies +35% health a tier, rewards +25%), with a badge on the keep's HUD; no limit on tiers.
+- **The hero** joins the battle: one of yours, its stats from its raid stats at its level, grown 6% a **campaign level**; campaign levels come from campaign XP (`game_characters.xp`, earned by every win). It fights by itself; tap it (or its portrait), then a spot, to send it. Each hero has a special with a cooldown (`BALANCE.campaign.abilities`). Two spells for everyone: meteor rain and reinforcements.
+- **The world map** (`js/keep-worldmap.js`): 100 nodes on a road through the five painted worlds, scrolling; each world's canvas is painted only while near the screen and released when it scrolls away. Nodes are buttons (stars, heroic and iron marks, a lock, a skull on bosses; the next level pulses). A node opens its sheet: stars, what it pays, the hero, Play, Heroic, Iron.
+- **On screen** (`js/keep-campaign.js`, drawings in `js/keep-campaign-art.js` and `keep-art.js`): each world dresses the Gloom in its own colours (`worldSkin`); biome ground (sand and mesas, snow and a frozen river, swamp pools, ash and lava). Build spots are real buttons with a radial menu (specials at level 3, iron's one kind). A boss bar with its shield; mutation and boss banners; burrowers show as moving mounds; frozen towers ice over; arrow trails, beams, frost bolts, fireballs and meteors, explosions with debris and smoke, shockwaves, screen shake, hit flashes, knockback, damage numbers, coins flying to the counter, slow motion on a wave's last kill. The first tap after it opens is ignored (a phone can deliver the opening tap twice).
+- **Sound** (`js/keep-sound.js`): synthesised, off by default, the same switch as the Games page.
+- **What it pays is the server's** (`sql/2026-11-kindlekeep-worlds.sql`): `game_campaign_open` (tier, today, week, the rules; settles finished Daily maps and Weekly bosses), `game_campaign_start(profile, mode, world, level, hero)` (unlocks in order per tier; heroic and iron need a win; Endless needs world 1; Daily and Weekly need 1-5; one Daily a day, 3 Weekly attempts), `game_campaign_finish(profile, run, result)` (result = stars, score, waves or damage), `game_campaign_prestige`. New stars pay once ever per tier (gold, and a card per star for one hero you have); replays pay a trickle, 5 a day; every win pays hero XP. Results are checked against the clock: a level won faster than `min_seconds_base + min_seconds_per_index × index`, Endless waves beyond time ÷ `seconds_per_wave`, Weekly damage beyond time × `max_dps`, a Daily score over the cap, all refused or cut. The whole campaign pays about 4,000 gold a tier.
+- **Balance**: every number is `BALANCE.campaign` in `keep-balance.js`: towers and specials, enemies and bosses, worlds, the generator's ramp, the modes, hero XP, abilities, spells, and `rewards`. `rewards` is MIRRORED in `game_campaign_rules`: a battle refuses to start if they differ (`campaignRulesMatch`), so change both and bump `rewards.version`. None of it touches the raid's `game_battle_rules` or `BALANCE.version`.
+- **Tested**: a headless bot (three strategies: mixed, magic-heavy, physical-heavy; upgrades, specials, abilities, spells) plays levels 1, 5, 10, 12, 15, 18 and 20 of every world; every one is won by at least one strategy, lives left shrink world by world, boss levels are the hardest. Heroic and Iron, a prestige tier, the Daily map, Endless (about 38 waves) and the Weekly boss too. And against a real Postgres: every rule above, the migration over the first campaign, read-only tables.
 
 **Round 4 is ready for:** `game_attacks.trophies_delta`, `revenge_of` and `defender_seen_at`, and `game_profiles.trophies` and `shield_until`. Revenge is a raid started with `revenge_of`; a shield is one more check in `game_attack_start`; chat notifications go through `messages`, like the board games' lines.
 
@@ -604,7 +614,7 @@ Quality floor, not negotiable: responsive to mobile, visible keyboard focus, `pr
 - Ask before adding a dependency. The answer is usually no.
 - Every Supabase call wrapped in try/catch, every failure surfaced as a toast — never a silent no-op or a bare `console.error`.
 - Kindlekeep gold, gems, buildings, heroes, rewards and raids change only through the `game_*` Postgres functions. Never add a write policy to a game table, and never compute a payout in JS (the raid bar's "up to" is a preview; the server decides).
-- Kindlekeep campaign payouts are rows in `game_campaign_maps`, paid only by `game_campaign_finish`; the campaign's battle numbers are `BALANCE.campaign`. Kindlekeep art is one drawing function per object (a character in `DRAW`, a building in `ART`, a campaign effect in `drawEffect`), colours from `--keep-*` tokens only.
+- Kindlekeep campaign payouts are `BALANCE.campaign.rewards`, mirrored in `game_campaign_rules` and paid only by `game_campaign_finish`; never compute a payout in JS. Levels come from seeds (`keep-levels.js`): change a generator number and every level changes for both profiles, so re-run the bot (every level of a world must stay winnable). Kindlekeep art is one drawing function per object (a character in `DRAW`, a building in `ART`, a campaign effect in `drawEffect`), colours from `--keep-*` tokens only.
 - Kindlekeep combat numbers live only in `BALANCE` (`js/keep-balance.js`). The raid rules the server checks are mirrored in `game_battle_rules`: change both together, and bump `BALANCE.version` when old replays would change. `keep-sim.js` stays deterministic: no `Math.random`, no trigonometry, no frame-time maths.
 - Every list has a defined empty state and loading state before it ships.
 - Currency: **one currency per section, fixed.** Trading is entered and stored in **USD**; finances in **MAD**. Neither form offers a choice, and nothing is converted on save. The top-bar toggle (Auto / MAD / USD) is display only — it converts on the fly and must never write to the database; "Auto" is the default and shows each section in its own currency. Every page calls `useCurrency('trading' | 'finances')` once, then formats through the `ui.js` helpers (`formatMoney`, `formatSignedMoney`, `compactMoney`, `compactNumber`), never a bare `Intl.NumberFormat`. The single stored rate means **MAD per 1 USD**.

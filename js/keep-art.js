@@ -15,10 +15,10 @@
  * in keep-art-buildings.js, the landscape in keep-world.js.
  */
 
-import { characterInfo, RARITIES } from './keep-data.js?v=53';
+import { characterInfo, RARITIES } from './keep-data.js?v=54';
 import {
-  TAU, rgba, mix, shade, rrect, circle, ellipse, paint, pathOf, line,
-} from './keep-paint.js?v=53';
+  TAU, rgba, mix, shade, rrect, circle, ellipse, paint, pathOf, line, blob,
+} from './keep-paint.js?v=54';
 
 export { rgba, mix };
 export const TILE = 32;      // world pixels per tile, across
@@ -882,6 +882,190 @@ const DRAW = {
     });
   },
 
+  skitter(c, u, P, A) {
+    // A quick four-legged imp, low to the ground, tail up.
+    const run = A.anim === 'walk' ? Math.sin(A.t * 18 + A.seed) : 0;
+    for (const [x, ph] of [[-16, 0], [-6, 1], [8, 0], [18, 1]]) {
+      const k = ph ? run : -run;
+      line(c, x * u, -14 * u, (x + k * 6) * u, -2 * u, rgba(P.outline), 5.4 * u);
+      line(c, x * u, -14 * u, (x + k * 6) * u, -2 * u, rgba(P.gloomDark), 3.2 * u);
+    }
+    c.beginPath();
+    c.moveTo(-26 * u, -24 * u); c.quadraticCurveTo(-40 * u, -44 * u - run * 3 * u, -30 * u, -52 * u);
+    c.lineWidth = 6 * u; c.strokeStyle = rgba(P.outline); c.stroke();
+    c.lineWidth = 3.6 * u; c.strokeStyle = rgba(P.gloomDark); c.stroke();
+    blobPart(c, u, P, -2 * u, -22 * u - A.breathe * 0.4 * u, 26 * u, 13 * u, P.gloom);
+    blobPart(c, u, P, 22 * u, -30 * u, 13 * u, 12 * u, P.gloom);
+    for (const side of [-1, 1]) {
+      c.beginPath(); c.moveTo((22 + side * 6) * u, -38 * u); c.lineTo((22 + side * 12) * u, -54 * u); c.lineTo((22 + side * 2) * u, -40 * u); c.closePath();
+      paint(c, rgba(P.gloomDark), P, LW * u * 0.8);
+    }
+    ellipse(c, 26 * u, -31 * u, 3 * u, 2.6 * u, rgba(P.eye));
+    ellipse(c, 18 * u, -31 * u, 2.6 * u, 2.3 * u, rgba(P.eye));
+  },
+
+  warden(c, u, P, A) {
+    // A gloom soldier behind a great tower shield that soaks the first blows.
+    figure(c, u, P, A, {
+      skin: P.gloom, body: P.gloomDark, legs: P.gloomDark, boots: P.outline, eyes: P.eye, glow: P.eye, mouth: false, bulk: 1.1,
+      hat(cx, uu, PP, AA, hy, hr) {
+        cx.beginPath(); cx.arc(0, hy - 2 * uu, hr * 1.06, Math.PI, 0); cx.lineTo(hr * 1.2, hy + 3 * uu); cx.lineTo(-hr * 1.2, hy + 3 * uu); cx.closePath();
+        paint(cx, rgba(PP.stoneDark), PP, LW * uu);
+        cx.beginPath(); cx.moveTo(0, hy - hr * 1.05); cx.lineTo(-4 * uu, hy - hr * 1.5); cx.lineTo(4 * uu, hy - hr * 1.5); cx.closePath();
+        paint(cx, rgba(PP.eye), PP, LW * uu * 0.6);
+      },
+      armIdle: -0.6,
+      hand(cx, uu, PP) {
+        cx.rotate(0.6);
+        cx.beginPath(); rrect(cx, -14 * uu, -26 * uu, 28 * uu, 46 * uu, 8 * uu);
+        const g = cx.createLinearGradient(-14 * uu, 0, 14 * uu, 0);
+        g.addColorStop(0, rgba(shade(PP, PP.stone, -0.2)));
+        g.addColorStop(1, rgba(shade(PP, PP.stoneDark, 0.2)));
+        paint(cx, g, PP, LW * uu);
+        cx.beginPath(); cx.arc(0, -3 * uu, 6 * uu, 0, TAU); paint(cx, rgba(PP.eye), PP, LW * uu * 0.7);
+        line(cx, -10 * uu, -20 * uu, 10 * uu, -20 * uu, rgba(PP.white, 0.5), 1.6 * uu);
+      },
+      swings: false,
+    });
+  },
+
+  blob(c, u, P, A, variant = 0, scale = 1) {
+    // A wobbling slime that bursts into smaller ones.
+    const s = u * scale;
+    const wob = Math.sin(A.t * 6 + A.seed) * 0.08;
+    const hop = A.anim === 'walk' ? Math.abs(Math.sin(A.t * 7 + A.seed)) * 6 * s : 0;
+    c.save();
+    c.translate(0, -hop);
+    c.beginPath();
+    c.moveTo(-28 * s * (1 + wob), 0);
+    c.quadraticCurveTo(-30 * s, -40 * s * (1 - wob), 0, -44 * s * (1 - wob));
+    c.quadraticCurveTo(30 * s, -40 * s * (1 - wob), 28 * s * (1 + wob), 0);
+    c.quadraticCurveTo(0, 6 * s, -28 * s * (1 + wob), 0);
+    const g = c.createRadialGradient(-10 * s, -30 * s, 0, 0, -18 * s, 40 * s);
+    g.addColorStop(0, rgba(shade(P, P.gloom, -0.45)));
+    g.addColorStop(0.6, rgba(P.gloom));
+    g.addColorStop(1, rgba(shade(P, P.gloom, 0.3)));
+    paint(c, g, P, LW * s);
+    ellipse(c, -11 * s, -30 * s, 6 * s, 3.4 * s, rgba(P.white, 0.55), -0.5);
+    if (A.blink) { line(c, -10 * s, -18 * s, -4 * s, -18 * s, rgba(P.outline), 1.6 * s); line(c, 4 * s, -18 * s, 10 * s, -18 * s, rgba(P.outline), 1.6 * s); }
+    else { circle(c, -7 * s, -18 * s, 3.4 * s, rgba(P.outline)); circle(c, 7 * s, -18 * s, 3.4 * s, rgba(P.outline)); circle(c, -6 * s, -19 * s, 1.2 * s, rgba(P.white)); circle(c, 8 * s, -19 * s, 1.2 * s, rgba(P.white)); }
+    c.beginPath(); c.arc(0, -11 * s, 4 * s, 0.1, Math.PI - 0.1); c.lineWidth = 1.4 * s; c.strokeStyle = rgba(P.outline); c.stroke();
+    c.restore();
+  },
+
+  blobling(c, u, P, A) {
+    DRAW.blob(c, u, P, A, 0, 0.62);
+  },
+
+  delver(c, u, P, A) {
+    // A burrowing beast with spade claws and a snout.
+    const dig = A.anim === 'walk' ? Math.sin(A.t * 12 + A.seed) : 0;
+    blobPart(c, u, P, 0, -24 * u - A.breathe * 0.4 * u, 26 * u, 22 * u, P.gloomDark);
+    c.save(); c.beginPath(); c.ellipse(0, -24 * u, 26 * u, 22 * u, 0, 0, TAU); c.clip();
+    for (let i = 0; i < 6; i += 1) line(c, (-20 + i * 8) * u, -46 * u, (-24 + i * 8) * u, -6 * u, rgba(P.white, 0.08), 2 * u);
+    c.restore();
+    for (const side of [-1, 1]) {
+      c.save(); c.translate(side * 20 * u, -12 * u); c.rotate(side * (0.4 + dig * 0.3));
+      c.beginPath(); c.moveTo(-6 * u, 0); c.lineTo(6 * u, 0); c.lineTo(8 * u, 10 * u); c.lineTo(0, 13 * u); c.lineTo(-8 * u, 10 * u); c.closePath();
+      paint(c, rgba(P.stoneLight), P, LW * u * 0.8);
+      c.restore();
+    }
+    blobPart(c, u, P, 20 * u, -28 * u, 12 * u, 10 * u, P.gloom);
+    circle(c, 30 * u, -28 * u, 3.6 * u, rgba(P.flower1));
+    ellipse(c, 17 * u, -33 * u, 2.4 * u, 1.8 * u, rgba(P.eye));
+  },
+
+  wyrm(c, u, P, A) {
+    // A great serpent rearing out of the road: coils behind, head high.
+    const sway = Math.sin(A.t * 2 + A.seed) * 4 * u;
+    for (let i = 5; i >= 0; i -= 1) {
+      const x = -34 * u + i * 12 * u + Math.sin(A.t * 3 + i) * 3 * u;
+      const y = -12 * u - i * 9 * u;
+      blobPart(c, u, P, x + sway * (i / 5), y, (18 - i) * u, (15 - i * 0.8) * u, i % 2 ? P.gloom : shade(P, P.gloom, 0.12));
+    }
+    // the head
+    c.save(); c.translate(36 * u + sway, -66 * u);
+    c.beginPath();
+    c.moveTo(-14 * u, -12 * u); c.quadraticCurveTo(14 * u, -22 * u, 28 * u, -4 * u);
+    c.quadraticCurveTo(26 * u, 10 * u, 6 * u, 12 * u); c.quadraticCurveTo(-14 * u, 12 * u, -16 * u, 0); c.closePath();
+    paint(c, rgba(P.gloom), P, LW * u);
+    const open = A.anim === 'attack' ? Math.sin(A.phase * Math.PI) * 8 * u : 2 * u;
+    c.beginPath(); c.moveTo(6 * u, 4 * u); c.lineTo(28 * u, 0); c.lineTo(24 * u, 6 * u + open); c.closePath(); paint(c, rgba(P.roofDark), P, LW * u * 0.7);
+    for (const s of [-1, 1]) { c.beginPath(); c.moveTo(-6 * u, -14 * u); c.quadraticCurveTo(-16 * u, -30 * u * (s > 0 ? 1 : 0.7), -24 * u, -26 * u); c.lineWidth = 4 * u; c.strokeStyle = rgba(P.outline); c.stroke(); c.lineWidth = 2.4 * u; c.strokeStyle = rgba(P.stoneLight); c.stroke(); }
+    ellipse(c, 8 * u, -6 * u, 4 * u, 3 * u, rgba(P.eye));
+    c.restore();
+  },
+
+  giantboss(c, u, P, A) {
+    // A hulking giant of stone and ice (or magma): huge fists, small head.
+    figure(c, u, P, A, {
+      skin: shade(P, P.gloom, -0.1), body: P.gloomDark, legs: shade(P, P.gloomDark, 0.2), boots: P.outline, bulk: 1.9, headR: 15,
+      eyes: P.eye, glow: P.eye, mouth: false, armLen: 1.3, armIdle: -0.2, offIdle: 0.25, offSwings: true,
+      chest(cx, uu, PP, AA, top, bw) {
+        for (const [x, y, r] of [[-0.25, 12, 6], [0.25, 18, 5], [0, 30, 4]]) {
+          cx.beginPath(); cx.arc(x * bw, top + y * uu, r * uu, 0, TAU); paint(cx, rgba(PP.eye, 0.8), PP, uu);
+        }
+      },
+      hat(cx, uu, PP, AA, hy, hr) {
+        for (const side of [-1, 1]) {
+          cx.beginPath(); cx.moveTo(side * hr * 0.4, hy - hr * 0.7); cx.lineTo(side * hr * 0.9, hy - hr * 1.7); cx.lineTo(side * hr * 1.1, hy - hr * 0.5); cx.closePath();
+          paint(cx, rgba(PP.stoneLight), PP, LW * uu * 0.8);
+        }
+      },
+      hand(cx, uu, PP) { cx.beginPath(); cx.arc(0, 6 * uu, 12 * uu, 0, TAU); paint(cx, rgba(shade(PP, PP.gloom, 0.1)), PP, LW * uu); },
+      offHand(cx, uu, PP) { cx.beginPath(); cx.arc(0, 6 * uu, 12 * uu, 0, TAU); paint(cx, rgba(shade(PP, PP.gloom, 0.2)), PP, LW * uu); },
+    });
+  },
+
+  dragon(c, u, P, A) {
+    // A dragon on the wing.
+    const flap = Math.sin(A.t * 6 + A.seed);
+    c.save();
+    c.translate(0, -56 * u + Math.sin(A.t * 2) * 4 * u);
+    for (const side of [-1, 1]) {
+      c.beginPath();
+      c.moveTo(side * 10 * u, -6 * u);
+      c.quadraticCurveTo(side * 40 * u, (-50 - flap * 20) * u, side * 70 * u, (-24 - flap * 26) * u);
+      c.lineTo(side * 56 * u, (-6 - flap * 12) * u);
+      c.lineTo(side * 44 * u, (-10 - flap * 8) * u);
+      c.lineTo(side * 32 * u, (2 - flap * 4) * u);
+      c.quadraticCurveTo(side * 18 * u, 8 * u, side * 8 * u, 6 * u);
+      c.closePath();
+      paint(c, rgba(side < 0 ? shade(P, P.gloomDark, 0.15) : P.gloomDark), P, LW * u);
+    }
+    c.beginPath(); c.moveTo(-14 * u, 6 * u); c.quadraticCurveTo(-40 * u, 14 * u, -50 * u, 4 * u); c.lineWidth = 8 * u; c.strokeStyle = rgba(P.outline); c.stroke(); c.lineWidth = 5 * u; c.strokeStyle = rgba(P.gloom); c.stroke();
+    blobPart(c, u, P, 0, 0, 22 * u, 14 * u, P.gloom);
+    blobPart(c, u, P, 26 * u, -10 * u, 14 * u, 10 * u, P.gloom);
+    for (const s of [0, 1]) { c.beginPath(); c.moveTo((20 + s * 6) * u, -18 * u); c.lineTo((16 + s * 6) * u, -30 * u); c.lineTo((26 + s * 6) * u, -20 * u); c.closePath(); paint(c, rgba(P.stoneLight), P, LW * u * 0.6); }
+    ellipse(c, 30 * u, -12 * u, 3.4 * u, 2.6 * u, rgba(P.eye));
+    if (A.anim === 'attack') blob(c, 46 * u, -6 * u, 16 * u, 10 * u, P.fire, 0.8);
+    c.restore();
+  },
+
+  soldierKnight(c, u, P, A) {
+    figure(c, u, P, A, {
+      skin: P.skin, body: P.steel, legs: P.steel, boots: P.stoneDark, belt: P.gold, bulk: 1.15,
+      chest(cx, uu, PP, AA, top, bw) {
+        cx.beginPath(); cx.ellipse(0, top + 14 * uu, bw * 0.4, 13 * uu, 0, 0, TAU);
+        paint(cx, rgba(shade(PP, PP.steel, -0.2)), PP, LW * uu * 0.8);
+        circle(cx, 0, top + 14 * uu, 3.2 * uu, rgba(PP.roofAlt));
+      },
+      hat(cx, uu, PP, AA, hy, hr) {
+        cx.beginPath(); cx.arc(0, hy, hr * 1.1, Math.PI * 0.95, Math.PI * 2.05); cx.lineTo(hr * 1.1, hy + hr * 0.6); cx.lineTo(-hr * 1.1, hy + hr * 0.6); cx.closePath();
+        paint(cx, rgba(PP.steel), PP, LW * uu);
+        cx.fillStyle = rgba(PP.outline); cx.fillRect(-hr * 0.7, hy - 1 * uu, hr * 1.4, 3 * uu);
+        cx.beginPath(); cx.ellipse(2 * uu, hy - hr * 1.2, 4 * uu, 9 * uu, 0.3, 0, TAU); paint(cx, rgba(PP.roofAlt), PP, LW * uu * 0.7);
+      },
+      offHand: (cx, uu, PP) => { cx.translate(-2 * uu, -4 * uu); roundShield(cx, uu, PP, PP.roofAlt, PP.gold, 14); },
+      hand: (cx, uu, PP) => sword(cx, uu, PP, { length: 44 }),
+      armIdle: -0.45,
+    });
+  },
+
+  ranger(c, u, P, A) {
+    DRAW.archer(c, u, Object.assign(Object.create(P), { leaf: P.pine, leafDark: P.pineDark }), A);
+  },
+
   /* --- the keep's own people --- */
 
   soldier(c, u, P, A) {
@@ -954,6 +1138,26 @@ const DRAW = {
   },
 };
 
+/**
+ * How each world dresses the Gloom: the colours its enemies wear. Read from
+ * the palette, so both themes work.
+ */
+export function worldSkin(P, biome) {
+  switch (biome) {
+    case 'canyon': return { gloom: mix(P.dirtLight, P.fire, 0.15), gloomDark: P.dirtDark, mud: P.dirt, shell: P.leafAutumn, eye: P.fireCore };
+    case 'frost': return { gloom: mix(P.waterLight, P.white, 0.35), gloomDark: P.roofAltDark, mud: mix(P.stoneLight, P.waterLight, 0.4), shell: P.waterLight, eye: P.gem };
+    case 'swamp': return { gloom: P.leaf, gloomDark: P.pineDark, mud: mix(P.mud, P.leafDark, 0.4), shell: P.leafDark, eye: P.flower2 };
+    case 'volcano': return { gloom: mix(P.fire, P.roofDark, 0.4), gloomDark: mix(P.outline, P.roofDark, 0.5), mud: mix(P.outline, P.cliffDark, 0.5), shell: P.roofDark, eye: P.fireCore };
+    default: return null;
+  }
+}
+
+/** What each campaign enemy kind is drawn as. Bosses name their own (BALANCE.campaign.bosses[].art). */
+export const ENEMY_ART = {
+  grunt: 'gloomling', runner: 'skitter', brute: 'mudbrute', armored: 'shellback', flyer: 'duskbat', healer: 'hexer',
+  shielded: 'warden', splitter: 'blob', splitling: 'blobling', burrower: 'delver',
+};
+
 /** Keys the raid uses for pieces that aren't heroes. */
 const ALIASES = { mossling: 'golem' };
 
@@ -968,8 +1172,10 @@ const ALIASES = { mossling: 'golem' };
  *   variant    villagers' looks
  */
 export function drawCharacter(c, key, cx, cy, size, P, {
-  t = 0, anim = 'idle', phase = 0, seed = 0, facing = 1, silhouette = false, shadow = true, variant = 0,
+  t = 0, anim = 'idle', phase = 0, seed = 0, facing = 1, silhouette = false, shadow = true, variant = 0, skin = null,
 } = {}) {
+  // A world's colours for the Gloom, layered over the palette (no copying).
+  if (skin) P = Object.assign(Object.create(P), skin);
   const fn = DRAW[ALIASES[key] ?? key];
   if (!fn) return;
   const u = size / 100;

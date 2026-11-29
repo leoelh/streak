@@ -88,58 +88,185 @@ export const BALANCE = {
   projectiles: { arrow: 14, bomb: 7, spark: 10, ball: 10, orb: 8 },
 
   /**
-   * The campaign: waves of the Gloom march down a road and the towers stop
-   * them before they reach the keep. Its own units: distances in pixels of
-   * the 400 × 720 map (a tile there is about 40), times in seconds, speeds
-   * in pixels a second, gold in battle gold (spent inside the battle only).
-   * What a win PAYS in real gold and cards is decided by the server
-   * (game_campaign_maps), never here.
+   * The campaign: waves of the Gloom march down a road and towers stop them
+   * before they reach the keep. 5 worlds × 20 levels, generated from a seed
+   * (keep-levels.js), plus Endless, the Daily map and the Weekly boss.
+   *
+   * Units: distances in pixels of the 400 × 720 map (a tile there is about
+   * 40), times in seconds, speeds in pixels a second, and "battle gold",
+   * which is spent inside a battle only.
+   *
+   * What the campaign PAYS in real gold, cards and hero XP is `rewards`
+   * below, mirrored into the database row game_campaign_rules (see
+   * sql/2026-11-kindlekeep-worlds.sql) and decided there. A battle refuses
+   * to start if the two disagree, so change both together.
    */
   campaign: {
     lives: 20,
     starLives: { three: 18, two: 10 },   // lives left for 3 or 2 stars; any win is 1
     sellBack: 0.6,                       // of what was spent on a tower
-    waveGap: 20,                         // seconds between one wave's last enemy out and the next
+    waveGap: 18,                         // seconds between a wave's last enemy out and the next
     earlyBonusPerSecond: 2,              // battle gold for each second a wave is called early
     slowMo: { scale: 0.28, seconds: 1.1 },
     depth: 0.8,                          // ranges are drawn and measured as ellipses this flat
 
+    /**
+     * Each tower: three levels, then a choice of two specials. A special
+     * replaces the level-3 numbers with its own.
+     */
     towers: {
       archer: {
-        name: 'Archer tower', cost: [70, 110, 160], damage: [9, 15, 24], hitSpeed: [0.75, 0.65, 0.55],
-        range: [120, 132, 148], air: true, ground: true, projectile: 'arrow', speed: 560, type: 'physical',
+        name: 'Archer tower', plural: 'archer towers', cost: [70, 110, 160], damage: [9, 15, 24], hitSpeed: [0.75, 0.65, 0.55],
+        range: [120, 132, 148], air: true, ground: true, projectile: 'arrow', type: 'physical',
+        specials: [
+          { key: 'longbow', name: 'Longbow Lodge', blurb: 'Shoots much further, and one arrow in four hits three times as hard.', cost: 240, damage: 38, hitSpeed: 0.7, range: 196, crit: { chance: 0.25, mult: 3 } },
+          { key: 'volley', name: 'Volley Tower', blurb: 'Looses three arrows at once, at three enemies.', cost: 230, damage: 22, hitSpeed: 0.6, range: 150, shots: 3 },
+        ],
       },
       cannon: {
-        name: 'Cannon', cost: [110, 160, 230], damage: [26, 44, 70], hitSpeed: [2.2, 2.0, 1.8],
-        range: [108, 118, 130], splash: [40, 46, 54], air: false, ground: true, projectile: 'ball', speed: 300, type: 'physical',
+        name: 'Cannon', plural: 'cannons', cost: [110, 160, 230], damage: [26, 44, 70], hitSpeed: [2.2, 2.0, 1.8],
+        range: [108, 118, 130], splash: [40, 46, 54], air: false, ground: true, projectile: 'ball', type: 'physical',
+        specials: [
+          { key: 'mortar', name: 'Siege Mortar', blurb: 'Enormous shells from very far away.', cost: 280, damage: 130, hitSpeed: 2.6, range: 196, splash: 74 },
+          { key: 'firebrand', name: 'Firebrand Bombard', blurb: 'Its shells leave the road burning.', cost: 270, damage: 76, hitSpeed: 1.8, range: 138, splash: 58, burn: { dps: 20, seconds: 3 } },
+        ],
       },
       mage: {
-        name: 'Mage tower', cost: [100, 150, 220], damage: [20, 34, 56], hitSpeed: [1.4, 1.3, 1.15],
-        range: [112, 124, 138], air: true, ground: true, projectile: 'orb', speed: 380, type: 'magic',
+        name: 'Mage tower', plural: 'mage towers', cost: [100, 150, 220], damage: [20, 34, 56], hitSpeed: [1.4, 1.3, 1.15],
+        range: [112, 124, 138], air: true, ground: true, projectile: 'orb', type: 'magic',
+        specials: [
+          { key: 'arcane', name: 'Arcane Spire', blurb: 'A bolt that melts one enemy, armour, shield and all.', cost: 280, damage: 120, hitSpeed: 1.2, range: 152, type: 'true' },
+          { key: 'frost', name: 'Frost Sanctum', blurb: 'Freezing bolts that slow everything they splash.', cost: 260, damage: 50, hitSpeed: 1.2, range: 142, splash: 48, slow: { k: 0.5, seconds: 2.5 } },
+        ],
       },
       barracks: {
-        name: 'Barracks', cost: [80, 120, 180], soldiers: 3, soldierHp: [70, 110, 160], soldierDamage: [5, 8, 12],
+        name: 'Barracks', plural: 'barracks', cost: [80, 120, 180], soldiers: 3, soldierHp: [70, 110, 160], soldierDamage: [5, 8, 12],
         hitSpeed: 1.0, respawn: 9, range: 110, type: 'physical',
+        specials: [
+          { key: 'knights', name: 'Knight Hall', blurb: 'Two knights in plate who hold almost anything.', cost: 260, soldiers: 2, soldierHp: 440, soldierDamage: 28, armor: 0.4 },
+          { key: 'rangers', name: 'Ranger Lodge', blurb: 'Three rangers who shoot before the enemy reaches them.', cost: 250, soldiers: 3, soldierHp: 190, soldierDamage: 14, shoot: 110 },
+        ],
       },
     },
 
-    /** armor and resist take that share off physical and magic damage. */
+    /**
+     * The enemy kinds. Every world dresses them its own way (worlds[].skins)
+     * and unlocks them at its own pace. armor and resist take that share off
+     * physical and magic damage; a shield soaks damage before health does
+     * (magic breaks it twice as fast); a splitter breaks into smaller ones;
+     * a burrower dives under part of the road.
+     */
     enemies: {
-      gloomling: { name: 'Gloomling', hp: 40, speed: 42, armor: 0, resist: 0, gold: 4, lives: 1, damage: 3, hitSpeed: 1.0, size: 26 },
-      mudbrute: { name: 'Mudbrute', hp: 210, speed: 24, armor: 0.1, resist: 0, gold: 12, lives: 2, damage: 10, hitSpeed: 1.4, size: 38 },
-      shellback: { name: 'Shellback', hp: 120, speed: 30, armor: 0.6, resist: 0, gold: 9, lives: 1, damage: 5, hitSpeed: 1.2, size: 30 },
-      duskbat: { name: 'Duskbat', hp: 55, speed: 52, armor: 0, resist: 0, gold: 6, lives: 1, damage: 0, hitSpeed: 1, size: 28, flying: true },
-      hexer: {
-        name: 'Hexer', hp: 90, speed: 30, armor: 0, resist: 0.5, gold: 10, lives: 1, damage: 4, hitSpeed: 1.2, size: 32,
-        heal: { amount: 14, radius: 70, every: 3 },
+      grunt: { hp: 40, speed: 40, armor: 0, resist: 0, gold: 4, lives: 1, damage: 3, hitSpeed: 1.0, size: 26, threat: 1 },
+      runner: { hp: 26, speed: 70, armor: 0, resist: 0, gold: 3, lives: 1, damage: 2, hitSpeed: 0.8, size: 22, threat: 1.3 },
+      brute: { hp: 210, speed: 24, armor: 0.1, resist: 0, gold: 12, lives: 2, damage: 10, hitSpeed: 1.4, size: 38, threat: 5 },
+      armored: { hp: 120, speed: 30, armor: 0.6, resist: 0, gold: 9, lives: 1, damage: 5, hitSpeed: 1.2, size: 30, threat: 3.5 },
+      flyer: { hp: 55, speed: 50, armor: 0, resist: 0, gold: 6, lives: 1, damage: 0, hitSpeed: 1, size: 28, flying: true, threat: 2.4 },
+      healer: { hp: 90, speed: 30, armor: 0, resist: 0.5, gold: 10, lives: 1, damage: 4, hitSpeed: 1.2, size: 32, threat: 3, heal: { amount: 14, radius: 70, every: 3 } },
+      shielded: { hp: 90, speed: 30, armor: 0, resist: 0, gold: 10, lives: 1, damage: 4, hitSpeed: 1.2, size: 32, threat: 3, shield: 110 },
+      splitter: { hp: 110, speed: 30, armor: 0, resist: 0, gold: 6, lives: 1, damage: 4, hitSpeed: 1.2, size: 32, threat: 3, split: { into: 'splitling', count: 3 } },
+      splitling: { hp: 26, speed: 46, armor: 0, resist: 0, gold: 1, lives: 1, damage: 2, hitSpeed: 1, size: 18, threat: 0 },
+      burrower: { hp: 80, speed: 34, armor: 0.2, resist: 0, gold: 8, lives: 1, damage: 4, hitSpeed: 1.2, size: 28, threat: 3, burrow: { at: 0.28, skip: 0.22, speed: 1.6 } },
+    },
+
+    /**
+     * Bosses: two a world, at levels 10 and 20. `mechanics` is what they do
+     * besides walk: summon (calls `summon.kind` every `every` seconds),
+     * enrage (faster below half health), shield (a shield that comes back
+     * every `every` seconds), freeze (stops the nearest tower for `seconds`),
+     * burrow (dives under the road now and then), heal (mends every enemy
+     * near it), split (breaks into lesser foes when it falls).
+     */
+    bosses: {
+      bogTyrant: { name: 'Bog Tyrant', art: 'tyrant', hp: 1800, speed: 13, armor: 0.3, resist: 0.3, gold: 150, lives: 8, damage: 40, hitSpeed: 1.6, size: 66, mechanics: ['summon', 'enrage'], summon: { kind: 'grunt', count: 4, every: 9 } },
+      thornKing: { name: 'Thorn King', art: 'tyrant', hp: 2300, speed: 12, armor: 0.4, resist: 0.2, gold: 200, lives: 10, damage: 46, hitSpeed: 1.6, size: 70, mechanics: ['shield', 'summon'], shield: { amount: 380, every: 15 }, summon: { kind: 'runner', count: 4, every: 11 } },
+      sandWyrm: { name: 'Sand Wyrm', art: 'wyrm', hp: 2800, speed: 16, armor: 0.2, resist: 0.3, gold: 200, lives: 8, damage: 40, hitSpeed: 1.5, size: 64, mechanics: ['burrow', 'summon'], burrow: { every: 12, seconds: 3.5 }, summon: { kind: 'burrower', count: 3, every: 11 } },
+      dustTitan: { name: 'Dust Titan', art: 'tyrant', hp: 3800, speed: 11, armor: 0.5, resist: 0.2, gold: 260, lives: 10, damage: 55, hitSpeed: 1.7, size: 74, mechanics: ['shield', 'enrage'], shield: { amount: 900, every: 15 } },
+      frostGiant: { name: 'Frost Giant', art: 'giantboss', hp: 3800, speed: 11, armor: 0.3, resist: 0.4, gold: 260, lives: 8, damage: 55, hitSpeed: 1.7, size: 74, mechanics: ['freeze', 'summon'], freeze: { every: 10, seconds: 4 }, summon: { kind: 'armored', count: 2, every: 13 } },
+      rimeQueen: { name: 'Rime Queen', art: 'hexer', hp: 4400, speed: 14, armor: 0.2, resist: 0.6, gold: 300, lives: 10, damage: 50, hitSpeed: 1.5, size: 64, mechanics: ['freeze', 'shield'], freeze: { every: 8, seconds: 4 }, shield: { amount: 1000, every: 14 } },
+      bogHag: { name: 'Bog Hag', art: 'hexer', hp: 4600, speed: 13, armor: 0.2, resist: 0.5, gold: 300, lives: 8, damage: 50, hitSpeed: 1.5, size: 64, mechanics: ['heal', 'summon'], heal: { amount: 40, radius: 100, every: 5 }, summon: { kind: 'splitter', count: 2, every: 13 } },
+      rotHydra: { name: 'Rot Hydra', art: 'wyrm', hp: 5800, speed: 11, armor: 0.4, resist: 0.3, gold: 340, lives: 10, damage: 60, hitSpeed: 1.6, size: 76, mechanics: ['split', 'enrage'], split: { into: 'splitter', count: 4 } },
+      magmaColossus: { name: 'Magma Colossus', art: 'giantboss', hp: 5600, speed: 10, armor: 0.5, resist: 0.3, gold: 360, lives: 8, damage: 70, hitSpeed: 1.8, size: 80, mechanics: ['shield', 'freeze'], shield: { amount: 900, every: 16 }, freeze: { every: 10, seconds: 3.5 } },
+      emberDragon: { name: 'Ember Dragon', art: 'dragon', hp: 6400, speed: 15, armor: 0.3, resist: 0.4, gold: 400, lives: 10, damage: 0, hitSpeed: 1, size: 80, flying: true, mechanics: ['summon', 'enrage'], summon: { kind: 'flyer', count: 5, every: 9 } },
+      // The weekly boss: far too strong to kill outright. The score is the damage.
+      worldEater: { name: 'The World-Eater', art: 'giantboss', hp: 400000, speed: 9, armor: 0.3, resist: 0.3, gold: 0, lives: 20, damage: 90, hitSpeed: 1.6, size: 96, mechanics: ['summon', 'shield', 'freeze'], summon: { kind: 'grunt', count: 6, every: 10 }, shield: { amount: 3000, every: 16 }, freeze: { every: 12, seconds: 3 } },
+    },
+
+    /**
+     * The five worlds. `skins` names and colours each enemy kind there;
+     * `unlock` is the level (1–20) where a kind first marches; `bosses`
+     * are the level-10 and level-20 bosses.
+     */
+    worlds: [
+      {
+        key: 'valley', name: 'Green Valley', biome: 'valley', bosses: ['bogTyrant', 'thornKing'],
+        unlock: { grunt: 1, runner: 2, armored: 4, flyer: 6, brute: 8, healer: 13, shielded: 16 },
+        skins: { grunt: 'Gloomling', runner: 'Skitter', armored: 'Shellback', flyer: 'Duskbat', brute: 'Mudbrute', healer: 'Hexer', shielded: 'Wardling' },
       },
-      tyrant: { name: 'Bog Tyrant', hp: 2200, speed: 17, armor: 0.3, resist: 0.3, gold: 150, lives: 10, damage: 40, hitSpeed: 1.6, size: 66, boss: true },
+      {
+        key: 'canyon', name: 'Desert Canyon', biome: 'canyon', bosses: ['sandWyrm', 'dustTitan'],
+        unlock: { grunt: 1, runner: 1, burrower: 2, armored: 4, flyer: 6, brute: 9, splitter: 13, shielded: 16 },
+        skins: { grunt: 'Dune imp', runner: 'Sand skink', burrower: 'Dune delver', armored: 'Scarab', flyer: 'Vulturling', brute: 'Sandstone brute', splitter: 'Sand blob', shielded: 'Sun warden' },
+      },
+      {
+        key: 'frost', name: 'Frozen Peaks', biome: 'frost', bosses: ['frostGiant', 'rimeQueen'],
+        unlock: { grunt: 1, armored: 2, flyer: 4, shielded: 5, runner: 7, brute: 9, healer: 12, burrower: 16 },
+        skins: { grunt: 'Frost imp', armored: 'Icehide', shielded: 'Glacier warden', flyer: 'Snow wraith', runner: 'Rime fox', brute: 'Yeti', healer: 'Frost witch', burrower: 'Ice mole' },
+      },
+      {
+        key: 'swamp', name: 'Murk Swamp', biome: 'swamp', bosses: ['bogHag', 'rotHydra'],
+        unlock: { grunt: 1, splitter: 1, healer: 3, flyer: 5, burrower: 7, brute: 9, shielded: 12, runner: 15, armored: 17 },
+        skins: { grunt: 'Bog imp', splitter: 'Slimeling', healer: 'Swamp shaman', flyer: 'Mire moth', burrower: 'Mud crawler', brute: 'Bog troll', shielded: 'Moss warden', runner: 'Leech', armored: 'Bog turtle' },
+      },
+      {
+        key: 'volcano', name: 'Ember Lands', biome: 'volcano', bosses: ['magmaColossus', 'emberDragon'],
+        unlock: { grunt: 1, runner: 1, armored: 1, flyer: 3, brute: 4, shielded: 6, splitter: 8, healer: 10, burrower: 12 },
+        skins: { grunt: 'Cinder imp', runner: 'Ash hound', armored: 'Magma shell', flyer: 'Fire bat', brute: 'Obsidian brute', shielded: 'Flame warden', splitter: 'Lava blob', healer: 'Ember priest', burrower: 'Lava worm' },
+      },
+    ],
+
+    /**
+     * The level generator (keep-levels.js). A level's place in the campaign
+     * is its index, 0–99 (world 1 level 1 is 0). Waves get more, bigger and
+     * tougher with the index; prestige tiers make enemies tougher still.
+     */
+    generator: {
+      waves: { base: 5, everyIndex: 20, everyLevel: 7, max: 10 },  // waves = base + index/20 + level/7 (+1 on a boss level)
+      budget: { first: 9, perIndex: 0.26, perWave: 0.22 },          // threat points in a wave
+      hp: { perIndex: 0.016 },                                      // enemy health × (1 + 0.016 × index)
+      gold: { start: 280, perIndex: 8, max: 1100 },                 // battle gold to start with
+      bounty: { perIndex: 0.016 },                                  // gold per kill × (1 + 0.016 × index): keeps pace with health
+      runs: { min: 3, max: 5 },                                     // how many times the road crosses the map
+      twinFrom: 25,                                                 // a second entrance can appear from this index
+      bossEase: 0.85,                                               // a boss level's other waves, × budget
+      enrage: 1.25,                                                 // a boss below half health walks this much faster
+      spots: { base: 7, max: 11 },
+    },
+
+    modes: {
+      heroic: { hp: 1.25, speed: 1.05, lives: 1 },
+      iron: { kinds: ['archer', 'cannon', 'mage', 'barracks'] },   // the one allowed is picked by the level's seed
+      tier: { hp: 0.35, gold: 0.08 },                               // per prestige tier: enemy health and battle gold
+      endless: { gapFirst: 12, gap: 8, hpPerWave: 0.07, budgetPerWave: 0.32, mutationEvery: 10 },
+      mutations: [
+        { key: 'swift', name: 'Swift', blurb: 'Every enemy is a fifth faster.', speed: 1.2 },
+        { key: 'armored', name: 'Ironclad', blurb: 'Every enemy wears more armour.', armor: 0.2 },
+        { key: 'swarm', name: 'Swarm', blurb: 'Flyers come in clouds.', flyers: 1.8 },
+        { key: 'vigour', name: 'Vigour', blurb: 'Every enemy has a third more health.', hp: 1.33 },
+        { key: 'warded', name: 'Warded', blurb: 'Every enemy carries a small shield.', shield: 40 },
+        { key: 'frenzy', name: 'Frenzy', blurb: 'Waves come faster.', gap: 0.7 },
+      ],
+      daily: { index: 34, waves: 10 },                              // as hard as world 2, level 15
+      weekly: { boss: 'worldEater', escortsEvery: 22 },
     },
 
     /** A hero's campaign stats come from its raid stats (BALANCE.troops) at its level. */
     hero: {
       health: 0.4, damage: 0.3, heal: 0.6, speed: 48, meleeRange: 22, maxRange: 150, tile: 40,
       aggro: 80, respawn: 14, size: 36,
+      // Campaign levels from campaign XP: each level adds 6% health, damage and ability strength.
+      xpLevels: [0, 80, 200, 380, 620, 920, 1300, 1760, 2300, 2950, 3700, 4560, 5540, 6650, 7900, 9300, 10900, 12700, 14700, 17000],
+      perLevel: 0.06,
     },
 
     /** Each hero's special: what it does and how long until it's ready again. */
@@ -162,67 +289,30 @@ export const BALANCE = {
     },
 
     /**
-     * Every map: battle gold to start with, how much tougher its enemies
-     * are, and its waves. A wave is groups of [enemy, count, seconds apart,
-     * path, seconds before the group starts].
+     * What the campaign pays, in real gold, cards and hero XP. MIRRORED in
+     * game_campaign_rules (sql/2026-11-kindlekeep-worlds.sql): the server
+     * decides and pays; this copy only lets the screens say what a win is
+     * worth. Change both, and bump `version`.
+     *
+     * Kept small on purpose: a day of habits pays a few hundred gold; the
+     * whole campaign pays about 4,000 gold a prestige tier, spread over weeks,
+     * and replays only a trickle.
      */
-    maps: {
-      meadow: {
-        gold: 260, hp: 1,
-        waves: [
-          [['gloomling', 6, 1.4, 0, 0]],
-          [['gloomling', 10, 1.0, 0, 0]],
-          [['gloomling', 6, 1.2, 0, 0], ['mudbrute', 2, 3, 0, 6]],
-          [['shellback', 4, 2, 0, 0], ['gloomling', 8, 0.9, 0, 3]],
-          [['mudbrute', 4, 3, 0, 0], ['gloomling', 10, 0.8, 0, 2]],
-          [['gloomling', 12, 0.7, 0, 0], ['shellback', 5, 1.6, 0, 4], ['mudbrute', 3, 2.6, 0, 10]],
-        ],
-      },
-      river: {
-        gold: 300, hp: 1.2,
-        waves: [
-          [['gloomling', 8, 1.1, 0, 0]],
-          [['gloomling', 8, 1.0, 0, 0], ['shellback', 3, 2, 0, 6]],
-          [['duskbat', 6, 1.3, 0, 0], ['gloomling', 6, 1, 0, 4]],
-          [['mudbrute', 4, 2.6, 0, 0], ['gloomling', 10, 0.8, 0, 2]],
-          [['hexer', 2, 4, 0, 0], ['shellback', 6, 1.5, 0, 1]],
-          [['duskbat', 10, 0.9, 0, 0], ['mudbrute', 3, 3, 0, 5]],
-          [['gloomling', 16, 0.55, 0, 0], ['hexer', 3, 3, 0, 3], ['shellback', 5, 1.5, 0, 8]],
-          [['mudbrute', 6, 2.2, 0, 0], ['duskbat', 8, 1, 0, 4], ['hexer', 3, 3, 0, 8]],
-        ],
-      },
-      hollows: {
-        gold: 360, hp: 1.35,
-        waves: [
-          [['gloomling', 6, 1.2, 0, 0], ['gloomling', 6, 1.2, 1, 2]],
-          [['shellback', 4, 2, 0, 0], ['gloomling', 8, 1, 1, 0]],
-          [['duskbat', 6, 1.2, 1, 0], ['mudbrute', 3, 3, 0, 2]],
-          [['hexer', 2, 4, 0, 0], ['gloomling', 12, 0.7, 1, 0], ['shellback', 4, 1.8, 0, 4]],
-          [['mudbrute', 5, 2.4, 1, 0], ['duskbat', 8, 0.9, 0, 3]],
-          [['gloomling', 14, 0.6, 0, 0], ['gloomling', 14, 0.6, 1, 0], ['hexer', 3, 3, 0, 6]],
-          [['shellback', 8, 1.3, 1, 0], ['mudbrute', 4, 2.5, 0, 2], ['duskbat', 8, 0.9, 1, 8]],
-          [['hexer', 4, 2.5, 0, 0], ['mudbrute', 6, 2, 1, 0], ['gloomling', 16, 0.5, 0, 4]],
-          [['duskbat', 14, 0.6, 0, 0], ['shellback', 8, 1.2, 1, 2], ['mudbrute', 4, 2.4, 0, 8]],
-          [['mudbrute', 8, 1.8, 0, 0], ['mudbrute', 8, 1.8, 1, 0], ['hexer', 5, 2.5, 0, 6], ['duskbat', 10, 0.8, 1, 8]],
-        ],
-      },
-      ember: {
-        gold: 420, hp: 1.5,
-        waves: [
-          [['gloomling', 10, 0.9, 0, 0]],
-          [['shellback', 6, 1.5, 0, 0], ['gloomling', 8, 0.9, 0, 4]],
-          [['duskbat', 10, 0.9, 0, 0]],
-          [['mudbrute', 5, 2.2, 0, 0], ['hexer', 2, 4, 0, 3]],
-          [['gloomling', 20, 0.45, 0, 0], ['shellback', 6, 1.4, 0, 5]],
-          [['hexer', 4, 2.5, 0, 0], ['mudbrute', 6, 2, 0, 2], ['duskbat', 8, 0.9, 0, 6]],
-          [['shellback', 12, 1, 0, 0], ['hexer', 3, 3, 0, 4]],
-          [['mudbrute', 8, 1.8, 0, 0], ['duskbat', 12, 0.7, 0, 3]],
-          [['gloomling', 24, 0.4, 0, 0], ['mudbrute', 6, 2, 0, 4], ['hexer', 4, 2.4, 0, 8]],
-          [['duskbat', 16, 0.55, 0, 0], ['shellback', 10, 1.1, 0, 3]],
-          [['mudbrute', 10, 1.5, 0, 0], ['hexer', 6, 2, 0, 3], ['gloomling', 20, 0.5, 0, 6]],
-          [['tyrant', 1, 0, 0, 0], ['gloomling', 16, 0.8, 0, 3], ['hexer', 4, 3, 0, 6], ['mudbrute', 6, 2.4, 0, 9]],
-        ],
-      },
+    rewards: {
+      version: 1,
+      star_gold_base: 8, star_gold_per_world: 2,          // each new star, the first time
+      challenge_gold_base: 15, challenge_gold_per_world: 3, // the heroic and iron stars
+      star_cards: 1,                                      // cards for a hero you have, per new star
+      replay_gold: 3, replays_per_day: 5,                 // any other win
+      tier_bonus: 0.25,                                   // rewards × (1 + 0.25 × tier)
+      daily_play_gold: 10, daily_win_gold: 25,
+      endless_step: 5, endless_step_gold: 5, endless_max_waves: 60,   // a week's new best pays per 5 waves
+      weekly_attempts: 3,
+      min_seconds_base: 30, min_seconds_per_index: 1,      // a level won sooner is refused (2× speed and early calls fit)
+      seconds_per_wave: 3,                                 // endless: waves claimed ≤ time / this
+      max_dps: 2500,                                       // weekly boss: damage claimed ≤ time × this
+      daily_max_score: 8000,
+      xp_first: 40, xp_first_per_world: 10, xp_replay: 12, xp_per_endless_wave: 3, xp_daily: 30, xp_weekly: 30,
     },
   },
 };
@@ -306,4 +396,15 @@ export function rulesMatch(server, local = serverRules()) {
   const { energy: se, ...sr } = server ?? {};
   const { energy: le, ...lr } = local;
   return stable(sr) === stable(lr) && energy(se ?? {}) === energy(le);
+}
+
+/** The campaign rewards as the server stores them: compared with game_campaign_rules. */
+export function campaignRules(b = BALANCE) {
+  return b.campaign.rewards;
+}
+
+/** True when the server's campaign rules are the ones this app was built with. */
+export function campaignRulesMatch(server, local = campaignRules()) {
+  const stable = (o) => JSON.stringify(Object.keys(o ?? {}).sort().map((k) => [k, o[k]]));
+  return stable(server) === stable(local);
 }

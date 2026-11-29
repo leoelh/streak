@@ -1,8 +1,7 @@
 /**
- * The campaign's maps: where the roads run, what grows beside them, and
- * where towers can stand. The numbers that make a map hard (gold, waves,
- * how tough its enemies are) are BALANCE.campaign.maps in keep-balance.js;
- * what a win pays is the server's (game_campaign_maps).
+ * The campaign's map geometry: where the roads run, what grows beside them,
+ * and where towers can stand. Levels and their roads are keep-levels.js; the
+ * numbers that make them hard are BALANCE.campaign.
  *
  * Every map is a 400 × 720 world, portrait like a phone: the Gloom comes in
  * at the top and marches to the keep at the bottom. Roads are a few points
@@ -17,36 +16,8 @@
 export const MAP_W = 400;
 export const MAP_H = 720;
 
-export const MAPS = [
-  {
-    key: 'meadow', name: 'Meadow Road', biome: 'meadow', spots: 7,
-    blurb: 'The first scouts of the Gloom wander down the old meadow road. A good place to learn the towers.',
-    roads: [[[210, -40], [205, 40], [150, 95], [95, 150], [110, 222], [200, 252], [300, 272], [320, 340], [250, 395], [130, 410], [80, 472], [120, 540], [220, 560], [290, 600], [262, 660], [200, 700], [200, 790]]],
-  },
-  {
-    key: 'river', name: 'Riverbend', biome: 'river', spots: 8,
-    blurb: 'The road crosses the river by the old bridge. Duskbats fly straight over the barracks: keep archers ready.',
-    roads: [[[90, -40], [95, 60], [160, 108], [290, 120], [322, 190], [262, 250], [180, 290], [160, 362], [205, 420], [300, 450], [312, 520], [222, 568], [120, 590], [110, 650], [200, 692], [200, 790]]],
-    river: [[-700, 380], [-360, 400], [-70, 352], [60, 334], [150, 348], [250, 322], [340, 302], [470, 292], [760, 270], [1100, 300]],
-  },
-  {
-    key: 'hollows', name: 'Twin Hollows', biome: 'hollows', spots: 9,
-    blurb: 'Two forest paths meet before the keep. The Gloom comes down both at once.',
-    roads: [
-      [[70, -40], [75, 60], [140, 122], [150, 200], [108, 272], [130, 340], [200, 382], [222, 442], [300, 482], [300, 552], [222, 590], [150, 620], [168, 680], [200, 712], [200, 790]],
-      [[330, -40], [325, 70], [262, 130], [272, 210], [302, 282], [262, 350], [200, 382], [222, 442], [300, 482], [300, 552], [222, 590], [150, 620], [168, 680], [200, 712], [200, 790]],
-    ],
-  },
-  {
-    key: 'ember', name: 'Ember Pass', biome: 'ember', spots: 10,
-    blurb: 'Ash and old fire on a switchback pass. The Bog Tyrant leads the last wave himself.',
-    roads: [[[330, -40], [322, 48], [220, 80], [100, 100], [70, 170], [150, 222], [300, 232], [330, 302], [250, 352], [100, 362], [70, 432], [150, 482], [300, 492], [330, 562], [250, 610], [150, 622], [150, 680], [200, 712], [200, 790]]],
-  },
-];
-
-export function mapInfo(key) {
-  return MAPS.find((m) => m.key === key) ?? null;
-}
+// The levels themselves (roads, waves, biome) come from keep-levels.js;
+// this file turns a level's roads into geometry the battle and the art use.
 
 /* ============================================================ geometry == */
 
@@ -118,16 +89,31 @@ function seeded(seed) {
 
 const prepared = new Map();
 
+// What grows in each biome, and how thickly.
+const FLORA = {
+  valley: { trees: [['oak', 0.6], ['pine', 0.28], ['autumn', 0.12]], density: 52, flowers: true },
+  canyon: { trees: [['cactus', 0.6], ['deadtree', 0.4]], density: 26, flowers: false, mesas: 5 },
+  frost: { trees: [['snowpine', 0.85], ['deadtree', 0.15]], density: 56, flowers: false, drifts: 14 },
+  swamp: { trees: [['willow', 0.6], ['deadtree', 0.2], ['pine', 0.2]], density: 60, flowers: true, pools: 7 },
+  volcano: { trees: [['deadtree', 0.7], ['pine', 0.3]], density: 30, flowers: false, cracks: 14 },
+};
+
+function chooseTree(rnd, table) {
+  let r = rnd();
+  for (const [kind, w] of table) { r -= w; if (r <= 0) return kind; }
+  return table[0][0];
+}
+
 /**
- * Everything a map needs at run time, worked out once: measured paths,
- * build spots, the hero's starting point, the gate, and the scenery.
+ * Everything a level's map needs at run time, worked out once: measured
+ * paths, build spots, the hero's starting point, the gate, and the scenery.
+ * spec: from keep-levels.js (roads, river, biome, spots, mapKey).
  */
-export function prepareMap(key) {
-  if (prepared.has(key)) return prepared.get(key);
-  const info = mapInfo(key);
-  if (!info) return null;
-  const paths = info.roads.map(measured);
-  const river = info.river ? smooth(info.river) : null;
+export function prepareLevelMap(spec) {
+  const cacheKey = `${spec.mapKey}:${spec.spots}`;
+  if (prepared.has(cacheKey)) return prepared.get(cacheKey);
+  const paths = spec.roads.map(measured);
+  const river = spec.river ? smooth(spec.river) : null;
   const samples = [];
   for (const p of paths) for (let d = 0; d < p.length; d += 8) samples.push(along(p, d));
   const distRoad = (x, y) => Math.min(...paths.map((p) => distToPolyline(x, y, p.pts)));
@@ -137,7 +123,7 @@ export function prepareMap(key) {
   for (let y = 70; y <= 640; y += 8) {
     for (let x = 34; x <= MAP_W - 34; x += 8) {
       const d = distRoad(x, y);
-      if (d < 50 || d > 70) continue;
+      if (d < 50 || d > 72) continue;
       if (river && distToPolyline(x, y, river) < 42) continue;
       if (y > 600 && Math.abs(x - 200) < 70) continue;   // the keep's doorstep
       let score = 0;
@@ -151,7 +137,7 @@ export function prepareMap(key) {
   candidates.sort((a, b) => b.score - a.score || a.y - b.y || a.x - b.x);
   const spots = [];
   for (const c of candidates) {
-    if (spots.length >= info.spots) break;
+    if (spots.length >= spec.spots) break;
     if (spots.some((s) => Math.hypot(s.x - c.x, s.y - c.y) < 74)) continue;
     spots.push({ x: c.x, y: c.y });
   }
@@ -162,25 +148,21 @@ export function prepareMap(key) {
   const stand = along(main, main.length * 0.62);
   const heroStart = { x: stand.x - stand.dy * 30, y: stand.y + stand.dx * 30 };
 
-  // Scenery, from a seed, kept off the road, the spots and the river.
-  const rnd = seeded(key.split('').reduce((n, ch) => n * 31 + ch.charCodeAt(0), 7));
+  // Scenery, from the map's own seed, kept off the road, the spots and the river.
+  const flora = FLORA[spec.biome] ?? FLORA.valley;
+  const rnd = seeded(spec.mapKey.split('').reduce((n, ch) => (n * 31 + ch.charCodeAt(0)) % 2147483647, 7));
   const clear = (x, y, road = 40, spot = 38) => distRoad(x, y) > road
     && spots.every((s) => Math.hypot(s.x - x, s.y - y) > spot)
     && (!river || distToPolyline(x, y, river) > 34)
     && !(y > 620 && Math.abs(x - 200) < 90);
   const trees = [];
-  const density = info.biome === 'hollows' ? 80 : info.biome === 'ember' ? 34 : 52;
-  for (let i = 0; i < density * 3 && trees.length < density; i += 1) {
+  for (let i = 0; i < flora.density * 3 && trees.length < flora.density; i += 1) {
     const x = -120 + rnd() * (MAP_W + 240);
     const y = -40 + rnd() * (MAP_H + 60);
     if (!clear(x, y, 44, 40)) continue;
-    // Thick at the sides, sparse in the middle.
     const edge = Math.min(x, MAP_W - x);
     if (edge > 40 && rnd() < 0.55) continue;
-    const kind = info.biome === 'hollows' ? (rnd() < 0.6 ? 'pine' : 'oak')
-      : info.biome === 'ember' ? (rnd() < 0.5 ? 'pine' : 'autumn')
-        : rnd() < 0.25 ? 'pine' : rnd() < 0.15 ? 'autumn' : 'oak';
-    trees.push({ x, y, kind, size: 0.7 + rnd() * 0.45, phase: rnd() * 6.28, variant: Math.floor(rnd() * 3) });
+    trees.push({ x, y, kind: chooseTree(rnd, flora.trees), size: 0.7 + rnd() * 0.45, phase: rnd() * 6.28, variant: Math.floor(rnd() * 3) });
   }
   // Wide screens see past the map's sides: thinner forest out there.
   for (let i = 0; i < 160; i += 1) {
@@ -188,8 +170,8 @@ export function prepareMap(key) {
     const x = side < 0 ? -140 - rnd() * 520 : MAP_W + 140 + rnd() * 520;
     const y = -40 + rnd() * (MAP_H + 80);
     if (river && distToPolyline(x, y, river) < 40) continue;
-    if (rnd() < 0.45) continue;
-    trees.push({ x, y, kind: info.biome === 'ember' ? 'pine' : rnd() < 0.4 ? 'pine' : 'oak', size: 0.7 + rnd() * 0.5, phase: rnd() * 6.28, variant: Math.floor(rnd() * 3) });
+    if (rnd() < 0.45 + (flora.density < 40 ? 0.3 : 0)) continue;
+    trees.push({ x, y, kind: chooseTree(rnd, flora.trees), size: 0.7 + rnd() * 0.5, phase: rnd() * 6.28, variant: Math.floor(rnd() * 3) });
   }
   trees.sort((a, b) => a.y - b.y);
   const rocks = [];
@@ -200,29 +182,36 @@ export function prepareMap(key) {
     rocks.push({ x, y, r: 3 + rnd() * (rnd() < 0.2 ? 10 : 5), seed: Math.floor(rnd() * 999) });
   }
   const flowers = [];
-  for (let i = 0; i < 26; i += 1) {
-    const cx = rnd() * MAP_W;
-    const cy = rnd() * MAP_H;
-    if (!clear(cx, cy, 30, 30)) continue;
-    const color = 1 + Math.floor(rnd() * 3);
-    for (let k = 0; k < 6; k += 1) flowers.push({ x: cx + (rnd() - 0.5) * 34, y: cy + (rnd() - 0.5) * 20, color, r: 1.3 + rnd() });
-  }
-  const cracks = [];
-  if (info.biome === 'ember') {
-    for (let i = 0; i < 40 && cracks.length < 14; i += 1) {
-      const x = rnd() * MAP_W;
-      const y = rnd() * MAP_H;
-      if (!clear(x, y, 34, 34)) continue;
-      cracks.push({ x, y, a: rnd() * Math.PI, len: 14 + rnd() * 22, seed: Math.floor(rnd() * 999) });
+  if (flora.flowers) {
+    for (let i = 0; i < 26; i += 1) {
+      const cx = rnd() * MAP_W;
+      const cy = rnd() * MAP_H;
+      if (!clear(cx, cy, 30, 30)) continue;
+      const color = 1 + Math.floor(rnd() * 3);
+      for (let k = 0; k < 6; k += 1) flowers.push({ x: cx + (rnd() - 0.5) * 34, y: cy + (rnd() - 0.5) * 20, color, r: 1.3 + rnd() });
     }
   }
+  const patches = (n, kind, size) => {
+    const out = [];
+    for (let i = 0; i < n * 6 && out.length < n; i += 1) {
+      const x = -40 + rnd() * (MAP_W + 80);
+      const y = rnd() * MAP_H;
+      if (!clear(x, y, 34 + size, 34 + size * 0.6)) continue;
+      out.push({ x, y, kind, r: size * (0.6 + rnd() * 0.6), a: rnd() * Math.PI, len: 14 + rnd() * 22, seed: Math.floor(rnd() * 999) });
+    }
+    return out;
+  };
+  const cracks = flora.cracks ? patches(flora.cracks, 'crack', 6) : [];
+  const pools = flora.pools ? patches(flora.pools, 'pool', 26) : [];
+  const mesas = flora.mesas ? patches(flora.mesas, 'mesa', 22) : [];
+  const drifts = flora.drifts ? patches(flora.drifts, 'drift', 20) : [];
 
   const out = {
-    key, info, paths, river, spots, heroStart, trees, rocks, flowers, cracks,
+    key: spec.mapKey, biome: spec.biome, paths, river, spots, heroStart, trees, rocks, flowers, cracks, pools, mesas, drifts,
     gate: { x: 200, y: 706 },
     // Where enemies count as through the gate.
     exitAt: paths.map((p) => p.length - 96),
   };
-  prepared.set(key, out);
+  prepared.set(cacheKey, out);
   return out;
 }
