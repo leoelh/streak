@@ -17,8 +17,8 @@
  * pays is the server's to decide, so this may use Math.random for spread.
  */
 
-import { BALANCE, troopAt } from './keep-balance.js?v=54';
-import { prepareLevelMap, along } from './keep-maps.js?v=54';
+import { BALANCE, troopAt } from './keep-balance.js?v=55';
+import { prepareLevelMap, along } from './keep-maps.js?v=55';
 
 const C = BALANCE.campaign;
 const STEP = 1 / 60;
@@ -1057,6 +1057,13 @@ export function createBattle({ spec, heroKey = null, heroLevel = 1, heroXp = 0 }
     build, upgrade, sell, setRally, moveHero, useAbility, castSpell, callWave, canBuild,
     stars, score,
     towerStats,
+    /** Debug only (?debug=1): ends the battle now, as a win or a loss, through the normal ending. */
+    debugEnd(result) {
+      if (S.over) return;
+      if (result === 'won') { S.wave = Math.max(S.wave, S.waves); S.queue = []; S.enemies = []; }
+      else S.lives = 0;
+      endBattle(result);
+    },
     nextWaveIn: () => (S.nextWaveAt === null ? null : Math.max(0, S.nextWaveAt - S.t)),
     earlyBonus: () => (S.nextWaveAt === null ? 0 : Math.max(0, Math.ceil((S.nextWaveAt - S.t) * C.earlyBonusPerSecond))),
   };

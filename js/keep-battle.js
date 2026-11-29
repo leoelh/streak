@@ -15,14 +15,14 @@
  * own randomness is the sim's seeded generator, so a replay is exact.
  */
 
-import { el, clear, prefersReducedMotion, fireConfetti, countUp } from './ui.js?v=54';
-import { COIN_SVG } from './gold.js?v=54';
-import { BALANCE, DEFENSES, buildingAt } from './keep-balance.js?v=54';
-import { createBattle, createReplay, inDeployZone, roundPos } from './keep-sim.js?v=54';
-import { createBaseScene } from './keep-scene.js?v=54';
-import { TILE, TILT, drawCharacter, characterCanvas, rgba, mix, readKeepPalette } from './keep-art.js?v=54';
-import { HEIGHTS } from './keep-art-buildings.js?v=54';
-import { characterInfo, formatNumber } from './keep-data.js?v=54';
+import { el, clear, prefersReducedMotion, fireConfetti, countUp } from './ui.js?v=55';
+import { COIN_SVG } from './gold.js?v=55';
+import { BALANCE, DEFENSES, buildingAt } from './keep-balance.js?v=55';
+import { createBattle, createReplay, inDeployZone, roundPos } from './keep-sim.js?v=55';
+import { createBaseScene } from './keep-scene.js?v=55';
+import { TILE, TILT, drawCharacter, characterCanvas, rgba, mix, readKeepPalette } from './keep-art.js?v=55';
+import { HEIGHTS } from './keep-art-buildings.js?v=55';
+import { characterInfo, formatNumber } from './keep-data.js?v=55';
 
 /** How tall each troop is drawn, in world pixels (a tile is 32 across). */
 const SIZE = {

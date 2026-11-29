@@ -14,27 +14,27 @@
  * place this page talks to Supabase.
  */
 
-import { supabase, describeError } from './supabase.js?v=54';
-import { requireSession } from './auth.js?v=54';
-import { requireActiveProfile, listProfiles } from './profiles.js?v=54';
-import { el, clear, toast, setBusy, applyProfileTheme, emptyState, initials, skeletonList, fireConfetti } from './ui.js?v=54';
-import { announceWallet, COIN_SVG } from './gold.js?v=54';
-import { deviceTimezone } from './rewards.js?v=54';
+import { supabase, describeError } from './supabase.js?v=55';
+import { requireSession } from './auth.js?v=55';
+import { requireActiveProfile, listProfiles } from './profiles.js?v=55';
+import { el, clear, toast, setBusy, applyProfileTheme, emptyState, initials, skeletonList, fireConfetti } from './ui.js?v=55';
+import { announceWallet, COIN_SVG } from './gold.js?v=55';
+import { deviceTimezone } from './rewards.js?v=55';
 import {
   GAME_NAME, CHARACTERS, RARITIES, BUILDING_INFO, BUILDERS, MAX_CHARACTER_LEVEL, GRID,
   characterInfo, statsAt, levelNow, isBuilding, secondsLeft, formatDuration, gemsToFinish,
   mineStock, formatNumber,
-} from './keep-data.js?v=54';
-import { readKeepPalette, characterCanvas, paintPortrait } from './keep-art.js?v=54';
-import { buildingIcon } from './keep-art-buildings.js?v=54';
-import { createBaseScene } from './keep-scene.js?v=54';
-import { BALANCE, buildingAt, troopAt, rulesMatch, DEFENSES, campaignRulesMatch } from './keep-balance.js?v=54';
-import { openRaid, shortName } from './keep-battle.js?v=54';
-import { openCampaign, mapThumbnail } from './keep-campaign.js?v=54';
-import { openWorldMap } from './keep-worldmap.js?v=54';
-import { WORLDS, levelSpec, dailySpec, endlessSpec, weeklySpec, fromIndex, indexOf } from './keep-levels.js?v=54';
-import { heroStats, heroLevelFor } from './keep-td.js?v=54';
-import { keepSound } from './keep-sound.js?v=54';
+} from './keep-data.js?v=55';
+import { readKeepPalette, characterCanvas, paintPortrait } from './keep-art.js?v=55';
+import { buildingIcon } from './keep-art-buildings.js?v=55';
+import { createBaseScene } from './keep-scene.js?v=55';
+import { BALANCE, buildingAt, troopAt, rulesMatch, DEFENSES, campaignRulesMatch } from './keep-balance.js?v=55';
+import { openRaid, shortName } from './keep-battle.js?v=55';
+import { openCampaign, mapThumbnail } from './keep-campaign.js?v=55';
+import { openWorldMap } from './keep-worldmap.js?v=55';
+import { WORLDS, levelSpec, dailySpec, endlessSpec, weeklySpec, fromIndex, indexOf } from './keep-levels.js?v=55';
+import { heroStats, heroLevelFor } from './keep-td.js?v=55';
+import { keepSound } from './keep-sound.js?v=55';
 
 const NOT_SET_UP = new Set(['PGRST202', '42883', '42P01', 'PGRST205']);
 
@@ -73,8 +73,31 @@ class KeepError extends Error {
   }
 }
 
-async function call(fn, args, failure) {
-  const { data, error } = await supabase.rpc(fn, args);
+/**
+ * A promise that gives up after `ms`. Used by the campaign, whose screens
+ * must never sit waiting on a request that a phone's connection lost.
+ */
+const NETWORK_TIMEOUT_MS = 15000;
+function withTimeout(promise, ms, message) {
+  if (!ms) return promise;
+  let timer = 0;
+  const late = new Promise((_, reject) => { timer = setTimeout(() => reject(new KeepError(message, 'timeout')), ms); });
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+}
+
+/** A request that threw (no network, a timeout) instead of answering with an error. */
+function thrown(error, failure) {
+  return error instanceof KeepError ? error : new KeepError(describeError(error, failure), error?.code);
+}
+
+async function call(fn, args, failure, { timeout = 0 } = {}) {
+  let answer;
+  try {
+    answer = await withTimeout(supabase.rpc(fn, args), timeout, `${failure} The connection timed out; try again.`);
+  } catch (error) {
+    throw thrown(error, failure);
+  }
+  const { data, error } = answer;
   if (error) {
     // Our functions raise sentences meant for a person; show those as they are.
     throw new KeepError(error.code === 'P0001' ? error.message : describeError(error, failure), error.code);
@@ -82,8 +105,14 @@ async function call(fn, args, failure) {
   return data;
 }
 
-async function read(query, failure) {
-  const { data, error } = await query;
+async function read(query, failure, { timeout = 0 } = {}) {
+  let answer;
+  try {
+    answer = await withTimeout(query, timeout, `${failure} The connection timed out; try again.`);
+  } catch (error) {
+    throw thrown(error, failure);
+  }
+  const { data, error } = answer;
   if (error) throw new KeepError(describeError(error, failure), error.code);
   return data ?? [];
 }
@@ -1221,31 +1250,53 @@ async function upgradeHero(key, button) {
 
 const HERO_PICK_KEY = 'streak.keep.campaignHero';
 
-/** Everything the campaign hub shows: tier, progress, and both profiles' Daily, Endless and Weekly. */
-async function loadCampaign() {
+const CAMPAIGN_STALE_MS = 5 * 60 * 1000;
+const T = { timeout: NETWORK_TIMEOUT_MS };
+
+/**
+ * The campaign's tier, day and rules (and the past Daily/Weekly prizes
+ * settled). One call; at boot this is all that's read, for the HUD badge.
+ */
+async function openCampaignState() {
+  const open = await call('game_campaign_open', { p_profile: state.profile.id }, 'Couldn’t open the campaign.', T);
+  Object.assign(state.campaign, { tier: open.tier, today: open.today, week: open.week, stale: !campaignRulesMatch(open.rules), openedAt: Date.now() });
+  if (open.wallet) setWallet(open.wallet);
+  return open;
+}
+
+/**
+ * Everything the campaign hub shows: progress, and both profiles' Daily,
+ * Endless and Weekly. Read when the hub first opens, and again only when
+ * it's more than CAMPAIGN_STALE_MS old: after a battle the result is applied
+ * here locally (applyCampaignResult), never by reading it all back.
+ */
+async function loadCampaign({ boot = false } = {}) {
   try {
-    const open = await call('game_campaign_open', { p_profile: state.profile.id }, 'Couldn’t open the campaign.');
-    const since = new Date(Date.parse(`${open.today}T12:00:00Z`) - 70 * 86400000).toISOString().slice(0, 10);
+    if (boot) { await openCampaignState(); renderHud(); return; }
+    const fresh = state.campaign.openedAt && Date.now() - state.campaign.openedAt < 60000;
+    if (!fresh) await openCampaignState();
+    const C0 = state.campaign;
+    const since = new Date(Date.parse(`${C0.today}T12:00:00Z`) - 70 * 86400000).toISOString().slice(0, 10);
     const [progress, daily, endless, weekly] = await Promise.all([
-      read(supabase.from('game_campaign_progress').select('*').eq('profile_id', state.profile.id).eq('tier', open.tier), 'Couldn’t load your campaign.'),
-      read(supabase.from('game_campaign_daily').select('*').gte('day', since), 'Couldn’t load the Daily map.'),
-      read(supabase.from('game_campaign_endless').select('*'), 'Couldn’t load Endless.'),
-      read(supabase.from('game_campaign_weekly').select('*').eq('week', open.week), 'Couldn’t load the Weekly boss.'),
+      read(supabase.from('game_campaign_progress').select('profile_id, tier, world, level, stars, heroic, iron, wins').eq('profile_id', state.profile.id).eq('tier', C0.tier), 'Couldn’t load your campaign.', T),
+      read(supabase.from('game_campaign_daily').select('profile_id, day, score').gte('day', since), 'Couldn’t load the Daily map.', T),
+      read(supabase.from('game_campaign_endless').select('profile_id, week, best'), 'Couldn’t load Endless.', T),
+      read(supabase.from('game_campaign_weekly').select('profile_id, week, attempts, damage').eq('week', C0.week), 'Couldn’t load the Weekly boss.', T),
     ]);
     state.campaign = {
+      ...C0,
       loaded: true,
+      loadedAt: Date.now(),
       missing: false,
-      stale: !campaignRulesMatch(open.rules),
-      tier: open.tier,
-      today: open.today,
-      week: open.week,
+      error: null,
       progress: new Map(progress.map((p) => [`${p.world}-${p.level}`, p])),
       daily,
       endless,
       weekly,
     };
-    if (open.wallet) setWallet(open.wallet);
+    worldMap?.update(state.campaign.progress);
   } catch (error) {
+    if (boot) return;   // the badge can wait; the hub says what went wrong when it opens
     state.campaign = { ...state.campaign, loaded: true, missing: NOT_SET_UP.has(error.code), error: error.message };
   }
   renderHud();
@@ -1326,6 +1377,11 @@ function scoreLine(rows, field, unit) {
 
 function renderCampaignSheet() {
   const C = state.campaign;
+  if (C.loaded && !C.error && !C.refreshing && Date.now() - (C.loadedAt ?? 0) > CAMPAIGN_STALE_MS) {
+    // The other profile's scores move on without us; catch up quietly.
+    C.refreshing = true;
+    loadCampaign().then(() => { state.campaign.refreshing = false; if (state.sheet === 'campaign' && !state.battleOpen) renderSheet(); });
+  }
   if (!C.loaded) {
     loadCampaign().then(() => { if (state.sheet === 'campaign') renderSheet(); });
     refs.sheet.append(sheetHead('Campaign', 'Loading…'), el('div', { class: 'keep-sheet__body' }, skeletonList(3)));
@@ -1446,6 +1502,7 @@ async function prestige(button) {
     toast(`Tier ${result.tier}: the campaign starts again, tougher and richer.`, { type: 'success' });
     fireConfetti({ colours: ['--game-gold', '--keep-btn-gold', '--keep-gem'], count: 60 });
     state.campaign.loaded = false;
+    state.campaign.openedAt = 0;
     renderSheet();
   } catch (error) {
     setBusy(button, false);
@@ -1453,59 +1510,125 @@ async function prestige(button) {
   }
 }
 
+/**
+ * Puts the campaign's own screens back after a battle, or after a battle
+ * that never opened: the world map if it's open, otherwise the keep. It
+ * never waits on the network. Every way out of startCampaign ends here,
+ * because a keep left `inert` under a hidden map is a frozen app.
+ */
+function showCampaignHome() {
+  state.battleOpen = false;
+  if (worldMap) {
+    worldMap.update(state.campaign.progress);
+    worldMap.hide(false);
+  } else {
+    refs.keep.inert = false;
+    scene.suspend(false);
+    if (state.sheet) renderSheet();
+  }
+  renderHud();
+}
+
+/**
+ * What a saved battle changed, applied here from the server's own answer
+ * (wallet, rewards, the counted result) instead of reading everything back:
+ * two requests a battle, start and finish, and nothing else.
+ */
+function applyCampaignResult(mode, at, saved) {
+  if (!saved || typeof saved !== 'object') return;
+  if (saved.wallet) setWallet(saved.wallet);
+  for (const r of saved.rewards ?? []) {
+    const c = state.characters.find((x) => x.character === r.character);
+    if (!c) continue;
+    if (r.kind === 'xp') c.xp = r.total;
+    if (r.kind === 'cards') c.pieces = (c.pieces ?? 0) + r.count;
+  }
+  const C = state.campaign;
+  if (mode === 'normal' || mode === 'heroic' || mode === 'iron') {
+    // A win the server counted (not refused as too quick or too late).
+    if (!saved.reason && saved.result > 0) {
+      const key = `${at.world}-${at.level}`;
+      const prev = C.progress.get(key) ?? { profile_id: state.profile.id, tier: C.tier, world: at.world, level: at.level, stars: 0, heroic: false, iron: false, wins: 0 };
+      C.progress.set(key, {
+        ...prev,
+        stars: mode === 'normal' ? Math.max(prev.stars, saved.result) : prev.stars,
+        heroic: prev.heroic || mode === 'heroic',
+        iron: prev.iron || mode === 'iron',
+        wins: prev.wins + 1,
+      });
+      worldMap?.update(C.progress);
+    }
+  } else {
+    // Daily, Endless and Weekly boards hold both profiles' scores: mark them
+    // old, and the hub re-reads them once, the next time it opens.
+    C.loadedAt = 0;
+  }
+  renderHud();
+}
+
+let campaignStarting = false;
+
 async function startCampaign(mode, at, button) {
+  if (campaignStarting || state.battleOpen) return;
   if (state.campaign.stale) { toast('The campaign’s rules were updated. Reload the page first.', { type: 'error' }); return; }
   const hero = pickedHero();
-  if (!hero) return;
+  if (!hero) { toast('Pick a hero for the campaign first.', { type: 'error' }); return; }
+  campaignStarting = true;
   if (button) setBusy(button, true, 'Opening…');
   let run;
   try {
     run = await call('game_campaign_start', {
       p_profile: state.profile.id, p_mode: mode, p_world: at?.world ?? null, p_level: at?.level ?? null, p_hero: hero.character,
-    }, 'Couldn’t start that battle.');
+    }, 'Couldn’t start that battle.', T);
   } catch (error) {
-    if (button?.isConnected) setBusy(button, false);
     toast(error.message, { type: 'error' });
     return;
+  } finally {
+    campaignStarting = false;
+    if (button?.isConnected) setBusy(button, false);
   }
-  if (button?.isConnected) setBusy(button, false);
-  const spec = mode === 'daily' ? dailySpec(run.today)
-    : mode === 'endless' ? endlessSpec(run.week)
-      : mode === 'weekly' ? weeklySpec(run.week)
-        : levelSpec(at.world, at.level, { tier: run.tier, mode });
+
   const following = at && mode === 'normal' ? fromIndex(indexOf(at.world, at.level) + 1) : null;
-  state.battleOpen = true;
-  scene.suspend(true);
-  refs.keep.inert = true;
-  worldMap?.hide(true);
-  openCampaign({
-    spec,
-    heroKey: hero.character,
-    heroLevel: hero.level,
-    heroXp: hero.xp ?? 0,
-    flag: state.profile.avatar_color,
-    next: following && following.world <= 5,
-    finish: (result) => call('game_campaign_finish', { p_profile: state.profile.id, p_run: run.run, p_result: result }, 'Couldn’t save the result.'),
-    onClose: async (result, { replay, next } = {}) => {
-      state.battleOpen = false;
-      if (result?.wallet) setWallet(result.wallet);
-      try {
-        const keep = await loadKeep(state.profile.id);
-        state.characters = keep.characters;
-      } catch { /* the rewards are saved; the list catches up on the next open */ }
-      await loadCampaign();
-      if (replay) { startCampaign(mode, at, null); return; }
-      if (next && following) { startCampaign('normal', following, null); return; }
-      if (worldMap) {
-        worldMap.close();
-        openMap();
-        return;
-      }
-      refs.keep.inert = false;
-      scene.suspend(false);
-      if (state.sheet) renderSheet();
-    },
-  });
+  try {
+    const spec = mode === 'daily' ? dailySpec(run.today)
+      : mode === 'endless' ? endlessSpec(run.week)
+        : mode === 'weekly' ? weeklySpec(run.week)
+          : levelSpec(at.world, at.level, { tier: run.tier, mode });
+    state.battleOpen = true;
+    scene.suspend(true);
+    refs.keep.inert = true;
+    worldMap?.hide(true);
+    openCampaign({
+      spec,
+      heroKey: hero.character,
+      heroLevel: hero.level,
+      heroXp: hero.xp ?? 0,
+      flag: state.profile.avatar_color,
+      next: Boolean(following && following.world <= 5),
+      // The save outlives the battle screen: leaving before it lands still
+      // gets the gold, the XP and the stars applied when it does.
+      finish: async (result) => {
+        const saved = await call('game_campaign_finish', { p_profile: state.profile.id, p_run: run.run, p_result: result }, 'Couldn’t save the result.');
+        try { applyCampaignResult(mode, at, saved); } catch (error) { console.error('Kindlekeep: applying a campaign result', error); }
+        return saved;
+      },
+      onClose: (result, { replay, next } = {}) => {
+        // The screens come back first, synchronously; whatever starts next
+        // starts from a working app, so its failure can't freeze anything.
+        try {
+          showCampaignHome();
+        } finally {
+          if (replay) startCampaign(mode, at, null);
+          else if (next && following) startCampaign('normal', following, null);
+        }
+      },
+    });
+  } catch (error) {
+    console.error('Kindlekeep: opening a campaign battle', error);
+    document.querySelector('.camp')?.remove();
+    showCampaignHome();
+    toast('That battle couldn’t open. Try again, or reload the page.', { type: 'error' });
+  }
 }
 
 /* ================================================================ scene == */
@@ -1679,7 +1802,7 @@ export async function initKeepPage() {
   });
 
   refreshRaids({ announce: true });
-  loadCampaign();
+  loadCampaign({ boot: true });
 
   // First visit: open the Build list so there's an obvious first move.
   if (state.buildings.length === 1) {

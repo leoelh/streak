@@ -11,14 +11,14 @@
  * Heroic and Iron.
  */
 
-import { el, clear } from './ui.js?v=54';
-import { BALANCE } from './keep-balance.js?v=54';
-import { WORLDS, LEVELS_PER_WORLD, levelSpec, isBossLevel } from './keep-levels.js?v=54';
-import { readKeepPalette, rgba } from './keep-art.js?v=54';
-import { biome } from './keep-campaign-art.js?v=54';
-import { drawTree } from './keep-world.js?v=54';
-import { blob, texture, seeded, hash2, bucketFor, gameText } from './keep-paint.js?v=54';
-import { keepSound } from './keep-sound.js?v=54';
+import { el, clear } from './ui.js?v=55';
+import { BALANCE } from './keep-balance.js?v=55';
+import { WORLDS, LEVELS_PER_WORLD, levelSpec, isBossLevel } from './keep-levels.js?v=55';
+import { readKeepPalette, rgba } from './keep-art.js?v=55';
+import { biome } from './keep-campaign-art.js?v=55';
+import { drawTree } from './keep-world.js?v=55';
+import { blob, texture, seeded, hash2, bucketFor, gameText } from './keep-paint.js?v=55';
+import { keepSound } from './keep-sound.js?v=55';
 
 const C = BALANCE.campaign;
 const R = C.rewards;
@@ -113,15 +113,17 @@ export function openWorldMap(opts) {
   const progress = opts.progress;
   const got = (w, l) => progress.get(`${w}-${l}`) ?? { stars: 0, heroic: false, iron: false };
   const unlocked = (w, l) => (w === 1 && l === 1) || got(l === 1 ? w - 1 : w, l === 1 ? 20 : l - 1).stars >= 1;
-  const next = (() => {
+  const findNext = () => {
     for (let i = 0; i < 100; i += 1) {
       const w = Math.floor(i / 20) + 1;
       const l = (i % 20) + 1;
       if (got(w, l).stars < 1) return { w, l };
     }
     return null;
-  })();
-  const total = [...progress.values()].reduce((n, p) => n + p.stars + (p.heroic ? 1 : 0) + (p.iron ? 1 : 0), 0);
+  };
+  const countStars = () => [...progress.values()].reduce((n, p) => n + p.stars + (p.heroic ? 1 : 0) + (p.iron ? 1 : 0), 0);
+  let next = findNext();
+  const starsLine = el('span', { text: `${countStars()} of 500 stars` });
 
   const scroller = el('div', { class: 'wmap__scroll' });
   const sheet = el('section', { class: 'wmap__sheet', hidden: true, 'aria-labelledby': 'wmap-level' });
@@ -132,7 +134,7 @@ export function openWorldMap(opts) {
         el('h2', { class: 'wmap__title', text: 'Campaign' }),
         el('p', { class: 'wmap__sub' }, [
           opts.tier ? el('span', { class: 'prestige-badge', text: `★ Tier ${opts.tier}` }) : null,
-          `${total} of 500 stars`,
+          starsLine,
         ]),
       ]),
     ]),
@@ -281,10 +283,12 @@ export function openWorldMap(opts) {
     close,
     /** Hides the map while a battle is on top, and shows it again after. */
     hide(on) { root.hidden = on; if (on) sheet.hidden = true; },
-    refresh(nextProgress) {
+    /** New stars after a battle: redraws the nodes in place, no repaint, no network. */
+    update(nextProgress) {
       for (const [k, v] of nextProgress) progress.set(k, v);
-      close();
-      return openWorldMap({ ...opts, progress });
+      next = findNext();
+      starsLine.textContent = `${countStars()} of 500 stars`;
+      renderNodes();
     },
     root,
     setPalette() { P = readKeepPalette(); for (const s of sections) s.painted = 0; },

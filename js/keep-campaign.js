@@ -10,22 +10,22 @@
  * (keep.js) through `finish`; nothing here decides gold.
  */
 
-import { el, clear, prefersReducedMotion, fireConfetti } from './ui.js?v=54';
-import { COIN_SVG } from './gold.js?v=54';
-import { BALANCE } from './keep-balance.js?v=54';
-import { createBattle, towerStats, heroStats, heroLevelFor } from './keep-td.js?v=54';
-import { prepareLevelMap, MAP_W, MAP_H } from './keep-maps.js?v=54';
-import { drawCharacter, characterCanvas, readKeepPalette, rgba, worldSkin, ENEMY_ART } from './keep-art.js?v=54';
-import { biome } from './keep-campaign-art.js?v=54';
-import { drawTowerArt } from './keep-art-buildings.js?v=54';
-import { drawTree } from './keep-world.js?v=54';
-import { beginFrame, bucketFor, clearSprites, blob, gameText } from './keep-paint.js?v=54';
+import { el, clear, prefersReducedMotion, fireConfetti, toast } from './ui.js?v=55';
+import { COIN_SVG } from './gold.js?v=55';
+import { BALANCE } from './keep-balance.js?v=55';
+import { createBattle, towerStats, heroStats, heroLevelFor } from './keep-td.js?v=55';
+import { prepareLevelMap, MAP_W, MAP_H } from './keep-maps.js?v=55';
+import { drawCharacter, characterCanvas, readKeepPalette, rgba, worldSkin, ENEMY_ART } from './keep-art.js?v=55';
+import { biome } from './keep-campaign-art.js?v=55';
+import { drawTowerArt } from './keep-art-buildings.js?v=55';
+import { drawTree } from './keep-world.js?v=55';
+import { beginFrame, bucketFor, clearSprites, blob, gameText } from './keep-paint.js?v=55';
 import {
   paintMapGround, drawRiverShimmer, drawCrackGlow, drawEntrance, bridgeSpots, drawBridge,
   drawProjectile, drawEffect, drawRange, drawHealth, drawStatus,
-} from './keep-campaign-art.js?v=54';
-import { keepSound } from './keep-sound.js?v=54';
-import { characterInfo } from './keep-data.js?v=54';
+} from './keep-campaign-art.js?v=55';
+import { keepSound } from './keep-sound.js?v=55';
+import { characterInfo } from './keep-data.js?v=55';
 
 const C = BALANCE.campaign;
 const TOWER_ART = { archer: ['archer', [1, 3, 5]], cannon: ['cannon', [1, 3, 5]], mage: ['magetower', [1, 2, 3]], barracks: ['barracks', [1, 2, 3]] };
@@ -34,6 +34,8 @@ const ABILITY_ICON = {
   knight: '🔥', archer: '🏹', scout: '🪁', rogue: '🗡️', bomber: '💥', healer: '🏮', giant: '🪨', wizard: '⚡', ram: '🐏', golem: '🌿',
 };
 const SPELL_ICON = { meteor: '☄️', reinforce: '⚔️' };
+/** How long a result may take to save before the panel offers "Try again". */
+const SAVE_TIMEOUT_MS = 15000;
 const HERO_SIZE = { giant: 44, golem: 46, ram: 40, scout: 40 };
 // Each special flies its own pennant colour over the tower.
 const SPECIAL_COLOUR = { longbow: 'leaf', volley: 'roof', mortar: 'stoneDark', firebrand: 'fire', arcane: 'magic', frost: 'waterLight', knights: 'roofAlt', rangers: 'pine' };
@@ -180,6 +182,7 @@ export function openCampaign(opts) {
     paintGround();
     placeSpots();
     if (menuSpot !== null) openMenu(menuSpot);
+    if (stopped) draw(clock);   // the loop has stopped: show the new size once
   }
   const area = () => ({ left: -view.ox / view.s - 4, top: -view.oy / view.s - 4, right: (view.w - view.ox) / view.s + 4, bottom: (view.h - view.oy) / view.s + 4 });
   function paintGround() {
@@ -344,13 +347,17 @@ export function openCampaign(opts) {
 
   /* --- taps on the map --- */
   let down = null;
+  const pointersDown = new Set();
   canvas.addEventListener('pointerdown', (e) => {
-    if (performance.now() - openedAt < 450) return;
+    if (performance.now() - openedAt < 450 || stopped) return;
+    pointersDown.add(e.pointerId);
     down = { x: e.clientX, y: e.clientY };
     keepSound.wake();
   });
+  canvas.addEventListener('pointercancel', (e) => { pointersDown.delete(e.pointerId); down = null; });
   canvas.addEventListener('pointerup', (e) => {
-    if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 12) { down = null; return; }
+    pointersDown.delete(e.pointerId);
+    if (stopped || !down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 12) { down = null; return; }
     down = null;
     const r = canvas.getBoundingClientRect();
     const w = toWorld(e.clientX - r.left, e.clientY - r.top);
@@ -399,6 +406,18 @@ export function openCampaign(opts) {
   soundBtn.addEventListener('click', () => { keepSound.set(!keepSound.on); renderSound(); });
   renderSound();
   pauseBtn.addEventListener('click', () => (paused ? resume() : pause()));
+
+  // ?debug=1 only: end the battle at once, or break its loop, to test what
+  // happens after it.
+  let debugBreak = false;
+  if (new URLSearchParams(location.search).get('debug') === '1') {
+    for (const [result, text] of [['won', 'Win'], ['lost', 'Lose'], ['break', 'Break']]) {
+      hud.append(el('button', {
+        class: 'camp-btn camp-debug', type: 'button', 'data-debug': result, text,
+        onclick: () => { if (result === 'break') debugBreak = true; else battle.debugEnd(result); },
+      }));
+    }
+  }
 
   let shown = { lives: null, gold: null, wave: null, waveBtn: '' };
   let goldShown = S.gold;
@@ -919,26 +938,89 @@ export function openCampaign(opts) {
   let raf = 0;
   let last = 0;
   let clock = 0;
+  let afterEnd = 0;
+  let stopped = false;
+  let crashed = false;
   function frame(now) {
+    if (stopped) return;
     raf = requestAnimationFrame(frame);
-    const dt = Math.min(0.05, (now - (last || now)) / 1000);
-    last = now;
-    if (!paused) {
-      const slow = slowmo > 0 ? C.slowMo.scale : 1;
-      const scale = speed * slow;
-      battle.step(dt * scale);
-      slowmo = Math.max(0, slowmo - dt);
-      for (const ev of battle.drain()) react(ev);
-      stepEffects(dt * scale);
-      clock += dt * scale;
-      shake *= 0.86 ** (dt * 60);
-      if (endIn !== null) {
-        endIn -= dt;
-        if (endIn <= 0 && !ended) { ended = true; finishBattle(); }
+    // An error in a frame must never leave a dead screen on top of the app:
+    // stop the level and offer the way out.
+    try {
+      if (debugBreak) throw new Error('Debug: broke the loop on purpose.');
+      const dt = Math.min(0.05, (now - (last || now)) / 1000);
+      last = now;
+      if (!paused) {
+        const slow = slowmo > 0 ? C.slowMo.scale : 1;
+        const scale = speed * slow;
+        battle.step(dt * scale);
+        slowmo = Math.max(0, slowmo - dt);
+        for (const ev of battle.drain()) react(ev);
+        stepEffects(dt * scale);
+        clock += dt * scale;
+        shake *= 0.86 ** (dt * 60);
+        if (endIn !== null) {
+          endIn -= dt;
+          if (endIn <= 0 && !ended) { ended = true; finishBattle(); }
+        }
+        // Once the results are up, let the last effects settle, then stop
+        // the loop: nothing behind the panel needs 60 frames a second.
+        if (ended) {
+          afterEnd += dt;
+          if (afterEnd > 2.5) stopLevel();
+        }
       }
+      renderHud(dt);
+      draw(clock);
+    } catch (error) {
+      crash(error);
     }
-    renderHud(dt);
-    draw(clock);
+  }
+
+  /**
+   * Stops the level completely: the animation frame, every timer, every
+   * listener outside this screen, any captured pointer. Safe to call more
+   * than once. The results panel stays usable (its buttons live on `root`).
+   * Called when a battle ends, is left, breaks, or the page goes away.
+   */
+  function stopLevel() {
+    if (stopped) return;
+    stopped = true;
+    cancelAnimationFrame(raf);
+    raf = 0;
+    clearTimeout(hintTimer);
+    clearTimeout(bannerTimer);
+    document.removeEventListener('visibilitychange', onHide);
+    document.removeEventListener('keydown', onKey);
+    for (const id of pointersDown) {
+      try { if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id); } catch { /* already gone */ }
+    }
+    pointersDown.clear();
+    down = null;
+  }
+
+  function crash(error) {
+    if (crashed) return;
+    crashed = true;
+    ended = true;
+    stopLevel();
+    console.error('Kindlekeep campaign stopped:', error);
+    try {
+      clear(panel);
+      panel.hidden = false;
+      panel.dataset.kind = 'crash';
+      const back = el('button', { class: 'btn-game btn-game--gold', type: 'button', text: 'Back to the map', onclick: () => close(null) });
+      panel.append(el('div', { class: 'camp-panel__card camp-panel__card--lose' }, [
+        el('h2', { class: 'camp-panel__title', text: 'Something broke' }),
+        el('p', { class: 'camp-panel__sub', text: 'This battle stopped. Tap to return to the map; nothing you already won is lost.' }),
+        el('div', { class: 'camp-panel__actions' }, [back]),
+      ]));
+      // Anywhere on the panel takes you back, not only the button.
+      panel.addEventListener('click', () => close(null), { once: true });
+      back.focus();
+    } catch {
+      close(null);
+    }
   }
 
   /* --- pause --- */
@@ -965,6 +1047,10 @@ export function openCampaign(opts) {
     if (paused) resume(); else pause();
   };
   document.addEventListener('keydown', onKey);
+  // Leaving the page (or Safari putting it in its back-forward cache) ends
+  // the battle outright; coming back finds the map, not a frozen battle.
+  const onPageHide = () => close(null);
+  addEventListener('pagehide', onPageHide);
 
   /* --- panels: pause and results --- */
   function showPanel(kind, result = null) {
@@ -1013,6 +1099,17 @@ export function openCampaign(opts) {
           : won ? `${S.lives} of ${S.maxLives} lives kept · ${S.stats.kills} of the Gloom beaten`
             : `Reached wave ${S.wave} of ${S.waves}. More towers near the bends help.`;
     const replayable = spec.kind === 'level' || endless;
+    // The next level opens only once the server has counted this win. While
+    // it saves, the button waits; if the win didn't count (too quick, or not
+    // saved), there's no next level to offer.
+    const saving = result === 'saving';
+    const counted = result && typeof result === 'object' && !result.error && !result.reason && !result.already;
+    const nextBtn = won && spec.kind === 'level' && opts.next && (saving || counted)
+      ? el('button', {
+        class: 'btn-game btn-game--gold', type: 'button', text: 'Next level', disabled: saving,
+        title: saving ? 'Saving the result…' : null, onclick: () => close(result, { next: true }),
+      })
+      : null;
     const card = el('div', { class: `camp-panel__card camp-panel__card--${won || scored ? 'win' : 'lose'}` }, [
       el('h2', { class: 'camp-panel__title', text: title }),
       starRow,
@@ -1020,7 +1117,7 @@ export function openCampaign(opts) {
       loot,
       el('div', { class: 'camp-panel__actions' }, [
         replayable ? el('button', { class: 'btn-game btn-game--blue', type: 'button', text: won || endless ? 'Play again' : 'Try again', onclick: () => close(result, { replay: true }) }) : null,
-        won && spec.kind === 'level' && opts.next ? el('button', { class: 'btn-game btn-game--gold', type: 'button', text: 'Next level', onclick: () => close(result, { next: true }) }) : null,
+        nextBtn,
         el('button', { class: 'btn-game', type: 'button', text: 'Back to the map', onclick: () => close(result) }),
       ]),
     ]);
@@ -1036,6 +1133,10 @@ export function openCampaign(opts) {
     if (result?.error) {
       loot.append(el('p', { class: 'camp-loot__note is-bad', text: result.error }),
         el('button', { class: 'btn-game btn-game--gold btn-game--small', type: 'button', text: 'Try again', onclick: () => finishBattle() }));
+      return;
+    }
+    if (result?.already) {
+      loot.append(el('p', { class: 'camp-loot__note', text: 'Already saved. Whatever it paid is in your keep.' }));
       return;
     }
     const rewards = result?.rewards ?? [];
@@ -1066,23 +1167,48 @@ export function openCampaign(opts) {
     }
   }
 
+  // The results panel shows at once and every button on it works while the
+  // result saves; the save never holds the screen. A save that hangs gives up
+  // after SAVE_TIMEOUT_MS with a "Try again".
   let finalResult = null;
+  let saveTry = 0;
   async function finishBattle(early = false) {
     if (early && !S.over) S.over = 'ended';
     const scored = endless || weekly || spec.kind === 'daily';
+    const mine = ++saveTry;
     showPanel('results', 'saving');
+    let timer = 0;
     try {
-      finalResult = await opts.finish(scored ? battle.score() : S.over === 'won' ? battle.stars() : 0);
+      const saved = await Promise.race([
+        opts.finish(scored ? battle.score() : S.over === 'won' ? battle.stars() : 0),
+        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Saving is taking too long. Check the connection and try again.')), SAVE_TIMEOUT_MS); }),
+      ]);
+      if (closed || mine !== saveTry) return;
+      finalResult = saved;
       showPanel('results', finalResult);
     } catch (error) {
-      showPanel('results', { error: error.message || 'Couldn’t save the result. Check the connection and try again.' });
+      if (closed || mine !== saveTry) return;
+      // A retry after a timed-out save that did get through: the server
+      // already closed this battle and paid it.
+      if (saveTry > 1 && /already over/i.test(error.message ?? '')) {
+        finalResult = { rewards: [], already: true };
+        showPanel('results', finalResult);
+        return;
+      }
+      const message = error.message || 'Couldn’t save the result. Check the connection and try again.';
+      toast(message, { type: 'error' });
+      showPanel('results', { error: message });
+    } finally {
+      clearTimeout(timer);
     }
   }
 
+  let closed = false;
   function close(result, { replay = false, next = false } = {}) {
-    cancelAnimationFrame(raf);
-    document.removeEventListener('visibilitychange', onHide);
-    document.removeEventListener('keydown', onKey);
+    if (closed) return;
+    closed = true;
+    stopLevel();
+    removeEventListener('pagehide', onPageHide);
     observer.disconnect();
     themeObserver.disconnect();
     if (ground) { ground.width = 0; ground.height = 0; ground = null; }
