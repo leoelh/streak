@@ -10,21 +10,21 @@
  * (keep.js) through `finish`; nothing here decides gold.
  */
 
-import { el, clear, prefersReducedMotion, fireConfetti } from './ui.js?v=52';
-import { COIN_SVG } from './gold.js?v=52';
-import { BALANCE } from './keep-balance.js?v=52';
-import { createBattle, towerStats, heroStats } from './keep-td.js?v=52';
-import { prepareMap, MAP_W, MAP_H, mapInfo, MAPS } from './keep-maps.js?v=52';
-import { drawCharacter, characterCanvas, readKeepPalette, rgba } from './keep-art.js?v=52';
-import { drawTowerArt } from './keep-art-buildings.js?v=52';
-import { drawTree } from './keep-world.js?v=52';
-import { beginFrame, bucketFor, clearSprites, blob, gameText } from './keep-paint.js?v=52';
+import { el, clear, prefersReducedMotion, fireConfetti } from './ui.js?v=53';
+import { COIN_SVG } from './gold.js?v=53';
+import { BALANCE } from './keep-balance.js?v=53';
+import { createBattle, towerStats, heroStats } from './keep-td.js?v=53';
+import { prepareMap, MAP_W, MAP_H, mapInfo, MAPS } from './keep-maps.js?v=53';
+import { drawCharacter, characterCanvas, readKeepPalette, rgba } from './keep-art.js?v=53';
+import { drawTowerArt } from './keep-art-buildings.js?v=53';
+import { drawTree } from './keep-world.js?v=53';
+import { beginFrame, bucketFor, clearSprites, blob, gameText } from './keep-paint.js?v=53';
 import {
   paintMapGround, drawRiverShimmer, drawCrackGlow, drawEntrance, bridgeSpots, drawBridge,
   drawProjectile, drawEffect, drawRange, drawHealth, drawStatus,
-} from './keep-campaign-art.js?v=52';
-import { keepSound } from './keep-sound.js?v=52';
-import { characterInfo } from './keep-data.js?v=52';
+} from './keep-campaign-art.js?v=53';
+import { keepSound } from './keep-sound.js?v=53';
+import { characterInfo } from './keep-data.js?v=53';
 
 const C = BALANCE.campaign;
 const TOWER_ART = { archer: ['archer', [1, 3, 5]], cannon: ['cannon', [1, 3, 5]], mage: ['magetower', [1, 2, 3]], barracks: ['barracks', [1, 2, 3]] };
@@ -165,6 +165,8 @@ export function openCampaign(opts) {
   }
   const area = () => ({ left: -view.ox / view.s - 4, top: -view.oy / view.s - 4, right: (view.w - view.ox) / view.s + 4, bottom: (view.h - view.oy) / view.s + 4 });
   function paintGround() {
+    // Give the old one's memory back at once; a phone has little to spare.
+    if (ground) { ground.width = 0; ground.height = 0; }
     ground = document.createElement('canvas');
     ground.width = canvas.width;
     ground.height = canvas.height;
@@ -945,6 +947,9 @@ export function openCampaign(opts) {
     document.removeEventListener('keydown', onKey);
     observer.disconnect();
     themeObserver.disconnect();
+    if (ground) { ground.width = 0; ground.height = 0; ground = null; }
+    canvas.width = 0;
+    canvas.height = 0;
     root.remove();
     opts.onClose?.(result ?? finalResult, { replay });
   }

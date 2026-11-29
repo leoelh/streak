@@ -18,11 +18,11 @@
  * Positions are in tiles (TILE across, TILE×TILT deep), like the buildings.
  */
 
-import { TILE, TILT, drawCharacter } from './keep-art.js?v=52';
+import { TILE, TILT, drawCharacter } from './keep-art.js?v=53';
 import {
   TAU, rgba, mix, shade, rrect, circle, ellipse, paint, texture, blob,
   sprite, drawSprite, seeded, hash2,
-} from './keep-paint.js?v=52';
+} from './keep-paint.js?v=53';
 
 const D = TILE * TILT;           // world pixels per tile, going down
 export const PLOT = 20;
@@ -400,8 +400,8 @@ export function drawGround(c, P, view, bucket, { grid = false } = {}) {
   const cx1 = Math.floor(view.right / CHUNK);
   const cy0 = Math.floor(view.top / CHUNK);
   const cy1 = Math.floor(view.bottom / CHUNK);
-  // Chunks cap at bucket 4: grass is soft enough to upscale a touch at full zoom.
-  const b = Math.min(4, bucket);
+  // Chunks cap lower than buildings: grass is soft enough to upscale a touch.
+  const b = Math.min(2.5, bucket);
   for (let cy = cy0; cy <= cy1; cy += 1) {
     for (let cx = cx0; cx <= cx1; cx += 1) {
       const x0 = cx * CHUNK;

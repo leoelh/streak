@@ -14,26 +14,26 @@
  * place this page talks to Supabase.
  */
 
-import { supabase, describeError } from './supabase.js?v=52';
-import { requireSession } from './auth.js?v=52';
-import { requireActiveProfile, listProfiles } from './profiles.js?v=52';
-import { el, clear, toast, setBusy, applyProfileTheme, emptyState, initials, skeletonList, fireConfetti } from './ui.js?v=52';
-import { announceWallet, COIN_SVG } from './gold.js?v=52';
-import { deviceTimezone } from './rewards.js?v=52';
+import { supabase, describeError } from './supabase.js?v=53';
+import { requireSession } from './auth.js?v=53';
+import { requireActiveProfile, listProfiles } from './profiles.js?v=53';
+import { el, clear, toast, setBusy, applyProfileTheme, emptyState, initials, skeletonList, fireConfetti } from './ui.js?v=53';
+import { announceWallet, COIN_SVG } from './gold.js?v=53';
+import { deviceTimezone } from './rewards.js?v=53';
 import {
   GAME_NAME, CHARACTERS, RARITIES, BUILDING_INFO, BUILDERS, MAX_CHARACTER_LEVEL, GRID,
   characterInfo, statsAt, levelNow, isBuilding, secondsLeft, formatDuration, gemsToFinish,
   mineStock, formatNumber,
-} from './keep-data.js?v=52';
-import { readKeepPalette, characterCanvas, paintPortrait } from './keep-art.js?v=52';
-import { buildingIcon } from './keep-art-buildings.js?v=52';
-import { createBaseScene } from './keep-scene.js?v=52';
-import { BALANCE, buildingAt, troopAt, rulesMatch, DEFENSES } from './keep-balance.js?v=52';
-import { openRaid, shortName } from './keep-battle.js?v=52';
-import { openCampaign, mapThumbnail } from './keep-campaign.js?v=52';
-import { MAPS } from './keep-maps.js?v=52';
-import { heroStats } from './keep-td.js?v=52';
-import { keepSound } from './keep-sound.js?v=52';
+} from './keep-data.js?v=53';
+import { readKeepPalette, characterCanvas, paintPortrait } from './keep-art.js?v=53';
+import { buildingIcon } from './keep-art-buildings.js?v=53';
+import { createBaseScene } from './keep-scene.js?v=53';
+import { BALANCE, buildingAt, troopAt, rulesMatch, DEFENSES } from './keep-balance.js?v=53';
+import { openRaid, shortName } from './keep-battle.js?v=53';
+import { openCampaign, mapThumbnail } from './keep-campaign.js?v=53';
+import { MAPS } from './keep-maps.js?v=53';
+import { heroStats } from './keep-td.js?v=53';
+import { keepSound } from './keep-sound.js?v=53';
 
 const NOT_SET_UP = new Set(['PGRST202', '42883', '42P01', 'PGRST205']);
 

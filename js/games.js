@@ -20,18 +20,19 @@
  * rather than a dimmed copy.
  */
 
-import { supabase, describeError } from './supabase.js?v=52';
-import { requireSession, signOut, goTo, PICKER_PAGE } from './auth.js?v=52';
-import { requireActiveProfile, listProfiles } from './profiles.js?v=52';
+import { supabase, describeError } from './supabase.js?v=53';
+import { requireSession, signOut, goTo, PICKER_PAGE } from './auth.js?v=53';
+import { requireActiveProfile, listProfiles } from './profiles.js?v=53';
 import {
   el, clear, toast, topbar, emptyState, skeletonList, setBusy,
   todayISO, formatDate, initials, applyProfileTheme, prefersReducedMotion,
   fireConfetti, streakMark, countUp,
-} from './ui.js?v=52';
-import { refreshTurnDot } from './turns.js?v=52';
-import { mountGreeting } from './greetings.js?v=52';
-import { GAME_NAME as KEEP_NAME, CHARACTERS } from './keep-data.js?v=52';
-import { readKeepPalette, drawBuilding, drawCharacter, coin } from './keep-art.js?v=52';
+} from './ui.js?v=53';
+import { refreshTurnDot } from './turns.js?v=53';
+import { mountGreeting } from './greetings.js?v=53';
+import { GAME_NAME as KEEP_NAME, CHARACTERS } from './keep-data.js?v=53';
+import { readKeepPalette, drawCharacter, coin } from './keep-art.js?v=53';
+import { drawBuilding } from './keep-art-buildings.js?v=53';
 
 /* ------------------------------------------------------------- catalogue -- */
 
@@ -890,7 +891,7 @@ function paintKeepArt(box) {
   c.fillRect(0, 0, canvas.width, canvas.height);
   const k = (dpr * h) / 230;
   c.setTransform(k, 0, 0, k, (canvas.width - 128 * k) / 2, 96 * k);
-  drawBuilding(c, { type: 'townhall', x: 0, y: 0 }, { width: 4, height: 4 }, KP, { t: 0.6, level: 3, walls: new Set(), flag: state.profile.avatar_color });
+  drawBuilding(c, { type: 'townhall', x: 0, y: 0 }, { width: 4, height: 4 }, KP, { t: 0.6, level: 3, walls: new Set(), flag: state.profile.avatar_color, scale: k, dpr: 1 });
   drawCharacter(c, 'knight', -30, 118, 62, KP);
   drawCharacter(c, 'archer', 156, 116, 58, KP);
   drawCharacter(c, 'wizard', 64, 140, 64, KP);

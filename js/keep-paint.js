@@ -217,9 +217,13 @@ export function texture(c, kind, P, alpha = 1, scale = 0.5) {
 
 const softCache = new Map();
 
-/** A blurred blob, made once: shadows, glows, smoke and fog all use it. */
-export function softBlob(color, alpha = 1) {
-  const key = `${color.join(',')}:${alpha}`;
+/**
+ * A blurred blob, made once per colour: shadows, glows, smoke and fog all use
+ * it. Never key it by transparency: smoke fades every frame, and a canvas per
+ * alpha value is a leak that crashes a phone within a minute.
+ */
+export function softBlob(color) {
+  const key = color.join(',');
   if (softCache.has(key)) return softCache.get(key);
   const size = 64;
   const canvas = document.createElement('canvas');
@@ -227,8 +231,8 @@ export function softBlob(color, alpha = 1) {
   canvas.height = size;
   const c = canvas.getContext('2d');
   const g = c.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
-  g.addColorStop(0, rgba(color, alpha));
-  g.addColorStop(0.45, rgba(color, alpha * 0.55));
+  g.addColorStop(0, rgba(color, 1));
+  g.addColorStop(0.45, rgba(color, 0.55));
   g.addColorStop(1, rgba(color, 0));
   c.fillStyle = g;
   c.fillRect(0, 0, size, size);
@@ -238,13 +242,20 @@ export function softBlob(color, alpha = 1) {
 
 /** Draws a soft blob centred on (x, y), rx by ry. */
 export function blob(c, x, y, rx, ry, color, alpha = 1) {
-  c.drawImage(softBlob(color, alpha), x - rx, y - ry, rx * 2, ry * 2);
+  if (alpha <= 0.004 || rx <= 0 || ry <= 0) return;
+  const before = c.globalAlpha;
+  c.globalAlpha = before * Math.min(1, alpha);
+  c.drawImage(softBlob(color), x - rx, y - ry, rx * 2, ry * 2);
+  c.globalAlpha = before;
 }
 
 /* --------------------------------------------------------- sprite cache -- */
 
-const MAX_BUCKET = 6;
-const MAX_PIXELS = 34e6;   // device pixels held by every sprite together
+// iPhone Safari caps the memory all canvases on a page may use; past it,
+// canvases draw black and the page is reloaded. Phones get a tight budget.
+const PHONE = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+const MAX_BUCKET = PHONE ? 3.5 : 5;
+const MAX_PIXELS = PHONE ? 9e6 : 28e6;   // device pixels held by every sprite together
 const sprites = new Map(); // key -> Map(bucket -> entry)
 let totalPixels = 0;
 let budgetEnd = 0;
@@ -253,7 +264,8 @@ let frameNo = 0;
 /** The device-pixels-per-world-pixel step a scale falls into. */
 export function bucketFor(scale) {
   const s = Math.max(0.35, scale);
-  return Math.min(MAX_BUCKET, 2 ** (Math.ceil(Math.log2(s) * 2) / 2));
+  // Quarter-octave steps: never much sharper than the screen needs.
+  return Math.min(MAX_BUCKET, 2 ** (Math.ceil(Math.log2(s) * 4 - 0.15) / 4));
 }
 
 /** Call once a frame: how long sprites may spend re-rendering this frame. */
@@ -321,6 +333,17 @@ function evict() {
 
 export function drawSprite(c, entry, x, y) {
   if (entry) c.drawImage(entry.canvas, x + entry.x, y + entry.y, entry.w, entry.h);
+}
+
+// Leaving the page (or parking it in the back-forward cache) gives the
+// memory back, so the next page doesn't start short.
+if (typeof addEventListener === 'function') {
+  addEventListener('pagehide', () => {
+    clearSprites();
+    for (const t of textureCache.values()) { t.width = 0; t.height = 0; }
+    textureCache.clear();
+    softCache.clear();
+  });
 }
 
 /** Forgets every sprite whose key starts with `prefix` (all of them by default). */

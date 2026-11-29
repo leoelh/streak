@@ -14,18 +14,18 @@
  *   wheel / trackpad: zoom around the pointer; arrows pan, + and − zoom
  */
 
-import { TILE, TILT, readKeepPalette } from './keep-art.js?v=52';
+import { TILE, TILT, readKeepPalette } from './keep-art.js?v=53';
 import {
   drawBuilding, drawBuildingOverlay, drawRubble, footprint, heightOf, lightsOf, smokeOf,
-} from './keep-art-buildings.js?v=52';
+} from './keep-art-buildings.js?v=53';
 import {
   WORLD_PX, drawGround, drawWater, treesInView, drawTree, villagers, drawCritters, drawSmoke, drawFireflies,
   drawFog, daylight, drawDaylight, drawGlows, drawHaze,
-} from './keep-world.js?v=52';
-import { beginFrame, bucketFor, clearSprites } from './keep-paint.js?v=52';
+} from './keep-world.js?v=53';
+import { beginFrame, bucketFor, clearSprites } from './keep-paint.js?v=53';
 import {
   GRID, HIDDEN_FROM_SCOUTS, levelNow, isBuilding, buildProgress, secondsLeft, formatDuration, mineStock,
-} from './keep-data.js?v=52';
+} from './keep-data.js?v=53';
 
 const PLOT_W = GRID * TILE;
 const PLOT_D = GRID * TILE * TILT;
@@ -370,6 +370,17 @@ export function createBaseScene(canvas, hooks = {}) {
   let suspended = false;
   const onVisibility = () => (document.visibilityState === 'visible' && !suspended ? start() : stop());
   document.addEventListener('visibilitychange', onVisibility);
+  // Leaving the page: give the canvas's memory back (Safari may keep the page
+  // in its back-forward cache), and take it again if the page comes back.
+  const onHide = () => { stop(); canvas.width = 0; canvas.height = 0; };
+  const onShow = (e) => {
+    if (!e.persisted) return;
+    canvas.width = Math.round(css.w * css.dpr);
+    canvas.height = Math.round(css.h * css.dpr);
+    if (!suspended) start();
+  };
+  addEventListener('pagehide', onHide);
+  addEventListener('pageshow', onShow);
 
   /* --- input --- */
 
@@ -650,6 +661,8 @@ export function createBaseScene(canvas, hooks = {}) {
       stop();
       observer.disconnect();
       document.removeEventListener('visibilitychange', onVisibility);
+      removeEventListener('pagehide', onHide);
+      removeEventListener('pageshow', onShow);
     },
   };
 }
