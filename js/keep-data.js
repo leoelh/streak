@@ -13,7 +13,7 @@
  * imports nothing.
  */
 
-import { troopAt } from './keep-balance.js?v=59';
+import { troopAt } from './keep-balance.js?v=60';
 
 export const GAME_NAME = 'Kindlekeep';
 export const GRID = 20;
@@ -30,7 +30,7 @@ export const RARITIES = {
 };
 
 /**
- * Ten characters to start: who they are. What they can DO in a raid
+ * Eighteen characters: who they are. What they can DO in a raid
  * (health, damage, speed, range, energy) is in BALANCE.troops in
  * keep-balance.js, the one place combat numbers live; statsAt reads it.
  */
@@ -75,7 +75,46 @@ export const CHARACTERS = [
     key: 'golem', name: 'Moss Golem', rarity: 'legendary', role: 'Unstoppable tank',
     blurb: 'An old hill that woke up. Slow, enormous, and when it finally falls it breaks into mosslings.',
   },
+  {
+    key: 'wallbreaker', name: 'Wall Breaker', rarity: 'common', role: 'Demolition',
+    blurb: 'Small, quick and carrying far too much powder. Runs at the wall in the way and blows a hole in it.',
+  },
+  {
+    key: 'shieldmaiden', name: 'Shield Maiden', rarity: 'rare', role: 'Shield tank',
+    blurb: 'Plants a great round shield and walks into the arrows, so the troops behind her don’t have to.',
+  },
+  {
+    key: 'monk', name: 'Healer Monk', rarity: 'rare', role: 'Healer',
+    blurb: 'Walks with the army humming a slow tune that closes wounds. Never lifts a hand against anyone.',
+  },
+  {
+    key: 'firemage', name: 'Fire Mage', rarity: 'epic', role: 'Fire splash',
+    blurb: 'Her fireballs burst over a whole group of buildings and leave the ground burning for a few seconds.',
+  },
+  {
+    key: 'tamer', name: 'Beast Tamer', rarity: 'epic', role: 'Fighter with a wolf',
+    blurb: 'Never goes anywhere without her wolf, Bramble, who fights at her side and bites twice as fast.',
+  },
+  {
+    key: 'skyrider', name: 'Sky Rider', rarity: 'epic', role: 'Flying raider',
+    blurb: 'Flies a great hawk over every wall. Archer towers love an easy target, so she takes extra from them.',
+  },
+  {
+    key: 'frostwitch', name: 'Frost Witch', rarity: 'legendary', role: 'Freezes defences',
+    blurb: 'Her bolts frost over whatever they hit, and every so often one freezes a defence solid for three seconds.',
+  },
+  {
+    key: 'stonegolem', name: 'Stone Golem', rarity: 'legendary', role: 'Huge tank',
+    blurb: 'A cliff that learned to walk. Very slow, very hard, and it breaks into three stonelings when it falls.',
+  },
 ];
+
+/** The keep's guards, by kind. Cost, training time and town hall come from game_guard_types. */
+export const GUARDS = {
+  spearman: { name: 'Spearman', plural: 'Spearmen', blurb: 'Waits by the post, then runs out with a long spear at anything on foot that comes close.', icon: '🔱' },
+  archerguard: { name: 'Archer guard', plural: 'Archer guards', blurb: 'Stands on the wall nearest the post and shoots anything in range, flyers too.', icon: '🏹' },
+  knightguard: { name: 'Knight guard', plural: 'Knight guards', blurb: 'Plate armour and a big shield: holds a raid up for a long time.', icon: '🛡️' },
+};
 
 export const MAX_CHARACTER_LEVEL = 5;
 
@@ -103,13 +142,18 @@ export function statsAt(character, level = 1) {
 const TARGETS = {
   any: 'Whatever is nearest',
   defenses: 'Defences first',
-  walls: 'Walls first',
+  walls: 'The wall in the way',
   allies: 'Heals your troops',
 };
 
 /** What each building does, in a sentence. Names and numbers come from the database. */
 export const BUILDING_INFO = {
-  townhall: { blurb: 'The heart of the keep. Its level is the highest any other building can reach, and it stores some gold of its own.', icon: '🏰' },
+  townhall: { blurb: 'The heart of the keep. Its level is the highest any other building can reach, it stores some gold of its own, and it shoots back at raiders.', icon: '🏰' },
+  guardpost: { blurb: 'Houses your guards. They wait by it and run out at raiders who come close. Train more here; guards killed in a raid must be trained again.', icon: '⚔️' },
+  watchtower: { blurb: 'Watches the sky: shoots flyers first, and reaches them from further away.', icon: '🗼' },
+  crossbow: { blurb: 'A heavy crossbow that fires very fast and very far, at troops and flyers alike.', icon: '🎯' },
+  bombtrap: { blurb: 'A hidden powder keg. It goes off when raiders step near, hurting everyone on foot in a wide circle.', icon: '💥' },
+  tarpit: { blurb: 'A pool of sticky tar. Troops on foot wade through it at half speed while your towers work. Can’t be knocked down.', icon: '🛢️' },
   goldmine: { blurb: 'Digs up a little gold every hour. Tap it to collect before it fills up.', icon: '⛏️' },
   vault: { blurb: 'Stores gold. More room in the vaults means more gold the mines can fill you up to, and more for raiders to aim at.', icon: '🔒' },
   archer: { blurb: 'Long range and quick. Hits flyers as well as troops on foot.', icon: '🏹' },
@@ -120,7 +164,7 @@ export const BUILDING_INFO = {
 };
 
 /** Building types a scout doesn't get to see. */
-export const HIDDEN_FROM_SCOUTS = new Set(['trap']);
+export const HIDDEN_FROM_SCOUTS = new Set(['trap', 'bombtrap']);
 
 /* ------------------------------------------------------------- timings -- */
 

@@ -4,7 +4,7 @@
  * Painterly cartoon figures: every part filled with a top-left-lit gradient
  * and outlined in --keep-outline. Most are built by one function, figure(),
  * from a spec (skin, clothes, hat, what each hand holds); the ones that
- * aren't people (the ram, the golem, the beetle, the bat) are drawn whole.
+ * aren't people (the ram, the golems, the wolf, the hawk, the bat) are drawn whole.
  *
  * Every figure is alive: it breathes and blinks when idle, swings its legs
  * and bobs when walking, and winds up and strikes when attacking. The caller
@@ -15,10 +15,10 @@
  * in keep-art-buildings.js, the landscape in keep-world.js.
  */
 
-import { characterInfo, RARITIES } from './keep-data.js?v=59';
+import { characterInfo, RARITIES } from './keep-data.js?v=60';
 import {
-  TAU, rgba, mix, shade, rrect, circle, ellipse, paint, pathOf, line, blob, canvasScale,
-} from './keep-paint.js?v=59';
+  TAU, rgba, mix, shade, rrect, circle, ellipse, paint, pathOf, line, blob, canvasScale, litGrad,
+} from './keep-paint.js?v=60';
 
 export { rgba, mix };
 export const TILE = 32;      // world pixels per tile, across
@@ -702,6 +702,324 @@ const DRAW = {
     c.restore();
   },
 
+  /* --- round 6: the new heroes --- */
+
+  wallbreaker(c, u, P, A) {
+    // A small sapper with a huge bomb held over his head, fuse fizzing.
+    const fizz = Math.sin(A.t * 20 + A.seed) * 0.5 + 0.5;
+    figure(c, u, P, A, {
+      skin: P.skin, body: P.leafAutumn, legs: P.woodDark, boots: P.woodDark, belt: P.wood, bulk: 0.85, headR: 18,
+      hat(cx, uu, PP, AA, hy, hr) {
+        cx.beginPath(); cx.arc(0, hy - 2 * uu, hr * 1.05, Math.PI * 1.02, Math.PI * 1.98); cx.closePath();
+        paint(cx, rgba(PP.steel), PP, LW * uu);
+        cx.beginPath(); cx.ellipse(0, hy - 1 * uu, hr * 1.25, 3 * uu, 0, 0, TAU); paint(cx, rgba(shade(PP, PP.steel, 0.15)), PP, LW * uu * 0.7);
+      },
+      armIdle: -2.7, offIdle: -2.5, swings: false,
+      hand(cx, uu, PP) {
+        cx.save();
+        cx.rotate(2.7);
+        cx.translate(-10 * uu, -14 * uu);
+        circle(cx, 0, 0, 15 * uu, rgba(PP.outline));
+        const g = cx.createRadialGradient(-5 * uu, -5 * uu, 0, 0, 0, 14 * uu);
+        g.addColorStop(0, rgba(mix(PP.outline, PP.white, 0.4)));
+        g.addColorStop(1, rgba(PP.outline));
+        circle(cx, 0, 0, 13.4 * uu, g);
+        circle(cx, -5 * uu, -5 * uu, 3 * uu, rgba(PP.white, 0.35));
+        line(cx, 4 * uu, -12 * uu, 8 * uu, -19 * uu, rgba(PP.woodLight), 1.8 * uu);
+        circle(cx, 8 * uu, -20 * uu, (2 + fizz * 2) * uu, rgba(PP.fireCore ?? PP.gold, 0.9));
+        cx.restore();
+      },
+    });
+  },
+
+  shieldmaiden(c, u, P, A) {
+    figure(c, u, P, A, {
+      skin: P.skin, body: P.info, legs: P.steel, boots: P.stoneDark, belt: P.woodDark, bulk: 1.12,
+      chest(cx, uu, PP, AA, top, bw) {
+        cx.beginPath(); cx.ellipse(0, top + 12 * uu, bw * 0.36, 11 * uu, 0, 0, TAU);
+        paint(cx, rgba(shade(PP, PP.steel, -0.05)), PP, LW * uu * 0.8);
+      },
+      hat(cx, uu, PP, AA, hy, hr) {
+        // braids, then a winged helm
+        for (const s of [-1, 1]) {
+          cx.beginPath(); cx.ellipse(s * hr * 0.95, hy + hr * 0.7, 4 * uu, 11 * uu, s * 0.15, 0, TAU);
+          paint(cx, rgba(PP.gold), PP, LW * uu * 0.8);
+        }
+        cx.beginPath(); cx.arc(0, hy - 1 * uu, hr * 1.04, Math.PI * 1.02, Math.PI * 1.98); cx.closePath();
+        paint(cx, rgba(PP.steel), PP, LW * uu);
+        for (const s of [-1, 1]) {
+          cx.beginPath();
+          cx.moveTo(s * hr * 0.9, hy - hr * 0.4);
+          cx.quadraticCurveTo(s * hr * 1.7, hy - hr * 1.2, s * hr * 1.3, hy - hr * 1.5);
+          cx.quadraticCurveTo(s * hr * 1.2, hy - hr * 0.9, s * hr * 0.75, hy - hr * 0.75);
+          cx.closePath();
+          paint(cx, rgba(PP.white), PP, LW * uu * 0.7);
+        }
+      },
+      // a big round shield held out in front
+      offIdle: -0.9,
+      offHand: (cx, uu, PP) => { cx.translate(6 * uu, -2 * uu); roundShield(cx, uu, PP, PP.info, PP.gold, 21); },
+      hand: (cx, uu, PP) => sword(cx, uu, PP, { length: 30 }),
+      armIdle: -0.45,
+    });
+  },
+
+  monk(c, u, P, A) {
+    const hum = 0.5 + Math.sin(A.t * 2.5 + A.seed) * 0.2 + (A.anim === 'attack' ? Math.sin(A.phase * Math.PI) * 0.4 : 0);
+    figure(c, u, P, A, {
+      skin: mix(P.skin, P.woodDark, 0.2), body: P.leafAutumn, robe: true, trim: P.gold, sleeve: shade(P, P.leafAutumn, 0.08),
+      chest(cx, uu, PP, AA, top, bw) {
+        // a sash, and prayer beads
+        line(cx, -bw * 0.4, top + 2 * uu, bw * 0.3, top + 30 * uu, rgba(PP.flower3 ?? PP.gold), 4 * uu);
+        for (let i = 0; i < 6; i += 1) circle(cx, (-7 + i * 2.8) * uu, top + (6 + Math.abs(i - 2.5) * 2) * uu, 1.5 * uu, rgba(PP.woodDark));
+      },
+      hat(cx, uu, PP, AA, hy, hr) {
+        // shaved head with a soft halo behind it
+        const g = cx.createRadialGradient(0, hy, hr * 0.8, 0, hy, hr * 1.8);
+        g.addColorStop(0, rgba(PP.glow, 0.45 * hum));
+        g.addColorStop(1, rgba(PP.glow, 0));
+        cx.fillStyle = g;
+        cx.fillRect(-hr * 2, hy - hr * 2, hr * 4, hr * 4);
+      },
+      armIdle: -1.1, offIdle: -1.0, swings: false,
+      hand(cx, uu, PP) {
+        // a walking staff with a little bell
+        cx.rotate(Math.PI + 0.05);
+        cx.beginPath(); rrect(cx, -1.8 * uu, -16 * uu, 3.6 * uu, 66 * uu, 1.8 * uu); paint(cx, rgba(PP.wood), PP, LW * uu * 0.7);
+        circle(cx, 0, 52 * uu, 4 * uu, rgba(PP.gold));
+      },
+    });
+  },
+
+  firemage(c, u, P, A) {
+    const flare = A.anim === 'attack' ? Math.sin(Math.min(1, A.phase * 1.6) * Math.PI) : 0;
+    figure(c, u, P, A, {
+      skin: P.skin, body: P.roof, robe: true, trim: P.gold,
+      chest(cx, uu, PP, AA, top) {
+        cx.beginPath(); cx.moveTo(-6 * uu, top + 4 * uu); cx.lineTo(0, top + 16 * uu); cx.lineTo(6 * uu, top + 4 * uu);
+        cx.strokeStyle = rgba(PP.gold); cx.lineWidth = 2 * uu; cx.stroke();
+      },
+      hat(cx, uu, PP, AA, hy, hr) {
+        // a hood that peaks, and red hair spilling out
+        for (const s of [-1, 1]) {
+          cx.beginPath(); cx.ellipse(s * hr * 0.85, hy + hr * 0.5, 5 * uu, 10 * uu, s * 0.3, 0, TAU);
+          paint(cx, rgba(PP.fire), PP, LW * uu * 0.8);
+        }
+        cx.beginPath();
+        cx.moveTo(-hr * 1.15, hy + hr * 0.3);
+        cx.quadraticCurveTo(-hr * 1.2, hy - hr * 1.2, hr * 0.3, hy - hr * 1.9);
+        cx.quadraticCurveTo(hr * 1.3, hy - hr * 0.9, hr * 1.15, hy + hr * 0.3);
+        cx.quadraticCurveTo(hr * 0.7, hy - hr * 0.5, 0, hy - hr * 0.55);
+        cx.quadraticCurveTo(-hr * 0.7, hy - hr * 0.5, -hr * 1.15, hy + hr * 0.3);
+        paint(cx, rgba(shade(PP, PP.roof, 0.15)), PP, LW * uu);
+      },
+      armIdle: -2.0 - flare * 0.4, swings: false,
+      hand(cx, uu, PP, AA) {
+        // a fireball cupped in the hand
+        cx.rotate(2.0);
+        const r = (9 + flare * 8) * uu * (1 + Math.sin(AA.t * 6 + AA.seed) * 0.06);
+        const g = cx.createRadialGradient(0, -12 * uu, 0, 0, -12 * uu, r * 1.8);
+        g.addColorStop(0, rgba(PP.white));
+        g.addColorStop(0.3, rgba(PP.fireCore ?? PP.gold, 0.95));
+        g.addColorStop(0.7, rgba(PP.fire, 0.7));
+        g.addColorStop(1, rgba(PP.fire, 0));
+        cx.fillStyle = g;
+        cx.fillRect(-r * 1.8, -12 * uu - r * 1.8, r * 3.6, r * 3.6);
+      },
+    });
+  },
+
+  tamer(c, u, P, A) {
+    figure(c, u, P, A, {
+      skin: mix(P.skin, P.woodDark, 0.15), body: P.leafDark, legs: P.woodDark, boots: P.woodDark, belt: P.woodLight,
+      back(cx, uu, PP, AA) {
+        // a fur cape
+        const f = Math.sin(AA.t * 2.5 + AA.seed) * 2 * uu;
+        cx.beginPath();
+        cx.moveTo(-14 * uu, -54 * uu);
+        cx.quadraticCurveTo(-30 * uu - f, -32 * uu, -24 * uu - f, -10 * uu);
+        cx.lineTo(-4 * uu, -14 * uu);
+        cx.closePath();
+        paint(cx, rgba(mix(PP.stone, PP.woodLight, 0.4)), PP, LW * uu);
+      },
+      hat(cx, uu, PP, AA, hy, hr) {
+        // a wolf-head hood: ears up
+        cx.beginPath(); cx.arc(0, hy - 1 * uu, hr * 1.06, Math.PI * 1.0, Math.PI * 2.0); cx.closePath();
+        paint(cx, rgba(mix(PP.stone, PP.woodLight, 0.4)), PP, LW * uu);
+        for (const s of [-1, 1]) {
+          pathOf(cx, [[s * hr * 0.35, hy - hr * 0.9], [s * hr * 0.75, hy - hr * 1.65], [s * hr * 0.95, hy - hr * 0.75]]);
+          paint(cx, rgba(mix(PP.stone, PP.woodLight, 0.25)), PP, LW * uu * 0.8);
+        }
+      },
+      hand(cx, uu, PP) {
+        // a short club
+        cx.rotate(Math.PI + 0.25);
+        cx.beginPath(); rrect(cx, -2.4 * uu, -6 * uu, 4.8 * uu, 34 * uu, 2.4 * uu); paint(cx, rgba(PP.wood), PP, LW * uu * 0.8);
+        cx.beginPath(); cx.ellipse(0, 26 * uu, 6 * uu, 8 * uu, 0, 0, TAU); paint(cx, rgba(PP.woodDark), PP, LW * uu * 0.8);
+      },
+      armIdle: -0.5,
+    });
+  },
+
+  wolf(c, u, P, A) {
+    const fur = mix(P.stone, P.woodLight, 0.25);
+    const run = A.anim === 'walk' ? Math.sin(A.t * 14 + A.seed) : 0;
+    const bite = A.anim === 'attack' ? A.lunge * 1.5 : 0;
+    c.save();
+    c.translate(bite * u, 0);
+    // legs
+    for (const [x, ph] of [[-20, 1], [-12, -1], [12, 1], [20, -1]]) {
+      const sw = run * ph * 5 * u;
+      limb(c, u, P, x * u, -18 * u, x * u + sw, -2 * u, 6 * u, shade(P, fur, x < 0 ? 0.15 : 0.05));
+    }
+    // tail
+    const wag = Math.sin(A.t * 5 + A.seed) * 4 * u;
+    c.beginPath(); c.moveTo(-26 * u, -26 * u); c.quadraticCurveTo(-40 * u, -34 * u + wag, -44 * u, -22 * u + wag);
+    c.quadraticCurveTo(-36 * u, -24 * u, -24 * u, -20 * u); paint(c, rgba(fur), P, LW * u);
+    // body and head
+    blobPart(c, u, P, 0, -24 * u, 28 * u, 13 * u, fur);
+    blobPart(c, u, P, 26 * u, -34 * u, 12 * u, 11 * u, fur);
+    c.beginPath(); c.ellipse(36 * u, -30 * u, 8 * u, 5 * u, 0.15, 0, TAU); paint(c, rgba(shade(P, fur, -0.15)), P, LW * u);
+    circle(c, 43 * u, -31 * u, 2.2 * u, rgba(P.outline));
+    for (const x of [21, 29]) {
+      pathOf(c, [[x * u, -42 * u], [(x + 2) * u, -52 * u], [(x + 6) * u, -42 * u]]);
+      paint(c, rgba(shade(P, fur, 0.1)), P, LW * u * 0.8);
+    }
+    if (A.blink) line(c, 29 * u, -37 * u, 33 * u, -37 * u, rgba(P.outline), 1.4 * u);
+    else circle(c, 31 * u, -37 * u, 2 * u, rgba(P.outline));
+    c.restore();
+  },
+
+  skyrider(c, u, P, A) {
+    // A rider on a great hawk; the wings beat.
+    const beat = Math.sin(A.t * 7 + A.seed);
+    const hawk = mix(P.woodLight, P.woodDark, 0.35);
+    c.save();
+    c.translate(0, -26 * u + beat * 2 * u);
+    for (const s of [-1, 1]) {
+      c.save();
+      c.translate(s * 8 * u, -30 * u);
+      c.rotate(s * (0.25 + beat * 0.45));
+      c.beginPath();
+      c.moveTo(0, 0);
+      c.quadraticCurveTo(s * 34 * u, -18 * u, s * 52 * u, -6 * u);
+      c.quadraticCurveTo(s * 34 * u, 4 * u, 0, 8 * u);
+      paint(c, rgba(shade(P, hawk, s < 0 ? 0.15 : 0)), P, LW * u);
+      for (const k of [0.5, 0.75]) line(c, s * 52 * k * u, -6 * k * u, s * 46 * k * u, 6 * u, rgba(P.outline, 0.35), 1.2 * u);
+      c.restore();
+    }
+    blobPart(c, u, P, 0, -26 * u, 26 * u, 14 * u, hawk);
+    // head, beak
+    blobPart(c, u, P, 26 * u, -34 * u, 10 * u, 9 * u, P.white);
+    pathOf(c, [[34 * u, -36 * u], [44 * u, -32 * u], [34 * u, -29 * u]]);
+    paint(c, rgba(P.gold), P, LW * u * 0.8);
+    circle(c, 29 * u, -37 * u, 1.8 * u, rgba(P.outline));
+    // tail
+    pathOf(c, [[-24 * u, -28 * u], [-40 * u, -34 * u], [-38 * u, -20 * u]]);
+    paint(c, rgba(shade(P, hawk, 0.2)), P, LW * u);
+    // the rider, sitting
+    c.save();
+    c.translate(-2 * u, -30 * u);
+    c.scale(0.55, 0.55);
+    figure(c, u, P, A, {
+      skin: P.skin, body: P.info, legs: P.woodDark, boots: P.woodDark,
+      hat(cx, uu, PP, AA, hy, hr) {
+        cx.beginPath(); cx.arc(0, hy - 1 * uu, hr * 1.05, Math.PI * 1.0, Math.PI * 2.0); cx.closePath();
+        paint(cx, rgba(PP.woodDark), PP, LW * uu);
+        cx.fillStyle = rgba(PP.waterLight, 0.85);
+        cx.fillRect(-hr * 0.4, hy - hr * 0.55, hr * 1.1, 5 * uu);
+      },
+      hand: (cx, uu, PP) => sword(cx, uu, PP, { length: 30 }),
+      armIdle: -0.6,
+    });
+    c.restore();
+    c.restore();
+  },
+
+  frostwitch(c, u, P, A) {
+    const flare = A.anim === 'attack' ? Math.sin(Math.min(1, A.phase * 1.6) * Math.PI) : 0;
+    figure(c, u, P, A, {
+      skin: mix(P.skin, P.white, 0.25), body: P.gem ?? P.waterLight, robe: true, trim: P.white,
+      chest(cx, uu, PP, AA, top) {
+        for (const [x, y] of [[-7, 14], [5, 24], [-2, 34]]) {
+          pathOf(cx, [[x * uu, (top + y - 3 * uu)], [(x + 2) * uu, top + y * uu], [x * uu, top + (y + 3) * uu], [(x - 2) * uu, top + y * uu]]);
+          paint(cx, rgba(PP.white), PP, 0.6 * uu);
+        }
+      },
+      hat(cx, uu, PP, AA, hy, hr) {
+        // white hair, an icy crown of spikes
+        // a cap of hair over the top of the head, and a long lock either side
+        cx.beginPath(); cx.arc(0, hy - 1 * uu, hr * 1.08, Math.PI * 1.02, Math.PI * 1.98); cx.closePath();
+        paint(cx, rgba(PP.white), PP, LW * uu);
+        for (const sd of [-1, 1]) {
+          cx.beginPath(); cx.ellipse(sd * hr * 0.98, hy + hr * 0.55, 4.2 * uu, 12 * uu, sd * 0.12, 0, TAU);
+          paint(cx, rgba(PP.white), PP, LW * uu * 0.8);
+        }
+        for (const [x, h] of [[-0.6, 0.9], [-0.25, 1.4], [0.15, 1.7], [0.55, 1.25]]) {
+          pathOf(cx, [[(x - 0.12) * hr, hy - hr * 0.8], [x * hr, hy - hr * (0.8 + h * 0.7)], [(x + 0.12) * hr, hy - hr * 0.8]]);
+          paint(cx, rgba(PP.waterLight), PP, LW * uu * 0.7);
+        }
+      },
+      armIdle: -0.15,
+      hand(cx, uu, PP, AA) {
+        cx.rotate(Math.PI);
+        cx.beginPath(); rrect(cx, -2 * uu, -14 * uu, 4 * uu, 70 * uu, 2 * uu); paint(cx, rgba(mix(PP.white, PP.waterLight, 0.5)), PP, LW * uu * 0.8);
+        // the crystal at the top
+        const r = (8 + flare * 8) * uu;
+        const g = cx.createRadialGradient(0, 62 * uu, 0, 0, 62 * uu, r * 2);
+        g.addColorStop(0, rgba(PP.white, 0.9));
+        g.addColorStop(1, rgba(PP.waterLight, 0));
+        cx.fillStyle = g;
+        cx.fillRect(-r * 2, 62 * uu - r * 2, r * 4, r * 4);
+        pathOf(cx, [[0, 52 * uu], [6 * uu, 62 * uu], [0, 74 * uu], [-6 * uu, 62 * uu]]);
+        paint(cx, rgba(PP.waterLight), PP, LW * uu * 0.7);
+      },
+    });
+  },
+
+  stonegolem(c, u, P, A) {
+    const rock = mix(P.stone, P.cliffDark, 0.35);
+    const slam = A.anim === 'attack' ? A.swing : Math.sin(A.t * 1.1 + A.seed) * 0.05;
+    const glow = 0.75 + Math.sin(A.t * 1.6 + A.seed) * 0.25;
+    const stepL = Math.max(0, A.step) * 3 * u;
+    const stepR = Math.max(0, -A.step) * 3 * u;
+    c.beginPath(); rrect(c, -30 * u, -26 * u - stepL, 24 * u, 26 * u, 6 * u); paint(c, rgba(shade(P, rock, 0.25)), P, LW * u);
+    c.beginPath(); rrect(c, 6 * u, -26 * u - stepR, 24 * u, 26 * u, 6 * u); paint(c, rgba(shade(P, rock, 0.25)), P, LW * u);
+    c.save(); c.translate(-42 * u, -68 * u); c.rotate(0.3 - slam * 0.6);
+    c.beginPath(); rrect(c, -12 * u, -4 * u, 24 * u, 44 * u, 8 * u); paint(c, rgba(shade(P, rock, 0.15)), P, LW * u);
+    c.restore();
+    // the body: blocky, with cracks and a crystal seam
+    c.beginPath(); rrect(c, -40 * u, -100 * u - A.breathe * 0.5 * u, 80 * u, 78 * u, 16 * u);
+    paint(c, litGrad(c, -40 * u, -100 * u, 80 * u, 78 * u, rock, P), P, LW * u);
+    line(c, -20 * u, -92 * u, -8 * u, -70 * u, rgba(P.outline, 0.45), 1.6 * u);
+    line(c, 18 * u, -60 * u, 28 * u, -40 * u, rgba(P.outline, 0.45), 1.6 * u);
+    for (const [x, y] of [[-24, -40], [24, -84]]) {
+      pathOf(c, [[x * u, (y - 7) * u], [(x + 4) * u, y * u], [x * u, (y + 7) * u], [(x - 4) * u, y * u]]);
+      paint(c, rgba(P.gem ?? P.waterLight, glow), P, LW * u * 0.6);
+    }
+    ellipse(c, -13 * u, -72 * u, 6 * u, 4 * u, rgba(P.gem ?? P.eye, glow));
+    ellipse(c, 13 * u, -72 * u, 6 * u, 4 * u, rgba(P.gem ?? P.eye, glow));
+    c.save(); c.translate(42 * u, -68 * u); c.rotate(-0.3 + slam * 0.6);
+    c.beginPath(); rrect(c, -12 * u, -4 * u, 24 * u, 44 * u, 8 * u); paint(c, rgba(shade(P, rock, 0.05)), P, LW * u);
+    c.restore();
+  },
+
+  /* --- the keep's guards --- */
+
+  spearman(c, u, P, A) {
+    DRAW.soldier(c, u, P, A);
+  },
+
+  archerguard(c, u, P, A) {
+    // An archer in the keep's red, with a steel cap over the hood.
+    DRAW.archer(c, u, Object.assign(Object.create(P), { leaf: P.roofAlt, leafDark: P.steel }), A);
+  },
+
+  knightguard(c, u, P, A) {
+    // A knight in full plate with the keep's colours on the shield.
+    DRAW.knight(c, u, Object.assign(Object.create(P), { accent: mix(P.steel, P.outline, 0.25), roofAlt: P.roofAlt, fire: P.roofAlt }), A);
+  },
+
   /* --- the campaign: the Gloom that marches on the keep --- */
 
   gloomling(c, u, P, A) {
@@ -1159,7 +1477,7 @@ export const ENEMY_ART = {
 };
 
 /** Keys the raid uses for pieces that aren't heroes. */
-const ALIASES = { mossling: 'golem' };
+const ALIASES = { mossling: 'golem', stoneling: 'stonegolem' };
 
 /**
  * Draws a character standing on (cx, cy), `size` pixels tall.
@@ -1229,7 +1547,7 @@ export function characterCanvas(key, px, P, { silhouette = false, className = ''
 /** Repaints a portrait canvas made by characterCanvas (for idle animation on cards). */
 export function paintPortrait(c, key, px, height, P, { silhouette = false, t = 0.6, anim = 'idle', phase = 0 } = {}) {
   c.clearRect(0, 0, px, height);
-  const tall = { giant: 0.66, golem: 0.62, scout: 0.6, ram: 0.62, tyrant: 0.62, mudbrute: 0.66 }[key] ?? 0.72;
+  const tall = { giant: 0.66, golem: 0.62, scout: 0.6, ram: 0.62, tyrant: 0.62, mudbrute: 0.66, stonegolem: 0.6, skyrider: 0.56, wolf: 0.6, shieldmaiden: 0.68 }[key] ?? 0.72;
   const size = Math.min(px, height) * tall;
   drawCharacter(c, key, px / 2, height * 0.92, size, P, { silhouette, t, anim, phase, seed: key.length });
 }

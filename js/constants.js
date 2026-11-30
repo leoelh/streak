@@ -123,7 +123,7 @@ export function seedFor(kind) {
  * don't. One query for all four kinds.
  */
 export async function loadOptions(profileId) {
-  const { supabase, describeError } = await import('./supabase.js?v=59');
+  const { supabase, describeError } = await import('./supabase.js?v=60');
 
   const { data, error } = await supabase
     .from('profile_options')

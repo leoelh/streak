@@ -17,11 +17,11 @@
  * bigger and grander than the one before.
  */
 
-import { TILE, TILT, drawCharacter, coin } from './keep-art.js?v=59';
+import { TILE, TILT, drawCharacter, coin } from './keep-art.js?v=60';
 import {
   TAU, rgba, mix, shade, rrect, circle, ellipse, poly, pathOf, line, paint, litGrad, texture,
   blob, sprite, drawSprite, bucketFor, seeded, gameText, canvasScale,
-} from './keep-paint.js?v=59';
+} from './keep-paint.js?v=60';
 
 const LW = 1.4;   // outline width in world pixels
 
@@ -775,47 +775,60 @@ ART.magetower = {
   },
 };
 
-/* --- walls ----------------------------------------------------------------- */
+/* --- walls: wood (1-2), stone (3-4), iron (5) ------------------------------- */
 
 ART.wall = {
   height: (level) => 14 + level * 2,
   draw(c, f, P, level, b, joins = 0) {
     const { x, y, w, d } = f;
     const h = 11 + level * 2;
-    const tone = level === 1 ? P.wood : level >= 4 ? mix(P.stone, P.cliffDark, 0.45) : P.stone;
-    const face = level === 1 ? 'plank' : level === 2 ? 'stone' : 'brick';
+    const iron = mix(P.steel, P.outline, 0.35);
+    const tone = level <= 2 ? P.wood : level === 3 ? P.stone : level === 4 ? mix(P.stone, P.cliffDark, 0.45) : iron;
+    const face = level <= 2 ? 'plank' : level === 3 ? 'stone' : level === 4 ? 'brick' : null;
     blob(c, x + w / 2 + 5, y + d / 2 + 4, w * 0.6, d * 0.6, P.outline, 0.3);
     // joins to the right (1) and below (2), drawn before the post
     if (joins & 1) box(c, P, x + w / 2, y + 7, w, d - 13, h - 3, tone, { face, r: 1.5, seed: 71 });
     if (joins & 2) box(c, P, x + 8, y + d / 2, w - 16, d, h - 3, tone, { face, r: 1.5, seed: 72 });
-    if (level === 1) {
-      // a palisade post: a sharpened log
+    if (level <= 2) {
+      // a palisade post: sharpened logs, banded with iron at level 2
       for (const dx of [5, 13, 21]) {
         const px = x + dx; const top = y + d - 7 - h - 5;
         c.beginPath(); c.moveTo(px, y + d - 5); c.lineTo(px, top + 5); c.lineTo(px + 3.5, top); c.lineTo(px + 7, top + 5); c.lineTo(px + 7, y + d - 5); c.closePath();
-        paint(c, litGrad(c, px, top, 7, h, P.wood, P), P, LW);
+        paint(c, litGrad(c, px, top, 7, h, level === 2 ? shade(P, P.wood, 0.12) : P.wood, P), P, LW);
       }
       line(c, x + 4, y + d - 12, x + w - 4, y + d - 12, rgba(P.woodDark), 2);
+      if (level === 2) {
+        line(c, x + 4, y + d - 12 - h * 0.55, x + w - 4, y + d - 12 - h * 0.55, rgba(P.outline), 2.6);
+        line(c, x + 4, y + d - 12 - h * 0.55, x + w - 4, y + d - 12 - h * 0.55, rgba(P.steel), 1.4);
+      }
       return;
     }
-    box(c, P, x + 4, y + 3, w - 8, d - 6, h, tone, { face, r: 2, seed: 73 });
-    if (level >= 3) {
-      // a capstone, a little wider than the wall
-      box(c, P, x + 2.5, y + 1.5, w - 5, d - 3, 3.2, shade(P, tone, -0.12), { r: 1.6, top: shade(P, tone, -0.3), seed: 74 });
+    box(c, P, x + 4, y + 3, w - 8, d - 6, h, tone, { face, r: level === 5 ? 1.5 : 2, seed: 73 });
+    if (level === 5) {
+      // riveted iron plates, a bright edge on top
+      for (const dx of [8, 16, 24]) line(c, x + dx, y + d - 4, x + dx, y + d - 3 - h, rgba(P.outline, 0.55), 1);
+      for (const dx of [6, 12, 20, 26]) for (const k of [0.3, 0.75]) circle(c, x + dx, y + d - 3 - h * k, 0.9, rgba(P.white, 0.7));
+      line(c, x + 5, y + 3 - h + 1, x + w - 5, y + 3 - h + 1, rgba(P.white, 0.5), 1.2);
+      for (const dx of [9, 16, 23]) {
+        pathOf(c, [[x + dx - 1.8, y + 6 - h - 3], [x + dx, y + 6 - h - 11], [x + dx + 1.8, y + 6 - h - 3]]);
+        paint(c, rgba(P.steel), P, 0.9);
+      }
+      return;
     }
-    if (level >= 4) {
+    // a capstone, a little wider than the wall
+    box(c, P, x + 2.5, y + 1.5, w - 5, d - 3, 3.2, shade(P, tone, -0.12), { r: 1.6, top: shade(P, tone, -0.3), seed: 74 });
+    if (level === 4) {
       for (const dx of [9, 16, 23]) {
         pathOf(c, [[x + dx - 1.8, y + 6 - h - 3], [x + dx, y + 6 - h - 10], [x + dx + 1.8, y + 6 - h - 3]]);
         paint(c, rgba(P.steel), P, 0.9);
       }
     }
-    if (level >= 5) line(c, x + 5, y + d - 3 - h + 3, x + w - 5, y + d - 3 - h + 3, rgba(P.gold), 1.8);
   },
   lights: () => [],
   smoke: () => [],
 };
 
-/* --- spike trap (only its owner sees it) --------------------------------------- */
+/* --- spike trap and bomb trap (only their owner sees them) ---------------------- */
 
 ART.trap = {
   height: () => 4,
@@ -833,6 +846,194 @@ ART.trap = {
   },
   lights: () => [],
   smoke: () => [],
+};
+
+ART.bombtrap = {
+  height: () => 8,
+  draw(c, f, P, level) {
+    const { x, y, w, d } = f;
+    c.globalAlpha = 0.85;
+    c.beginPath(); c.ellipse(x + w / 2, y + d / 2 + 2, w * 0.36, d * 0.36, 0, 0, TAU); paint(c, rgba(P.dirtDark), P, 1);
+    // a half-buried keg with a fuse
+    c.beginPath(); rrect(c, x + w / 2 - 7, y + d / 2 - 8, 14, 11, 4);
+    paint(c, litGrad(c, x + w / 2 - 7, y + d / 2 - 8, 14, 11, P.woodDark, P), P, 1);
+    for (const k of [0.3, 0.75]) line(c, x + w / 2 - 7, y + d / 2 - 8 + 11 * k, x + w / 2 + 7, y + d / 2 - 8 + 11 * k, rgba(level >= 3 ? P.gold : P.steel), 1.2);
+    line(c, x + w / 2 + 2, y + d / 2 - 8, x + w / 2 + 6, y + d / 2 - 13, rgba(P.outline), 1.2);
+    c.globalAlpha = 1;
+  },
+  live(c, f, P, level, o) {
+    // the fuse glints now and then, so its owner can find it
+    const k = (Math.sin(o.t * 3 + f.x) + 1) / 2;
+    circle(c, f.x + f.w / 2 + 6, f.y + f.d / 2 - 13, 1 + k * 1.2, rgba(P.fireCore ?? P.gold, 0.4 + k * 0.5));
+  },
+  lights: () => [],
+  smoke: () => [],
+};
+
+/* --- tar pit: flat, and nothing knocks it down --------------------------------- */
+
+ART.tarpit = {
+  height: () => 6,
+  draw(c, f, P, level) {
+    const { x, y, w, d } = f;
+    const tar = mix(P.outline, P.woodDark, 0.25);
+    c.beginPath();
+    c.ellipse(x + w / 2, y + d / 2 + 1, w * 0.46, d * 0.44, 0, 0, TAU);
+    paint(c, rgba(P.dirtDark), P, LW);
+    // the tar, a little smaller, with a glossy rim; bigger and stickier each level
+    const r = 0.36 + level * 0.025;
+    c.beginPath();
+    c.ellipse(x + w / 2, y + d / 2 + 1, w * r, d * r, 0, 0, TAU);
+    const g = c.createRadialGradient(x + w * 0.4, y + d * 0.35, 1, x + w / 2, y + d / 2, w * r);
+    g.addColorStop(0, rgba(mix(tar, P.white, 0.18)));
+    g.addColorStop(0.5, rgba(tar));
+    g.addColorStop(1, rgba(shade(P, tar, 0.3)));
+    paint(c, g, P, 1);
+    // stones and planks round the edge
+    for (let i = 0; i < 6; i += 1) {
+      const a = (i / 6) * TAU + 0.4;
+      c.beginPath(); c.ellipse(x + w / 2 + Math.cos(a) * w * 0.44, y + d / 2 + 1 + Math.sin(a) * d * 0.43, 3.4, 2.4, 0, 0, TAU);
+      paint(c, rgba(i % 2 ? P.stone : P.stoneDark), P, 0.9);
+    }
+    line(c, x + 8, y + d - 7, x + 22, y + d - 4, rgba(P.wood), 2.4);
+  },
+  live(c, f, P, level, o) {
+    // slow bubbles
+    for (let i = 0; i < 3; i += 1) {
+      const k = ((o.t * 0.35 + i / 3 + f.x * 0.01) % 1);
+      const bx = f.x + f.w * (0.35 + 0.15 * i);
+      const by = f.y + f.d * (0.45 + 0.1 * ((i * 7) % 3) / 2);
+      circle(c, bx, by, 1 + k * 2.6, rgba(P.white, 0.25 * (1 - k)));
+    }
+  },
+  lights: () => [],
+  smoke: () => [],
+};
+
+/* --- guard post: a little barracks with a weapon rack -------------------------- */
+
+ART.guardpost = {
+  height: (level) => 44 + level * 6,
+  draw(c, f, P, level) {
+    const { x, y, w, d } = f;
+    castShadow(c, P, f, this.height(level));
+    groundPatch(c, P, f, { seed: 101 });
+    const mat = level <= 2 ? P.wood : P.stone;
+    const H = 20 + level * 3;
+    box(c, P, x + 9, y + 9, w - 18, d - 16, H, mat, { face: level <= 2 ? 'plank' : 'brick', seed: 102 });
+    const front = y + 9 + d - 16;
+    door(c, P, x + w / 2 - 6, front, 11, 15);
+    // a weapon rack beside the door: spears, and shields from level 3
+    for (const k of [0, 1, 2]) {
+      const sx = x + w / 2 + 6 + k * 4;
+      line(c, sx, front + 1, sx + 1, front - 22, rgba(P.outline), 2.4);
+      line(c, sx, front + 1, sx + 1, front - 22, rgba(P.wood), 1.2);
+      pathOf(c, [[sx - 1.2, front - 21], [sx + 1, front - 27], [sx + 3, front - 21]]);
+      paint(c, rgba(P.steel), P, 0.7);
+    }
+    if (level >= 3) {
+      c.beginPath(); c.ellipse(x + 15, front - 12, 4.5, 5.5, 0, 0, TAU); paint(c, rgba(P.roofAlt), P, 1);
+      circle(c, x + 15, front - 12, 1.4, rgba(P.gold));
+    }
+    hipRoof(c, P, x + 9, y + 9 - H, w - 18, d - 16, 12 + level * 2, level >= 4 ? P.roofAlt : P.roof, { o: 4, trim: level >= 5 ? P.gold : null });
+  },
+  lights(f, level) {
+    return level >= 2 ? [{ x: f.x + f.w / 2 - 6, y: f.y + f.d - 16, r: 5 }] : [];
+  },
+  smoke: () => [],
+  live(c, f, P, level, o) {
+    flag(c, P, f.x + 11, f.y - 24 - level * 5, o.flag ? rgba(o.flag) : rgba(P.roofAlt), o.t, 0.75);
+  },
+};
+
+/* --- watchtower: tall and thin, a lookout under a peaked roof ------------------- */
+
+ART.watchtower = {
+  height: (level) => [96, 106, 118][level - 1] ?? 96,
+  geometry(f, level) {
+    const body = 58 + level * 8;
+    return { cx: f.x + f.w / 2, gy: f.y + f.d * 0.62, body, top: f.y + f.d * 0.62 - 4 - body };
+  },
+  draw(c, f, P, level) {
+    const { x, y, w, d } = f;
+    castShadow(c, P, f, this.height(level));
+    groundPatch(c, P, f, { seed: 111 });
+    const g = this.geometry(f, level);
+    // four tall legs, braced
+    for (const dx of [-11, 11]) {
+      line(c, g.cx + dx, g.gy, g.cx + dx * 0.6, g.top + 6, rgba(P.outline), 5);
+      line(c, g.cx + dx, g.gy, g.cx + dx * 0.6, g.top + 6, rgba(level >= 3 ? P.stone : P.wood), 3);
+    }
+    for (const k of [0.25, 0.55]) {
+      const yy = g.gy - g.body * k;
+      line(c, g.cx - 10, yy, g.cx + 9, yy - 12, rgba(P.woodDark), 2);
+      line(c, g.cx + 10, yy, g.cx - 9, yy - 12, rgba(P.woodDark), 2);
+    }
+    box(c, P, g.cx - 13, g.gy - 8, 26, 8, 8, P.stoneDark, { face: 'stone', seed: 112 });
+    // the lookout
+    box(c, P, g.cx - 15, g.top - 2, 30, 14, 5, P.woodDark, { face: 'plank', seed: 113 });
+  },
+  front(c, f, P, level) {
+    const g = this.geometry(f, level);
+    box(c, P, g.cx - 16, g.top + 8, 32, 4, 7, P.wood, { face: 'plank', seed: 114 });
+    for (const dx of [-14, 14]) {
+      line(c, g.cx + dx, g.top + 8, g.cx + dx, g.top - 18, rgba(P.outline), 3);
+      line(c, g.cx + dx, g.top + 8, g.cx + dx, g.top - 18, rgba(P.woodDark), 1.6);
+    }
+    cone(c, P, g.cx, g.top - 16, 21, 10, 24 + level * 3, level >= 3 ? P.roofAlt : P.leafDark ?? P.roof, { trim: level >= 2 ? P.gold : null });
+  },
+  lights(f, level) {
+    const g = this.geometry(f, level);
+    return [{ x: g.cx, y: g.top + 2, r: 6 }];
+  },
+  smoke: () => [],
+  live(c, f, P, level, o) {
+    const g = this.geometry(f, level);
+    // a lookout with a spyglass, scanning the sky
+    drawCharacter(c, 'archerguard', g.cx, g.top + 8, 26, P, { shadow: false, t: o.t, seed: f.x + 3, facing: Math.sin(o.t * 0.4 + f.y) > 0 ? 1 : -1, anim: o.attack ? 'attack' : 'idle', phase: o.attack ?? 0 });
+  },
+};
+
+/* --- crossbow tower: a squat stone drum with a big turning crossbow ------------- */
+
+ART.crossbow = {
+  height: (level) => 50 + level * 5,
+  draw(c, f, P, level) {
+    const { x, y, w, d } = f;
+    castShadow(c, P, f, this.height(level));
+    groundPatch(c, P, f, { tone: P.dirtDark, seed: 121 });
+    const cx = x + w / 2; const gy = y + d * 0.62;
+    cylinder(c, P, cx, gy, w / 2 - 6, d / 2 - 5, 22 + level * 3, level >= 3 ? mix(P.stone, P.cliffDark, 0.35) : P.stone, { face: 'stone', seed: 122 });
+    archWindow(c, P, cx - 3, gy - 16, 6, 9);
+    if (level >= 2) banner(c, P, cx + 7, gy - 22 - level * 2, 6, 12, P.roofAlt);
+  },
+  lights(f) {
+    return [{ x: f.x + f.w / 2, y: f.y + f.d * 0.62 - 12, r: 5 }];
+  },
+  smoke: () => [],
+  live(c, f, P, level, o) {
+    const cx = f.x + f.w / 2;
+    const cy = f.y + f.d * 0.62 - 24 - level * 3;
+    const angle = o.aim ?? Math.sin(o.t * 0.5 + f.x) * 0.9;
+    const recoil = o.recoil ?? 0;
+    c.save();
+    c.translate(cx, cy);
+    c.rotate(angle * 0.5);
+    // stock
+    c.beginPath(); rrect(c, -4, -14 + recoil * 2, 8, 24, 3); paint(c, rgba(P.woodDark), P, LW);
+    // the bow
+    c.strokeStyle = rgba(P.outline); c.lineWidth = 5;
+    c.beginPath(); c.arc(0, -4, 15, Math.PI * 1.15, Math.PI * 1.85); c.stroke();
+    c.strokeStyle = rgba(level >= 3 ? P.goldDeep : P.steel); c.lineWidth = 3;
+    c.beginPath(); c.arc(0, -4, 15, Math.PI * 1.15, Math.PI * 1.85); c.stroke();
+    c.strokeStyle = rgba(P.string ?? P.white); c.lineWidth = 0.9;
+    const ex = Math.cos(Math.PI * 1.15) * 15; const ey = -4 + Math.sin(Math.PI * 1.15) * 15;
+    c.beginPath(); c.moveTo(ex, ey); c.lineTo(0, -2 + recoil * 3); c.lineTo(-ex, ey); c.stroke();
+    // a bolt, loaded
+    line(c, 0, -2 + recoil * 3, 0, -22, rgba(P.wood), 1.8);
+    pathOf(c, [[-2, -21], [0, -26], [2, -21]]); paint(c, rgba(P.steel), P, 0.7);
+    c.restore();
+  },
 };
 
 /* --- barracks (the campaign's soldier tower) ----------------------------------- */
@@ -901,6 +1102,7 @@ export function flag(c, P, x, y, color, t, size = 1) {
 /** How tall each building stands at its top level, for labels on raids. */
 export const HEIGHTS = {
   townhall: 120, goldmine: 50, vault: 46, archer: 84, cannon: 42, magetower: 110, wall: 22, trap: 4, site: 26, barracks: 64,
+  guardpost: 74, watchtower: 118, crossbow: 65, bombtrap: 8, tarpit: 6,
 };
 
 export function heightOf(type, level) {
@@ -1060,8 +1262,8 @@ export function drawBuildingOverlay(c, b, def, P, o) {
 export function drawRubble(c, b, def, P) {
   const f = footprint(b, def);
   const { x, y, w, d } = f;
-  if (b.type === 'trap') {
-    ellipse(c, x + w / 2, y + d / 2, w * 0.4, d * 0.4, rgba(P.outline, 0.35));
+  if (b.type === 'trap' || b.type === 'bombtrap') {
+    ellipse(c, x + w / 2, y + d / 2, w * (b.type === 'bombtrap' ? 0.5 : 0.4), d * 0.4, rgba(P.outline, 0.35));
     return;
   }
   ellipse(c, x + w / 2, y + d / 2, w * 0.5, d * 0.48, rgba(P.outline, 0.3));

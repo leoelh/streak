@@ -17,12 +17,16 @@
  * pays is the server's to decide, so this may use Math.random for spread.
  */
 
-import { BALANCE, troopAt } from './keep-balance.js?v=59';
-import { prepareLevelMap, along } from './keep-maps.js?v=59';
+import { BALANCE, troopAt } from './keep-balance.js?v=60';
+import { prepareLevelMap, along } from './keep-maps.js?v=60';
 
 const C = BALANCE.campaign;
 const STEP = 1 / 60;
-const RANGED = new Set(['archer', 'wizard', 'bomber', 'healer', 'scout']);
+const RANGED = new Set(['archer', 'wizard', 'bomber', 'healer', 'scout', 'firemage', 'frostwitch', 'monk']);
+/** Heroes whose basic move is to heal, not hit. */
+const HEALERS = new Set(['healer', 'monk']);
+/** Heroes who swing something heavy. */
+const HEAVY = new Set(['golem', 'giant', 'ram', 'stonegolem']);
 
 /** Distance as the battle measures it: the ground is drawn flattened by `depth`. */
 function reach(ax, ay, bx, by) {
@@ -415,7 +419,7 @@ export function createBattle({ spec, heroKey = null, heroLevel = 1, heroXp = 0 }
     const lv = (1 + (h.stats.level - 1) * 0.12) * h.stats.grow;
     const enemiesNear = (x, y, r) => alive().filter((e) => reach(x, y, e.x, e.y) < r);
     let fired = false;
-    switch (h.key) {
+    switch (A.as ?? h.key) {
       case 'knight': {
         for (const e of enemiesNear(h.x, h.y, A.radius)) damage(e, A.damage * lv, 'physical', { knock: A.knockback, source: 'ability' });
         emit('ability', { key: h.key, x: h.x, y: h.y, r: A.radius });
@@ -937,17 +941,18 @@ export function createBattle({ spec, heroKey = null, heroLevel = 1, heroXp = 0 }
     if (h.cd <= 0) {
       h.cd = st.hitSpeed;
       h.attackT = 0.5;
-      if (h.key === 'healer') {
+      if (HEALERS.has(h.key)) {
         for (const f of [h, ...S.soldiers.filter((s) => !s.dead)]) {
           if (reach(h.x, h.y, f.x, f.y) < st.range) f.hp = Math.min(f.max, f.hp + st.heal);
         }
         launch({ kind: 'light', from: h, to: e, damage: Math.max(6, st.heal * 0.5), type: 'magic', air: true });
       } else if (st.ranged) {
-        const kind = h.key === 'archer' ? 'arrow' : h.key === 'wizard' ? 'spark' : h.key === 'bomber' ? 'bomb' : 'dart';
-        launch({ kind, from: h, to: e, damage: st.damage, type: h.key === 'wizard' ? 'magic' : 'physical', splash: h.key === 'bomber' || h.key === 'wizard' ? 36 : 0, air: true });
+        const kind = { archer: 'arrow', wizard: 'spark', bomber: 'bomb', firemage: 'spark', frostwitch: 'frostbolt' }[h.key] ?? 'dart';
+        const magic = h.key === 'wizard' || h.key === 'firemage' || h.key === 'frostwitch';
+        launch({ kind, from: h, to: e, damage: st.damage, type: magic ? 'magic' : 'physical', splash: h.key === 'bomber' || h.key === 'wizard' || h.key === 'firemage' ? 36 : 0, air: true });
       } else {
-        damage(e, st.damage, 'physical', { knock: h.key === 'golem' || h.key === 'giant' ? 10 : 0, source: 'hero' });
-        emit('clash', { x: (h.x + e.x) / 2, y: (h.y + e.y) / 2 - 14, heavy: h.key === 'golem' || h.key === 'giant' || h.key === 'ram' });
+        damage(e, st.damage, 'physical', { knock: HEAVY.has(h.key) ? 10 : 0, source: 'hero' });
+        emit('clash', { x: (h.x + e.x) / 2, y: (h.y + e.y) / 2 - 14, heavy: HEAVY.has(h.key) });
       }
     }
   }

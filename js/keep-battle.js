@@ -15,21 +15,25 @@
  * own randomness is the sim's seeded generator, so a replay is exact.
  */
 
-import { el, clear, prefersReducedMotion, fireConfetti, countUp } from './ui.js?v=59';
-import { COIN_SVG } from './gold.js?v=59';
-import { BALANCE, DEFENSES, buildingAt } from './keep-balance.js?v=59';
-import { createBattle, createReplay, inDeployZone, roundPos } from './keep-sim.js?v=59';
-import { createBaseScene } from './keep-scene.js?v=59';
-import { TILE, TILT, drawCharacter, characterCanvas, rgba, mix, readKeepPalette } from './keep-art.js?v=59';
-import { HEIGHTS } from './keep-art-buildings.js?v=59';
-import { characterInfo, formatNumber } from './keep-data.js?v=59';
-import { leagueOf, leagueBadge } from './keep-league.js?v=59';
-import { createVillage } from './keep-life.js?v=59';
+import { el, clear, prefersReducedMotion, fireConfetti, countUp } from './ui.js?v=60';
+import { COIN_SVG } from './gold.js?v=60';
+import { BALANCE, DEFENSES, TRAPS, buildingAt } from './keep-balance.js?v=60';
+import { createBattle, createReplay, roundPos } from './keep-sim.js?v=60';
+import { releaseCanvases } from './keep-paint.js?v=60';
+import { createBaseScene } from './keep-scene.js?v=60';
+import { TILE, TILT, drawCharacter, characterCanvas, rgba, mix, readKeepPalette } from './keep-art.js?v=60';
+import { HEIGHTS } from './keep-art-buildings.js?v=60';
+import { characterInfo, formatNumber, GUARDS } from './keep-data.js?v=60';
+import { leagueOf, leagueBadge } from './keep-league.js?v=60';
+import { createVillage } from './keep-life.js?v=60';
 
 /** How tall each troop is drawn, in world pixels (a tile is 32 across). */
 const SIZE = {
   knight: 48, archer: 44, scout: 44, rogue: 44, bomber: 46, healer: 46,
   giant: 64, wizard: 48, ram: 52, golem: 72, mossling: 36,
+  shieldmaiden: 50, firemage: 46, wallbreaker: 36, monk: 46, tamer: 46, wolf: 34,
+  skyrider: 58, frostwitch: 48, stonegolem: 78, stoneling: 34,
+  spearman: 40, archerguard: 40, knightguard: 44,
 };
 const ART = { mossling: 'golem' };
 const TAU = Math.PI * 2;
@@ -38,8 +42,9 @@ const STAR_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.6l2
 const PLAY_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z"/></svg>';
 const PAUSE_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg>';
 
-/** "Boulder Giant" → "Giant": four cards have to fit across a phone. */
-export const shortName = (key) => (characterInfo(key)?.name ?? key).split(' ').pop();
+/** "Boulder Giant" → "Giant": four cards have to fit across a phone (the two golems keep their kind). */
+const SHORT = { golem: 'Moss golem', stonegolem: 'Stone golem' };
+export const shortName = (key) => SHORT[key] ?? (characterInfo(key)?.name ?? key).split(' ').pop();
 
 const clock2 = (seconds) => {
   const s = Math.max(0, Math.ceil(seconds));
@@ -60,7 +65,7 @@ function svg(markup, className) {
  *   attack       the game_attacks row (layout, deck, seed; deploys and ticks for a replay)
  *   title, subtitle
  *   defs, levels, flag   for drawing the defender's buildings
- *   finish({ deploys, destroyed, ticks }) -> { attack, wallet } | { abandoned: true }   (live)
+ *   finish({ deploys, destroyed, ticks, fallen }) -> { attack, wallet } | { abandoned: true }   (live)
  *   rivals       { attacker: { trophies }, defender: { trophies } }: the league badges
  *                on the HUD and the trophies on the results (optional)
  *   onClose()    when the layer closes for good
@@ -70,9 +75,10 @@ export function openRaid(opts) {
   const live = opts.mode === 'live';
   const attack = opts.attack;
   const reduced = prefersReducedMotion();
+  const defenders = attack.defenders ?? [];
   const battle = live
-    ? createBattle({ layout: attack.layout, seed: attack.seed, deck: attack.deck })
-    : createReplay({ layout: attack.layout, seed: attack.seed, deck: attack.deck, deploys: attack.deploys ?? [] });
+    ? createBattle({ layout: attack.layout, seed: attack.seed, deck: attack.deck, defenders })
+    : createReplay({ layout: attack.layout, seed: attack.seed, deck: attack.deck, defenders, deploys: attack.deploys ?? [] });
   const R = battle.rules;
   const M = battle.margin;
   const F = battle.field;
@@ -142,7 +148,7 @@ export function openRaid(opts) {
   });
   const hint = el('p', {
     class: 'raid-hint',
-    text: live ? 'Drag a card onto the grass around the keep' : '',
+    text: live ? 'Drag a card onto the grass, outside the red area' : '',
   });
   const callout = el('p', { class: 'raid-callout', 'aria-hidden': 'true' });
   const stage = el('div', { class: 'raid-stage' }, [canvas, scoreEl, hint, callout]);
@@ -170,6 +176,27 @@ export function openRaid(opts) {
     'aria-valuenow': String(Math.floor(S.energy / 1000)),
   }, [energyNum, el('span', { class: 'raid-energy__bar' }, [energyFill, el('i', { class: 'raid-energy__ticks' })])]);
 
+  /* --- the specials (live): one button per hero, once it's on the field --- */
+  const specialEls = new Map();
+  const specialBar = el('div', { class: 'raid-specials', role: 'group', 'aria-label': 'Hero specials' });
+  if (live) {
+    for (const { key } of attack.deck) {
+      const A = BALANCE.abilities[key];
+      if (!A) continue;
+      const btn = el('button', {
+        class: 'raid-special', type: 'button', hidden: true,
+        'aria-label': `${A.name}: ${A.blurb}`, title: `${A.name}: ${A.blurb}`,
+        onclick: () => useSpecial(key),
+      }, [
+        el('span', { class: 'raid-special__ring', 'aria-hidden': 'true' }),
+        characterCanvas(key, 34, opts.P ?? readKeepPalette()),
+        el('span', { class: 'raid-special__name', text: A.name }),
+      ]);
+      specialEls.set(key, { btn, shown: '' });
+      specialBar.append(btn);
+    }
+  }
+
   let dock = null;
   let playBtn = null;
   let speedBtn = null;
@@ -177,6 +204,7 @@ export function openRaid(opts) {
   if (live) {
     for (let i = 0; i < slots.length; i += 1) cardEls.push(cardButton(i));
     dock = el('div', { class: 'raid-dock' }, [
+      specialBar,
       el('div', { class: 'raid-hand' }, [nextEl, ...cardEls]),
       energyEl,
     ]);
@@ -360,12 +388,13 @@ export function openRaid(opts) {
       }
       case 'hitUnit':
         unitFlash.set(e.id, 1);
-        number(wx(e.x), wy(e.y) - 34, e.amount, 'unit');
+        number(wx(e.x), wy(e.y) - 34, e.amount, e.team === 'def' ? 'building' : 'unit');
         if (e.amount >= 200) shake(2);
         break;
       case 'died':
         smoke(wx(e.x), wy(e.y) - 10, 18, 3, P);
         addFx({ type: 'ring', x: wx(e.x), y: wy(e.y), r: 18, color: P.white, width: 2, life: 0.3 });
+        if (e.team === 'def' && GUARDS[e.key]) say(`A ${GUARDS[e.key].name.toLowerCase()} fell.`);
         break;
       case 'shot':
         if (e.team === 'def' && e.kind === 'ball') {
@@ -380,11 +409,50 @@ export function openRaid(opts) {
         if (e.team === 'atk') shake(1.5);
         break;
       case 'trap':
+        if (e.kind === 'bombtrap') {
+          addFx({ type: 'flash', x: wx(e.x), y: wy(e.y) - 8, r: e.r * TILE, life: 0.25 });
+          addFx({ type: 'ring', x: wx(e.x), y: wy(e.y), r: e.r * TILE, color: P.fire, width: 6, life: 0.55, fill: true });
+          debris(wx(e.x), wy(e.y), 14, [P.woodDark, P.stoneDark, P.fire], 1.4);
+          smoke(wx(e.x), wy(e.y), 40, 5, P);
+          shake(9);
+          show('A bomb trap!', 'bad');
+          break;
+        }
         addFx({ type: 'ring', x: wx(e.x), y: wy(e.y), r: e.r * TILE, color: P.negative, width: 5, life: 0.5, fill: true });
         addFx({ type: 'spikes', x: wx(e.x), y: wy(e.y), life: 0.6 });
         debris(wx(e.x), wy(e.y), 8, [P.steel, P.stoneDark], 1.1);
         shake(6);
         show('A trap!', 'bad');
+        break;
+      case 'explode':
+        addFx({ type: 'flash', x: wx(e.x), y: wy(e.y) - 10, r: e.r * TILE, life: 0.22 });
+        addFx({ type: 'ring', x: wx(e.x), y: wy(e.y), r: e.r * TILE, color: P.fire, width: 5, life: 0.45, fill: true });
+        debris(wx(e.x), wy(e.y) - 6, 10, [P.stoneDark, P.woodDark, P.fire], 1.2);
+        smoke(wx(e.x), wy(e.y), 30, 4, P);
+        shake(5);
+        break;
+      case 'freeze':
+        addFx({ type: 'ring', x: wx(e.x), y: wy(e.y), r: 1.2 * TILE, color: P.waterLight, width: 4, life: 0.5, fill: true });
+        break;
+      case 'block':
+        addFx({ type: 'ring', x: wx(e.x), y: wy(e.y) - 24, r: 12, color: P.gold, width: 2.5, life: 0.25 });
+        break;
+      case 'chain':
+        addFx({ type: 'bolt', points: e.points.map((q) => ({ x: wx(q.x), y: wy(q.y) - 20 })), life: 0.45 });
+        break;
+      case 'burn':
+        smoke(wx(e.x), wy(e.y), e.r * TILE, 2, P);
+        break;
+      case 'ability': {
+        const A = BALANCE.abilities[e.key];
+        addFx({ type: 'ring', x: wx(e.x), y: wy(e.y), r: Math.max(1.2, e.r) * TILE, color: P.gold, width: 5, life: 0.6, fill: true });
+        addFx({ type: 'flash', x: wx(e.x), y: wy(e.y) - 12, r: Math.max(1, e.r) * TILE * 0.8, life: 0.2 });
+        addFx({ type: 'label', x: wx(e.x), y: wy(e.y) - 64, text: `${A?.name ?? 'Special'}!`, life: 1.4 });
+        if (!reduced && (A?.damage || A?.wallDamage)) { debris(wx(e.x), wy(e.y) - 8, 10, [P.gold, P.stoneDark, P.fire], 1.1); shake(5); }
+        break;
+      }
+      case 'usedAbility':
+        if (!e.error) say(`${BALANCE.abilities[e.card]?.name ?? 'A special'}.`);
         break;
       case 'heal':
         addFx({ type: 'ring', x: wx(e.x), y: wy(e.y), r: e.r * TILE, color: P.positive, width: 3, life: 0.6, fill: true });
@@ -409,9 +477,11 @@ export function openRaid(opts) {
     const k = 1 / cam.s;   // world pixels per screen pixel
     const strong = live && phase === 'battle' && Boolean(selected || drag?.moved);
     drawZone(c, P, strong, k);
+    drawZones(c, P);
 
     if (range && range.until > clock) drawRange(c, P, k);
     else range = null;
+    drawFrozen(c, P);
 
     // Troops, back to front.
     for (const u of S.units) if (!born.has(u.id)) born.set(u.id, clock);
@@ -431,7 +501,7 @@ export function openRaid(opts) {
     for (const { u, x, y } of units) {
       if (u.hp >= u.maxHp) continue;
       const size = SIZE[u.key] ?? 38;
-      bar(c, wx(x), wy(y) - size - lift(u, t) - 4, (size > 46 ? 30 : 22) * k, 4 * k, u.hp / u.maxHp, P.positive, P);
+      bar(c, wx(x), wy(y) - size - lift(u, t) - 4, (size > 46 ? 30 : 22) * k, 4 * k, u.hp / u.maxHp, u.team === 'def' ? P.info : P.positive, P);
     }
 
     drawFx(c, P, k);
@@ -457,31 +527,95 @@ export function openRaid(opts) {
     c.closePath();
   }
 
-  /** The band troops may drop in: brighter while a card is picked, with the keep marked off. */
+  /**
+   * Where troops may land: all the grass, less a red area round every
+   * building (BALANCE.battle.noDrop tiles; hidden traps don't show). Brighter
+   * while a card is picked. The red is one path, so overlaps don't darken.
+   */
+  const NO_DROP = R.no_drop ?? 0;
+  const dropRects = attack.layout.filter((b) => !TRAPS.has(b.type));
+  function noDropPath(c) {
+    const T = TILE;
+    const D = TILE * TILT;
+    c.beginPath();
+    for (const b of dropRects) {
+      const x = (b.x - NO_DROP) * T;
+      const y = (b.y - NO_DROP) * D;
+      const w = (b.w + 2 * NO_DROP) * T;
+      const h = (b.h + 2 * NO_DROP) * D;
+      const r = Math.min(NO_DROP * T, w / 2, h / 2);
+      c.moveTo(x + r, y);
+      c.arcTo(x + w, y, x + w, y + h, r);
+      c.arcTo(x + w, y + h, x, y + h, r);
+      c.arcTo(x, y + h, x, y, r);
+      c.arcTo(x, y, x + w, y, r);
+      c.closePath();
+    }
+  }
   function drawZone(c, P, strong, k) {
+    if (!live || phase !== 'battle') return;
     const T = TILE;
     const D = TILE * TILT;
     c.save();
-    c.beginPath();
-    c.rect(-M * T, -M * D, F * T, F * D);
-    c.rect(0, 0, PLOT * T, PLOT * D);
-    c.fillStyle = rgba(strong ? P.accent : P.white, strong ? 0.2 : 0.11);
-    c.fill('evenodd');
-    if (!strong && live && phase === 'battle') {
-      c.setLineDash([6 * k, 6 * k]);
-      c.lineWidth = 1.5 * k;
-      c.strokeStyle = rgba(P.white, 0.45);
-      c.strokeRect(-M * T, -M * D, F * T, F * D);
-    } else if (strong) {
+    c.fillStyle = rgba(strong ? P.accent : P.white, strong ? 0.16 : 0.07);
+    c.fillRect(-M * T, -M * D, F * T, F * D);
+    noDropPath(c);
+    c.fillStyle = rgba(P.negative, strong ? 0.3 : 0.14);
+    c.fill('nonzero');
+    if (strong) {
       c.setLineDash([8 * k, 6 * k]);
       c.lineDashOffset = -(clock * 30) % (14 * k);
       c.lineWidth = 2 * k;
       c.strokeStyle = rgba(P.accent, 0.9);
       c.strokeRect(-M * T, -M * D, F * T, F * D);
-      c.strokeStyle = rgba(P.negative, 0.6);
-      c.strokeRect(0, 0, PLOT * T, PLOT * D);
     }
     c.restore();
+  }
+
+  /** Burning ground: a flickering fire patch for each zone. */
+  function drawZones(c, P) {
+    for (const z of S.zones) {
+      const x = wx(z.x);
+      const y = wy(z.y);
+      const r = z.r * TILE;
+      const flick = reduced ? 0.8 : 0.7 + Math.sin(clock * 18 + z.x) * 0.15;
+      c.save();
+      c.globalAlpha = Math.min(1, z.left / 10) * flick;
+      const g = c.createRadialGradient(x, y, 0, x, y, r);
+      g.addColorStop(0, rgba(P.fireCore ?? P.gold, 0.7));
+      g.addColorStop(0.6, rgba(P.fire, 0.45));
+      g.addColorStop(1, rgba(P.fire, 0));
+      c.fillStyle = g;
+      c.beginPath();
+      c.ellipse(x, y, r, r * TILT, 0, 0, TAU);
+      c.fill();
+      c.restore();
+    }
+  }
+
+  /** A frosty glaze over every defence that's frozen. */
+  function drawFrozen(c, P) {
+    for (const b of battle.buildings) {
+      if (!b.frozen || b.destroyed) continue;
+      const x = wx(b.cx);
+      const y = wy(b.cy);
+      c.save();
+      c.globalAlpha = Math.min(1, b.frozen / 10) * 0.75;
+      c.fillStyle = rgba(P.waterLight, 0.4);
+      c.beginPath();
+      c.ellipse(x, y - 18, b.w * TILE * 0.55, (HEIGHTS[b.type] ?? 40) * 0.5, 0, 0, TAU);
+      c.fill();
+      c.strokeStyle = rgba(P.white, 0.9);
+      c.lineWidth = 1.5;
+      for (let i = 0; i < 3; i += 1) {
+        const ox = (i - 1) * 9;
+        c.beginPath();
+        c.moveTo(x + ox, y - 30); c.lineTo(x + ox, y - 18);
+        c.moveTo(x + ox - 5, y - 24); c.lineTo(x + ox + 5, y - 24);
+        c.stroke();
+      }
+      c.restore();
+    }
   }
 
   function drawRange(c, P, k) {
@@ -580,9 +714,24 @@ export function openRaid(opts) {
       c.beginPath(); c.arc(x, y, 4.6, 0, TAU); c.fill();
       c.fillStyle = rgba(P.gold);
       c.beginPath(); c.arc(x + 3, y - 4, 1.8 + Math.random(), 0, TAU); c.fill();
+    } else if (p.kind === 'bolt') {
+      const ux = dx / d;
+      const uy = dy / d;
+      c.strokeStyle = rgba(P.outline);
+      c.lineWidth = 3.2;
+      c.lineCap = 'round';
+      c.beginPath(); c.moveTo(x - ux * 13, y - uy * 13); c.lineTo(x, y); c.stroke();
+      c.strokeStyle = rgba(P.steel);
+      c.lineWidth = 1.8;
+      c.beginPath(); c.moveTo(x - ux * 13, y - uy * 13); c.lineTo(x, y); c.stroke();
+    } else if (p.kind === 'fireball') {
+      c.fillStyle = rgba(P.fire, 0.35);
+      c.beginPath(); c.arc(x, y, 10, 0, TAU); c.fill();
+      c.fillStyle = rgba(P.fireCore ?? P.gold);
+      c.beginPath(); c.arc(x, y, 5, 0, TAU); c.fill();
     } else {
-      // orb (mage tower) and spark (wizard): a glowing ball.
-      const color = p.kind === 'orb' ? P.rarityEpic : P.info;
+      // orb (mage tower), spark (wizard) and frost (the witch): a glowing ball.
+      const color = p.kind === 'orb' ? P.rarityEpic : p.kind === 'frost' ? P.waterLight : P.info;
       c.fillStyle = rgba(color, 0.3);
       c.beginPath(); c.arc(x, y, 8, 0, TAU); c.fill();
       c.fillStyle = rgba(mix(color, P.white, 0.4));
@@ -653,6 +802,21 @@ export function openRaid(opts) {
           c.restore();
           break;
         }
+        case 'bolt': {
+          c.save();
+          c.globalAlpha = 1 - q;
+          c.strokeStyle = rgba(P.waterLight);
+          c.lineWidth = 3;
+          c.lineJoin = 'round';
+          c.beginPath();
+          f.points.forEach((pt, i) => (i ? c.lineTo(pt.x, pt.y) : c.moveTo(pt.x, pt.y)));
+          c.stroke();
+          c.strokeStyle = rgba(P.white);
+          c.lineWidth = 1.2;
+          c.stroke();
+          c.restore();
+          break;
+        }
         case 'text': {
           const size = 12 * k * (q < 0.15 ? 1 + (0.15 - q) * 3 : 1);
           c.font = `800 ${size}px ${P.mono}`;
@@ -694,7 +858,7 @@ export function openRaid(opts) {
     const at = drag?.moved ? aim : (selected && keyAiming ? keyAim : null);
     const key = drag?.moved ? drag.key : selected;
     if (!at || !key) return;
-    const ok = inDeployZone(roundPos(at.x), roundPos(at.y), R);
+    const ok = battle.canDrop(roundPos(at.x), roundPos(at.y));
     const rich = S.energy >= cost(key);
     const X = wx(at.x);
     const Y = wy(at.y);
@@ -737,7 +901,7 @@ export function openRaid(opts) {
       range = { id: b.id, until: clock + 2.6 };
       return;
     }
-    if (live && phase === 'battle' && inDeployZone(x, y, R)) show('Pick a card first');
+    if (live && phase === 'battle' && battle.canDrop(x, y)) show('Pick a card first');
   }
 
   function tryDeploy(key, x, y) {
@@ -760,6 +924,34 @@ export function openRaid(opts) {
     renderCards(slot);
     say(`${characterInfo(key)?.name ?? key} deployed.`);
     return true;
+  }
+
+  function useSpecial(key) {
+    if (phase !== 'battle' || paused) return;
+    const error = battle.useAbility(key);
+    if (error) { show(error, 'bad'); return; }
+    navigator.vibrate?.(12);
+    say(`${BALANCE.abilities[key].name}!`);
+    syncSpecials();
+  }
+
+  /** Each special's button: hidden until its hero lands, then a ring that fills as it charges. */
+  function syncSpecials() {
+    for (const [key, ref] of specialEls) {
+      const st = battle.abilityState(key);
+      const state = !st.played ? 'hidden' : st.used ? 'used' : st.ready ? 'ready' : st.alive ? 'charging' : 'gone';
+      ref.btn.style.setProperty('--charge', st.used ? '1' : st.charge.toFixed(3));
+      if (ref.shown === state) continue;
+      ref.shown = state;
+      ref.btn.hidden = state === 'hidden';
+      ref.btn.disabled = state !== 'ready';
+      ref.btn.dataset.state = state;
+      if (state === 'ready' && !reduced) {
+        ref.btn.classList.remove('is-fresh');
+        void ref.btn.offsetWidth;
+        ref.btn.classList.add('is-fresh');
+      }
+    }
   }
 
   function syncSlots() {
@@ -961,6 +1153,7 @@ export function openRaid(opts) {
       shown.stars = S.stars;
     }
     if (!live) return;
+    if (specialEls.size) syncSpecials();
     const regen = S.over || paused ? 0 : R.energy_regen_per_tick * alpha;
     const energy = Math.min(R.energy_max, S.energy + regen);
     if (Math.abs(energy - shown.energy) > 4) {
@@ -1061,7 +1254,7 @@ export function openRaid(opts) {
   async function send(local) {
     renderResults({ pending: true, local });
     try {
-      const out = await opts.finish({ deploys: S.deploys, destroyed: local.destroyed, ticks: local.ticks });
+      const out = await opts.finish({ deploys: S.deploys, destroyed: local.destroyed, ticks: local.ticks, fallen: local.fallen });
       if (out?.abandoned) renderResults({ abandoned: true, local });
       else renderResults({ attack: out.attack, local });
     } catch (error) {
@@ -1071,13 +1264,23 @@ export function openRaid(opts) {
 
   function troopsUsed(deploys) {
     const counts = new Map();
-    for (const d of deploys) counts.set(d.card, (counts.get(d.card) ?? 0) + 1);
+    for (const d of deploys) if (!d.ability) counts.set(d.card, (counts.get(d.card) ?? 0) + 1);
     if (!counts.size) return el('p', { class: 'raid-results__none', text: 'No troops were sent in.' });
     return el('ul', { class: 'raid-troops', 'aria-label': 'Troops used' }, [...counts].map(([key, n]) => el('li', { class: 'raid-troop' }, [
       characterCanvas(key, 40, palette()),
       el('span', { class: 'raid-troop__name', text: shortName(key) }),
       el('b', { class: 'num', text: `×${n}` }),
     ])));
+  }
+
+  function fallenLine(fallen) {
+    const total = defenders.filter((d) => !d.hero).length;
+    if (!total) return null;
+    const n = fallen?.length ?? 0;
+    return el('p', { class: 'raid-results__guards' }, [
+      el('span', { 'aria-hidden': 'true', text: '⚔️ ' }),
+      n ? `${n} of ${total} guard${total === 1 ? '' : 's'} defeated` : `None of the ${total} guard${total === 1 ? '' : 's'} fell`,
+    ]);
   }
 
   function starRow(stars, animate) {
@@ -1181,6 +1384,7 @@ export function openRaid(opts) {
         ]),
       ]),
       trophies,
+      fallenLine(a.fallen ?? r.local.fallen),
       el('h3', { class: 'raid-results__h', text: 'Troops used' }),
       troopsUsed(a.deploys ?? S.deploys),
       el('div', { class: 'raid-results__actions' }, [
@@ -1243,6 +1447,8 @@ export function openRaid(opts) {
     document.removeEventListener('keydown', onKey, true);
     document.removeEventListener('visibilitychange', onVisibility);
     scene.destroy();
+    // Card portraits, the next card, the specials, the results' troops: zeroed before they go.
+    releaseCanvases(root);
     root.remove();
     if (quiet) return;
     if (opts.inert) opts.inert.inert = false;

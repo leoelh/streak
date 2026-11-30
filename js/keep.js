@@ -19,37 +19,42 @@
  * whenever anyone opens the game), achievements, and the Rivalry and help
  * sheets. The server decides every one of those numbers; the bell
  * (notifications.js) carries the news, never the chat.
+ *
+ * Defenders: guards trained at a guard post (game_train_guard), a hero kept
+ * home (game_set_home_hero), new defences that unlock by town hall, every
+ * hero's raid special, and a tip in the defence log on where raids came from.
  */
 
-import './keep-debug.js?v=59';   // ?debug=1 only: the memory overlay; first, to see every canvas
-import { supabase, describeError } from './supabase.js?v=59';
-import { requireSession } from './auth.js?v=59';
-import { requireActiveProfile, listProfiles } from './profiles.js?v=59';
-import { el, clear, toast, setBusy, applyProfileTheme, emptyState, initials, skeletonList, fireConfetti } from './ui.js?v=59';
-import { announceWallet, COIN_SVG } from './gold.js?v=59';
-import { deviceTimezone, openChest } from './rewards.js?v=59';
-import { initNotifications, refreshNotifications, notify } from './notifications.js?v=59';
-import { createVillage } from './keep-life.js?v=59';
-import { leagueBadge, leagueOf, nextLeague, spanText, shieldLeft, seasonName, LEAGUES } from './keep-league.js?v=59';
-import { drawShieldDome } from './keep-world.js?v=59';
+import './keep-debug.js?v=60';   // ?debug=1 only: the memory overlay; first, to see every canvas
+import { supabase, describeError } from './supabase.js?v=60';
+import { requireSession } from './auth.js?v=60';
+import { requireActiveProfile, listProfiles } from './profiles.js?v=60';
+import { el, clear, toast, setBusy, applyProfileTheme, emptyState, initials, skeletonList, fireConfetti } from './ui.js?v=60';
+import { announceWallet, COIN_SVG } from './gold.js?v=60';
+import { deviceTimezone, openChest } from './rewards.js?v=60';
+import { initNotifications, refreshNotifications, notify } from './notifications.js?v=60';
+import { createVillage } from './keep-life.js?v=60';
+import { leagueBadge, leagueOf, nextLeague, spanText, shieldLeft, seasonName, LEAGUES } from './keep-league.js?v=60';
+import { drawShieldDome } from './keep-world.js?v=60';
 import {
-  GAME_NAME, CHARACTERS, RARITIES, BUILDING_INFO, BUILDERS, MAX_CHARACTER_LEVEL, GRID,
+  GAME_NAME, CHARACTERS, RARITIES, BUILDING_INFO, BUILDERS, MAX_CHARACTER_LEVEL, GRID, GUARDS,
   characterInfo, statsAt, levelNow, isBuilding, secondsLeft, formatDuration, gemsToFinish,
   mineStock, formatNumber,
-} from './keep-data.js?v=59';
-import { readKeepPalette, characterCanvas, paintPortrait } from './keep-art.js?v=59';
-import { buildingIcon } from './keep-art-buildings.js?v=59';
-import { createBaseScene } from './keep-scene.js?v=59';
+} from './keep-data.js?v=60';
+import { readKeepPalette, characterCanvas, paintPortrait } from './keep-art.js?v=60';
+import { buildingIcon } from './keep-art-buildings.js?v=60';
+import { createBaseScene } from './keep-scene.js?v=60';
 import {
-  BALANCE, buildingAt, troopAt, rulesMatch, DEFENSES, campaignRulesMatch, rivalryRulesMatch, trophyPreview, achievementInfo,
-} from './keep-balance.js?v=59';
-import { openRaid, shortName } from './keep-battle.js?v=59';
-import { openCampaign, mapThumbnail } from './keep-campaign.js?v=59';
-import { openWorldMap } from './keep-worldmap.js?v=59';
-import { WORLDS, levelSpec, dailySpec, endlessSpec, weeklySpec, fromIndex, indexOf } from './keep-levels.js?v=59';
-import { heroStats, heroLevelFor } from './keep-td.js?v=59';
-import { keepSound } from './keep-sound.js?v=59';
-import { releaseCanvases, graphics, setGraphics } from './keep-paint.js?v=59';
+  BALANCE, buildingAt, troopAt, rulesMatch, rulesBehind, DEFENSES, TRAPS, wallMaterial,
+  campaignRulesMatch, rivalryRulesMatch, trophyPreview, achievementInfo,
+} from './keep-balance.js?v=60';
+import { openRaid, shortName } from './keep-battle.js?v=60';
+import { openCampaign, mapThumbnail } from './keep-campaign.js?v=60';
+import { openWorldMap } from './keep-worldmap.js?v=60';
+import { WORLDS, levelSpec, dailySpec, endlessSpec, weeklySpec, fromIndex, indexOf } from './keep-levels.js?v=60';
+import { heroStats, heroLevelFor } from './keep-td.js?v=60';
+import { keepSound } from './keep-sound.js?v=60';
+import { releaseCanvases, graphics, setGraphics } from './keep-paint.js?v=60';
 
 const NOT_SET_UP = new Set(['PGRST202', '42883', '42P01', 'PGRST205']);
 
@@ -78,6 +83,11 @@ const state = {
   rivalry: { loaded: false, other: null, data: null, at: 0, error: null },
   rivalryView: 'rivals',
   focusRaid: null,      // a raid to point at in the log (from the bell)
+  // Guards (game_guards), their kinds (game_guard_types) and the hero kept home.
+  guardTypes: new Map(),
+  guards: [],
+  homeHero: null,
+  defenders: { missing: false },
 };
 
 let refs = {};
@@ -153,13 +163,49 @@ async function loadCatalogue() {
 }
 
 async function loadKeep(profileId) {
-  const [buildings, characters, wallets] = await Promise.all([
+  const [buildings, characters, wallets, defenders] = await Promise.all([
     read(supabase.from('game_buildings').select('*').eq('profile_id', profileId), 'Couldn’t load the keep.'),
     read(supabase.from('game_characters').select('*').eq('profile_id', profileId), 'Couldn’t load the heroes.'),
     read(supabase.from('game_profiles').select('gold, gems, trophies').eq('profile_id', profileId), 'Couldn’t load the gold.'),
+    loadDefenders(profileId),
   ]);
-  return { buildings, characters, wallet: wallets[0] ?? null };
+  return { buildings, characters, wallet: wallets[0] ?? null, guards: defenders.guards, home: defenders.home };
 }
+
+/**
+ * A keep's guards (on duty and in training) and the hero it keeps home.
+ * Before the defenders migration there are none, and the page says so where
+ * it matters instead of failing.
+ */
+async function loadDefenders(profileId) {
+  if (state.defenders.missing) return { guards: [], home: null };
+  try {
+    const [guards, home] = await Promise.all([
+      read(supabase.from('game_guards').select('id, post, kind, ready_at, created_at').eq('profile_id', profileId).order('created_at'), 'Couldn’t load the guards.'),
+      read(supabase.from('game_profiles').select('home_hero').eq('profile_id', profileId), 'Couldn’t load the home defender.'),
+    ]);
+    return { guards, home: home[0]?.home_hero ?? null };
+  } catch (error) {
+    if (NOT_SET_UP.has(error.code) || error.code === '42703') {
+      state.defenders.missing = true;
+      return { guards: [], home: null };
+    }
+    throw error;
+  }
+}
+
+/** What each guard costs and needs (game_guard_types). */
+async function loadGuardTypes() {
+  try {
+    const rows = await read(supabase.from('game_guard_types').select('*').order('sort'), 'Couldn’t load the guards.');
+    state.guardTypes = new Map(rows.map((g) => [g.kind, g]));
+  } catch (error) {
+    if (NOT_SET_UP.has(error.code)) state.defenders.missing = true;
+    else throw error;
+  }
+}
+
+const guardReady = (g, now = Date.now()) => Date.parse(g.ready_at) <= now;
 
 /* ================================================================ rules == */
 
@@ -201,12 +247,24 @@ function buildBlock(type) {
   const first = levelRow(type, 1);
   const th = townHall();
   if (!first) return 'Not available.';
-  if (first.town_hall > th) return `Needs a level ${first.town_hall} town hall.`;
+  if (first.town_hall > th) return `Needs town hall ${first.town_hall}`;
   const count = state.buildings.filter((b) => b.type === type).length;
   const max = state.limits.get(`${type}:${th}`) ?? 0;
-  if (count >= max) return max ? 'All built for this town hall level.' : `Needs a level ${th + 1} town hall.`;
+  if (count >= max) {
+    if (max) return 'All built for this town hall level.';
+    const need = unlockAt(type);
+    return need ? `Needs town hall ${need}` : 'Not available.';
+  }
   if (first.build_seconds > 0 && busyBuilders() >= BUILDERS) return 'Both builders are busy.';
   if (state.wallet.gold < first.cost) return `You need ${formatNumber(first.cost - state.wallet.gold)} more gold.`;
+  return null;
+}
+
+/** The first town hall level that allows a building type. */
+function unlockAt(type) {
+  for (let th = 1; th <= 5; th += 1) {
+    if ((state.limits.get(`${type}:${th}`) ?? 0) > 0 && (levelRow(type, 1)?.town_hall ?? 1) <= th) return th;
+  }
   return null;
 }
 
@@ -438,6 +496,11 @@ function statRows(type, level, next) {
   const fightNext = next ? buildingAt(type, next.level) : null;
   const plain = (v) => String(v);
   if (type === 'townhall' || type === 'vault') add('Stores', cur.capacity, nx.capacity, ' gold');
+  if (type === 'guardpost') add('Houses', cur.capacity, nx.capacity, ' guards');
+  if (type === 'wall') {
+    const cap = (w) => w[0].toUpperCase() + w.slice(1);
+    add('Made of', cap(wallMaterial(Math.max(1, level))), next ? cap(wallMaterial(next.level)) : null, '', plain);
+  }
   if (type === 'goldmine') {
     add('Makes', cur.gold_per_hour, nx.gold_per_hour, ' gold/h');
     add('Holds', cur.capacity, nx.capacity, ' gold');
@@ -446,11 +509,13 @@ function statRows(type, level, next) {
     add('Damage', fight.damage, fightNext?.damage, ' a shot');
     add('Fires every', fight.hitSpeed, null, 's', plain);
     add('Range', fight.range, fightNext?.range, ' tiles', plain);
-    add('Hits', fight.air ? 'Ground and air' : 'Ground only', null, '', plain);
+    add('Hits', fight.prefersAir ? 'Flyers first, then ground' : fight.air ? 'Ground and air' : 'Ground only', null, '', plain);
+    if (fight.airRange) add('Reaches flyers', fight.range + fight.airRange, fightNext ? fightNext.range + fightNext.airRange : null, ' tiles', plain);
     if (fight.splash) add('Splash', fight.splash, null, ' tiles', plain);
   }
-  if (type === 'trap' && fight) add('Damage', fight.damage, fightNext?.damage, ' to all nearby');
-  if (type !== 'trap' && fight) add('Health', fight.hp, fightNext?.hp);
+  if (TRAPS.has(type) && fight) add('Damage', fight.damage, fightNext?.damage, ' to all nearby');
+  if (type === 'tarpit' && fight) add('Troops wade at', Math.round(fight.slow * 100), fightNext ? Math.round(fightNext.slow * 100) : null, '% speed', plain);
+  if (!TRAPS.has(type) && type !== 'tarpit' && fight) add('Health', fight.hp, fightNext?.hp);
   return el('dl', { class: 'keep-stats' }, rows);
 }
 
@@ -468,6 +533,7 @@ function renderBuildingSheet() {
   const body = el('div', { class: 'keep-sheet__body' }, [
     el('p', { class: 'keep-sheet__blurb', text: BUILDING_INFO[b.type]?.blurb ?? '' }),
     statRows(b.type, level, scouting ? null : next),
+    b.type === 'guardpost' && level >= 1 ? guardSection(b, scouting) : null,
   ]);
   const actions = el('div', { class: 'keep-actions' });
 
@@ -586,7 +652,7 @@ function heroCard(info, owned) {
     type: 'button',
     style: `--rarity: var(${rarity.token})`,
     'aria-label': owned
-      ? `${info.name}, ${rarity.label.toLowerCase()}, level ${owned.level}${ready ? ', ready to upgrade' : ''}`
+      ? `${info.name}, ${rarity.label.toLowerCase()}, level ${owned.level}${ready ? ', ready to upgrade' : ''}${state.homeHero === info.key ? ', guarding your keep' : ''}`
       : `Not found yet, ${rarity.label.toLowerCase()}`,
     onclick: () => openHero(info.key),
   }, [
@@ -595,6 +661,7 @@ function heroCard(info, owned) {
       portrait,
       owned ? el('span', { class: 'hero-card__level num', text: `${owned.level}` }) : null,
       el('span', { class: 'hero-card__gem', 'aria-hidden': 'true' }),
+      state.homeHero === info.key ? el('span', { class: 'hero-card__home', text: 'Home' }) : null,
     ]),
     el('span', { class: 'hero-card__name', text: owned ? info.name : '???' }),
     el('span', { class: 'hero-card__role', text: owned ? info.role : rarity.label }),
@@ -615,7 +682,7 @@ function renderHeroesSheet() {
     Number(owned.has(b.key)) - Number(owned.has(a.key)) || RARITIES[b.rarity].rank - RARITIES[a.rarity].rank);
   const body = el('div', { class: 'keep-sheet__body' }, [
     el('div', { class: 'hero-grid' }, sorted.map((info) => heroCard(info, owned.get(info.key)))),
-    el('p', { class: 'faint keep-hint', text: 'Daily chests can hold any hero. Streak chests (3, 7, 14, 30, 60 and 100 days) always bring one you don’t have yet. Campaign stars bring cards too.' }),
+    el('p', { class: 'faint keep-hint', text: 'Daily chests can hold any hero. Streak chests (3, 7, 14, 30, 60 and 100 days) always bring one you don’t have yet. Campaign stars bring cards too. Open a hero to keep it home as your keep’s defender.' }),
   ]);
   refs.sheet.append(sheetHead('Heroes', `${owned.size} of ${CHARACTERS.length} found`), body);
 }
@@ -706,6 +773,13 @@ function openHero(key, { celebrate = false } = {}) {
         el('div', { class: 'keep-stat' }, [el('dt', { text: 'Goes for' }), el('dd', { text: now.targets })]),
         el('div', { class: 'keep-stat' }, [el('dt', { text: 'Hits every' }), el('dd', { class: 'num', text: `${now.hitSpeed}s` })]),
       ]) : null,
+      owned && BALANCE.abilities[key] ? el('div', { class: 'hero-ability' }, [
+        el('span', { class: 'hero-ability__icon', 'aria-hidden': 'true', text: '⚡' }),
+        el('span', { class: 'hero-ability__text' }, [
+          el('b', { text: `Raid special: ${BALANCE.abilities[key].name}` }),
+          el('span', { text: `${BALANCE.abilities[key].blurb} Once a raid, ready ${BALANCE.abilities[key].charge}s after the hero lands.` }),
+        ]),
+      ]) : null,
       owned && camp.ability ? el('div', { class: 'hero-ability' }, [
         el('span', { class: 'hero-ability__icon', 'aria-hidden': 'true', text: '✨' }),
         el('span', { class: 'hero-ability__text' }, [
@@ -713,6 +787,7 @@ function openHero(key, { celebrate = false } = {}) {
           el('span', { text: `${camp.ability.blurb} Every ${camp.ability.cooldown}s.` }),
         ]),
       ]) : null,
+      owned && !state.defenders.missing ? homeRow(key) : null,
       owned && cost ? el('div', { class: 'hero-modal__cards' }, [
         el('span', { class: 'hero-card__bar' }, [
           el('span', { style: `transform: scaleX(${Math.min(1, owned.pieces / cost.pieces).toFixed(3)})` }),
@@ -787,7 +862,7 @@ async function startScouting(other, { revenge = null } = {}) {
       toast(`${other.name} hasn’t started a keep yet. It appears the first time they open ${GAME_NAME} or earn a reward.`, { type: 'info' });
       return;
     }
-    state.scouting = { profile: other, buildings: keep.buildings, wallet: keep.wallet, loot: lootFor(keep.buildings, keep.wallet, revenge), revenge };
+    state.scouting = { profile: other, buildings: keep.buildings, wallet: keep.wallet, guards: keep.guards, loot: lootFor(keep.buildings, keep.wallet, revenge), revenge };
     const day = new Date().toISOString().slice(0, 10);
     notify(other.id, 'visit', { by: state.profile.id }, { key: `visit:${state.profile.id}:${day}` }).catch(() => {});
     closeSheet();
@@ -865,11 +940,15 @@ function startingDeck() {
   const owned = new Set(state.characters.map((c) => c.character));
   let saved = [];
   try { saved = JSON.parse(localStorage.getItem(deckStore()) ?? '[]'); } catch { saved = []; }
-  const kept = Array.isArray(saved) ? saved.filter((k) => owned.has(k)) : [];
-  return (kept.length ? kept : ownedHeroes().map((c) => c.character)).slice(0, BALANCE.battle.deckMax);
+  const kept = Array.isArray(saved) ? saved.filter((k) => owned.has(k) && k !== state.homeHero) : [];
+  return (kept.length ? kept : ownedHeroes().map((c) => c.character).filter((k) => k !== state.homeHero)).slice(0, BALANCE.battle.deckMax);
 }
 
 function toggleDeck(key) {
+  if (key === state.homeHero) {
+    toast(`${characterInfo(key)?.name ?? 'That hero'} is guarding your keep. Bring them back on the Heroes screen to raid with them.`, { type: 'info', duration: 3200 });
+    return;
+  }
   const i = state.deck.indexOf(key);
   if (i >= 0) state.deck.splice(i, 1);
   else if (state.deck.length >= BALANCE.battle.deckMax) {
@@ -888,19 +967,20 @@ function renderDeckSheet() {
     const info = characterInfo(c.character);
     const pos = state.deck.indexOf(c.character);
     const t = troopAt(c.character, c.level);
+    const home = c.character === state.homeHero;
     return el('button', {
-      class: `deck-card${pos >= 0 ? ' is-in' : ''}`,
+      class: `deck-card${pos >= 0 ? ' is-in' : ''}${home ? ' is-home' : ''}`,
       type: 'button',
       style: `--rarity: var(${RARITIES[info.rarity].token})`,
       'aria-pressed': String(pos >= 0),
-      'aria-label': `${info.name}, level ${c.level}, ${t.energy} energy${pos >= 0 ? `, card ${pos + 1} in the deck` : ''}`,
+      'aria-label': `${info.name}, level ${c.level}, ${t.energy} energy${pos >= 0 ? `, card ${pos + 1} in the deck` : ''}${home ? ', guarding your keep' : ''}`,
       onclick: () => toggleDeck(c.character),
     }, [
       el('span', { class: 'deck-card__cost num', 'aria-hidden': 'true', text: String(t.energy) }),
       pos >= 0 ? el('span', { class: 'deck-card__pos num', 'aria-hidden': 'true', text: String(pos + 1) }) : null,
       characterCanvas(c.character, 56, P),
       el('span', { class: 'deck-card__name', text: shortName(c.character) }),
-      el('span', { class: 'deck-card__level num', 'aria-hidden': 'true', text: `Lv ${c.level}` }),
+      el('span', { class: 'deck-card__level num', 'aria-hidden': 'true', text: home ? 'Home' : `Lv ${c.level}` }),
     ]);
   }));
   const avg = state.deck.length
@@ -909,7 +989,7 @@ function renderDeckSheet() {
   const left = state.scouting?.revenge ? 1 : raidsLeft();
   const body = el('div', { class: 'keep-sheet__body' }, [
     grid,
-    el('p', { class: 'faint keep-hint', text: 'Cards come round in the order you pick them; the first four start in your hand. Energy refills as the raid goes on.' }),
+    el('p', { class: 'faint keep-hint', text: `Cards come round in the order you pick them; the first four start in your hand. Energy starts at ${BALANCE.battle.energyStart} and refills one point every ${Math.round(1 / BALANCE.battle.energyPerSecond)} seconds, so send them in waves. Each hero’s special charges once it lands.` }),
   ]);
   const foot = el('div', { class: 'keep-sheet__foot' }, [
     el('button', {
@@ -944,7 +1024,11 @@ async function startRaid(button) {
   setBusy(button, true, 'Opening the gates…');
   try {
     // Checked before the raid exists, so a stale page never wastes one of the day's raids.
-    if (!rulesMatch(await loadRules())) {
+    const server = await loadRules();
+    if (rulesBehind(server)) {
+      throw new KeepError('Raids changed in this update and need one database step: run sql/2026-12-kindlekeep-defenders.sql in the Supabase SQL editor, then reload.');
+    }
+    if (!rulesMatch(server)) {
       throw new KeepError('Raid rules changed since this page loaded. Reload the page, then raid again.');
     }
     if (!state.league.missing && state.league.loaded && !rivalryRulesMatch(state.league.rules)) {
@@ -989,6 +1073,7 @@ function beginRaid(attack, target) {
         p_deploys: record.deploys,
         p_destroyed: record.destroyed,
         p_ticks: record.ticks,
+        p_fallen: record.fallen ?? [],
       }, 'Couldn’t save the raid.');
       if (res?.wallet) setWallet(res.wallet);
       return res;
@@ -1017,7 +1102,7 @@ async function loadRaids() {
   midnight.setHours(0, 0, 0, 0);
   const cols = state.league.missing ? LOG_COLUMNS : LOG_COLUMNS_RIVALRY;
   const [defense, attack, today] = await Promise.all([
-    read(supabase.from('game_attacks').select(cols).eq('defender', me).eq('status', 'finished')
+    read(supabase.from('game_attacks').select(`${cols}, deploys`).eq('defender', me).eq('status', 'finished')
       .order('created_at', { ascending: false }).limit(30), 'Couldn’t load the defence log.'),
     read(supabase.from('game_attacks').select(cols).eq('attacker', me).eq('status', 'finished')
       .order('created_at', { ascending: false }).limit(30), 'Couldn’t load the attack log.'),
@@ -1162,6 +1247,9 @@ function renderLogSheet() {
             view === 'defense' && r.revenge_attack
               ? el('span', { class: 'raid-log__revenged', text: `Revenge taken ✓${answered ? ` · ${'★'.repeat(answered.stars)}${'☆'.repeat(3 - answered.stars)}` : ''}` })
               : null,
+            view === 'defense' && rows.indexOf(r) < 3 && defenseTip(r)
+              ? el('span', { class: 'raid-log__tip' }, [el('span', { 'aria-hidden': 'true', text: '💡 ' }), defenseTip(r)])
+              : null,
           ]),
           el('div', { class: 'raid-log__actions' }, [
             revengeOpen(r) ? el('button', {
@@ -1234,6 +1322,134 @@ async function watchReplay(row, button) {
     toast(error.message, { type: 'error' });
   }
 }
+
+/* ============================================================ defenders == */
+
+/** A guard post's guards, and (on your own keep) training more. */
+function guardSection(b, scouting) {
+  const list = (scouting ? scouting.guards : state.guards) ?? [];
+  const here = list.filter((g) => g.post === b.id);
+  const cap = levelRow('guardpost', levelNow(b))?.capacity ?? 0;
+  const box = el('section', { class: 'guard-box', 'aria-label': 'Guards' }, [
+    el('h3', { class: 'guard-box__title' }, ['Guards ', el('span', { class: 'num', text: `${here.length}/${cap}` })]),
+  ]);
+  if (state.defenders.missing) {
+    box.append(el('p', { class: 'keep-reason', text: 'Guards need one database step: run sql/2026-12-kindlekeep-defenders.sql in the Supabase SQL editor, then reload.' }));
+    return box;
+  }
+  const now = Date.now();
+  box.append(el('ul', { class: 'guard-list' }, here.length
+    ? here.map((g) => {
+        const ready = guardReady(g, now);
+        return el('li', { class: `guard-chip${ready ? '' : ' is-training'}` }, [
+          characterCanvas(g.kind, 30, P),
+          el('span', { class: 'guard-chip__name', text: GUARDS[g.kind]?.name ?? g.kind }),
+          ready ? null : el('small', { class: 'guard-chip__time num', 'data-guard-countdown': g.id, text: formatDuration((Date.parse(g.ready_at) - now) / 1000) }),
+        ]);
+      })
+    : [el('li', { class: 'faint', text: 'No guards here yet.' })]));
+  if (scouting) return box;
+  const th = townHall();
+  for (const t of state.guardTypes.values()) {
+    const why = t.town_hall > th
+      ? `Needs town hall ${t.town_hall}`
+      : here.length >= cap ? 'The post is full. Upgrade it to house more.'
+        : state.wallet.gold < t.cost ? `You need ${formatNumber(t.cost - state.wallet.gold)} more gold.` : null;
+    box.append(el('div', { class: 'guard-train' }, [
+      el('button', {
+        class: 'btn btn--secondary',
+        type: 'button',
+        disabled: Boolean(why),
+        'aria-label': `Train a ${t.name.toLowerCase()} for ${t.cost} gold`,
+        onclick: (e) => trainGuard(b, t, e.currentTarget),
+      }, [`${GUARDS[t.kind]?.icon ?? ''} Train · `, coinIcon(), ` ${formatNumber(t.cost)}`]),
+      el('span', { class: 'guard-train__what' }, [
+        el('b', { text: t.name }),
+        el('span', { class: why ? 'keep-reason' : 'faint', text: why ?? `${GUARDS[t.kind]?.blurb ?? ''} Trains in ${formatDuration(t.train_seconds)}.` }),
+      ]),
+    ]));
+  }
+  return box;
+}
+
+async function trainGuard(post, type, button) {
+  setBusy(button, true, 'Training…');
+  try {
+    const res = await call('game_train_guard', { p_profile: state.profile.id, p_post: post.id, p_kind: type.kind }, 'Couldn’t train the guard.');
+    state.guards = [...state.guards, res.guard];
+    setWallet(res.wallet);
+    toast(`${type.name} in training: on duty in ${formatDuration((Date.parse(res.guard.ready_at) - Date.now()) / 1000)}.`, { type: 'success' });
+    renderSheet();
+  } catch (error) {
+    if (button.isConnected) setBusy(button, false);
+    toast(error.message, { type: 'error' });
+  }
+}
+
+/** On a hero's card: keep it home to defend, or bring it back to the army. */
+function homeRow(key) {
+  const home = state.homeHero === key;
+  const other = state.homeHero && !home ? characterInfo(state.homeHero)?.name : null;
+  return el('div', { class: `hero-home${home ? ' is-home' : ''}` }, [
+    el('span', { class: 'hero-home__icon', 'aria-hidden': 'true', text: '🏠' }),
+    el('span', { class: 'hero-home__text', text: home
+      ? 'Guarding your keep: it fights raiders there, and can’t join your raids.'
+      : `Keep it home and it defends your keep when you’re raided, but can’t join your raids.${other ? ` ${other} comes back to the army.` : ''}` }),
+    el('button', {
+      class: `btn ${home ? 'btn--secondary' : 'btn--primary'}`,
+      type: 'button',
+      onclick: (e) => setHomeHero(home ? null : key, key, e.currentTarget),
+    }, [home ? 'Bring back to the army' : 'Keep home to defend']),
+  ]);
+}
+
+async function setHomeHero(hero, shown, button) {
+  setBusy(button, true, 'Saving…');
+  try {
+    await call('game_set_home_hero', { p_profile: state.profile.id, p_hero: hero }, 'Couldn’t change the home defender.');
+    state.homeHero = hero;
+    if (hero) state.deck = state.deck.filter((k) => k !== hero);
+    toast(hero ? `${characterInfo(hero)?.name} is guarding your keep.` : `${characterInfo(shown)?.name} is back with the army.`, { type: 'success' });
+    if (refs.heroModal.open) openHero(shown);
+    if (state.sheet === 'heroes') renderSheet();
+  } catch (error) {
+    if (button.isConnected) setBusy(button, false);
+    toast(error.message, { type: 'error' });
+  }
+}
+
+/**
+ * After a raid on you: where it came from, and what would have met it.
+ * Worked out from the raid's drops and your keep as it stands now.
+ */
+function defenseTip(r) {
+  const drops = (r?.deploys ?? []).filter((d) => !d.ability && Number.isFinite(d.x));
+  if (!drops.length) return null;
+  const mid = BALANCE.battle.margin + BALANCE.battle.plot / 2;
+  const ax = drops.reduce((n, d) => n + d.x, 0) / drops.length - mid;
+  const ay = drops.reduce((n, d) => n + d.y, 0) / drops.length - mid;
+  const side = Math.abs(ax) >= Math.abs(ay) ? (ax < 0 ? 'west' : 'east') : (ay < 0 ? 'north' : 'south');
+  const half = BALANCE.battle.plot / 2;
+  const onSide = state.buildings.filter((b) => {
+    if (!DEFENSES.has(b.type) || b.type === 'townhall' || levelNow(b) < 1) return false;
+    const def = state.types.get(b.type);
+    const x = b.x + (def?.width ?? 2) / 2 - half;
+    const y = b.y + (def?.height ?? 2) / 2 - half;
+    return side === 'west' ? x < -2 : side === 'east' ? x > 2 : side === 'north' ? y < -2 : y > 2;
+  });
+  const lines = [onSide.length
+    ? `Most troops came from the ${side}. Upgrading the ${typeName(onSide[0].type).toLowerCase()} there would hit them harder.`
+    : `Most troops came from the ${side}, where you have no tower. Add one there.`];
+  const flew = drops.some((d) => BALANCE.troops[d.card]?.flying);
+  const broke = drops.some((d) => BALANCE.troops[d.card]?.targets === 'walls');
+  if (flew && !state.buildings.some((b) => b.type === 'watchtower')) {
+    lines.push(townHall() >= (unlockAt('watchtower') ?? 2) ? 'They flew over your walls: a watchtower shoots flyers first.' : 'They flew over your walls: archer towers hit flyers, cannons can’t.');
+  } else if (broke) {
+    lines.push('They broke through your walls: stone and iron walls take far more.');
+  }
+  return lines.join(' ');
+}
+
 
 /* ============================================================ rivalry == */
 
@@ -1375,6 +1591,7 @@ function showAway(rows) {
       ]),
       list,
       rows.length > shown.length ? el('p', { class: 'keep-away__more', text: `And ${plural(rows.length - shown.length, 'more raid')} in the Log.` }) : null,
+      defenseTip(rows[0]) ? el('p', { class: 'keep-away__tip' }, [el('span', { 'aria-hidden': 'true', text: '💡 ' }), defenseTip(rows[0])]) : null,
       shield ? el('p', { class: 'keep-away__shield', text: `🛡️ Your keep is shielded for ${spanText(shield)}. Attacking anyone drops it.` }) : null,
       el('div', { class: 'keep-away__foot' }, [
         el('button', { class: 'btn btn--ghost', type: 'button', text: 'See the Log', onclick: () => { closeAway(); state.logView = 'defense'; openSheet('log'); } }),
@@ -1731,10 +1948,23 @@ function renderHelpSheet() {
     section('🔨', 'Build your keep',
       `Spend gold on buildings. Two builders work at once. Gold mines fill by the hour; tap one to collect, up to what your town hall and vaults can store.`),
     section('⚔️', 'Raids',
-      `${LOOT.attacksPerDay} raids a day. Scout a keep, pick up to ${BALANCE.battle.deckMax} heroes, then drop them on the grass round it.`,
-      'One star at 50% destroyed, one for the town hall, one at 100%.',
+      `${LOOT.attacksPerDay} raids a day. Scout a keep, pick up to ${BALANCE.battle.deckMax} heroes, then drop them on the grass round it, at least ${BALANCE.battle.noDrop} tiles from any building: the red area shows where they can’t land.`,
+      `Energy starts at ${BALANCE.battle.energyStart} of ${BALANCE.battle.energyMax} and refills one point every ${Math.round(1 / BALANCE.battle.energyPerSecond)} seconds, so a raid comes in waves.`,
+      `One star at ${BALANCE.battle.starPercent}% destroyed, one for the town hall, one at 100%. The town hall shoots back.`,
       `You take up to ${LOOT.vaultPercent}% of their gold (scaled by how much you destroyed) and half of what’s waiting in each mine you knock down. Nobody is raided below ${LOOT.defenderFloor} gold.`,
       `Only the last ${BALANCE.rivalry.replays_kept} raids keep a replay; older ones keep their result in the Log.`),
+    section('⚡', 'Hero specials',
+      'Every hero has a special, once a raid. Its button appears when the hero lands and its ring fills as it charges; tap it when it glows. It works on that hero’s oldest troop still standing.',
+      ...CHARACTERS.filter((c) => BALANCE.abilities[c.key]).map((c) => `${c.name}: ${BALANCE.abilities[c.key].name}. ${BALANCE.abilities[c.key].blurb}`)),
+    section('🛡️', 'Guards and the home defender',
+      `A guard post houses guards: ${levelRow('guardpost', 1)?.capacity ?? 3} at level 1 and one more each level. They wait by the post and run out at raiders within ${BALANCE.guards.aggro} tiles, fight them, then walk back.`,
+      `Train them at the post with gold, one at a time: ${[...state.guardTypes.values()].map((g) => `${g.name} (town hall ${g.town_hall}, ${formatNumber(g.cost)} gold)`).join(', ') || 'spearmen, archer guards and knight guards'}. Archer guards stand on the nearest wall. A guard killed in a raid is gone; train another.`,
+      'Open a hero and keep it home: it fights on your keep when you’re raided, but can’t join your raids while it’s there.'),
+    section('🏰', 'Defences',
+      'Archer towers hit anything; cannons hit hard on the ground; the town hall shoots back. Each level is a real step up.',
+      `New ones unlock as the town hall grows: ${['watchtower', 'tarpit', 'trap', 'crossbow', 'bombtrap', 'magetower'].filter((t) => state.types.get(t)).map((t) => `${typeName(t).toLowerCase()} (${unlockAt(t) ? `town hall ${unlockAt(t)}` : 'later'})`).join(', ')}.`,
+      'Watchtowers shoot flyers first and reach them further. Crossbows fire fast and far. Tar slows troops on foot to half speed. Traps stay hidden until they go off; a bomb trap hits a wide circle.',
+      'Walls are wood at levels 1 and 2, stone at 3 and 4, iron at 5: each much tougher. Every new keep starts with an archer tower, a cannon, a guard post with three spearmen and a ring of walls.'),
     section('🔥', 'Revenge',
       `When someone raids you and gets a star, you have ${R.revenge.hours} hours to hit back, once. A revenge goes through their shield and doesn’t use one of your ${LOOT.attacksPerDay} raids.`,
       `Win it with ${R.revenge.min_stars} stars or more and you take back what they stole, plus ${R.revenge.bonus_percent}%. A revenge can’t be answered with another one.`),
@@ -1750,7 +1980,7 @@ function renderHelpSheet() {
     section('🗺️', 'The campaign',
       'A hundred levels against the Gloom over five worlds, plus Today’s map, Endless and the Weekly boss. It pays a little gold, cards and hero XP; real life pays more.'),
     section('🏡', 'The village',
-      'Villagers live round your keep: miners cart gold to the vault, builders climb the scaffolding, guards walk the walls. When a raid comes they run into the town hall, and afterwards they repair, or celebrate if the keep held.',
+      'Villagers live round your keep: miners cart gold to the vault, builders climb the scaffolding, and your guards keep watch by their post. When a raid comes they run into the town hall, and afterwards they repair, or celebrate if the keep held.',
       'Finish every habit for a festival in the square; with none done yet, the village is sleepy. Your streak raises a statue and feeds a flame on the town hall. Tap a villager to hear what’s on their mind, and tap a mine’s coin bubble to collect.'),
     section('🎁', 'Achievements',
       `${R.achievements.length} of them, from a first raid won to level 100. Each one opens a chest on the Rivalry sheet.`),
@@ -2424,6 +2654,8 @@ function refreshLife() {
     level: levelNow(b), building: isBuilding(b),
   })));
   if (!state.scouting) life.setWallet({ gold: state.wallet.gold, cap: capacity() });
+  const guards = (state.scouting ? state.scouting.guards : state.guards) ?? [];
+  life.setGuards(guards.filter((g) => guardReady(g)).map((g) => ({ kind: g.kind, post: g.post })));
 }
 
 /** '#d9530b' → [217, 83, 11], for the statue's sash. */
@@ -2559,6 +2791,12 @@ function tick() {
     if (state.sheet === 'build') renderSheet();
   }
   lastBusy = busy;
+  const guardNode = refs.sheet.querySelector('[data-guard-countdown]');
+  if (guardNode) {
+    const g = state.guards.find((x) => x.id === guardNode.dataset.guardCountdown);
+    if (g && !guardReady(g)) guardNode.textContent = formatDuration((Date.parse(g.ready_at) - Date.now()) / 1000);
+    else { renderSheet(); refreshLife(); }
+  }
   if (state.sheet === 'building' && !node) {
     const b = state.buildings.find((x) => x.id === state.selected);
     if (b?.type === 'goldmine') {
@@ -2622,9 +2860,11 @@ export async function initKeepPage() {
 
   try {
     state.wallet = await call('game_open', { p_profile: profile.id, p_timezone: deviceTimezone() }, `Couldn’t open ${GAME_NAME}.`);
-    const [keep, profiles] = await Promise.all([loadKeep(profile.id), listProfiles(), loadCatalogue()]);
+    const [keep, profiles] = await Promise.all([loadKeep(profile.id), listProfiles(), loadCatalogue(), loadGuardTypes()]);
     state.buildings = keep.buildings;
     state.characters = keep.characters;
+    state.guards = keep.guards;
+    state.homeHero = keep.home;
     if (keep.wallet) state.wallet = keep.wallet;
     state.others = profiles.filter((p) => p.id !== profile.id);
   } catch (error) {
@@ -2634,7 +2874,11 @@ export async function initKeepPage() {
   announceWallet(profile.id, state.wallet, { animate: false });
 
   life = createVillage({ mode: 'own' });
-  if (new URLSearchParams(window.location.search).get('debug') === '1') window.__village = life;
+  if (new URLSearchParams(window.location.search).get('debug') === '1') {
+    window.__village = life;
+    // For tests: open a building's sheet without tapping the canvas.
+    window.__keep = { select: (id) => select(id), buildings: () => state.buildings.map((b) => ({ id: b.id, type: b.type })) };
+  }
   scene = createBaseScene(refs.canvas, {
     life,
     onTap(b) {
@@ -2685,6 +2929,8 @@ export async function initKeepPage() {
       const keep = await loadKeep(profile.id);
       state.buildings = keep.buildings;
       state.characters = keep.characters;
+      state.guards = keep.guards;
+      state.homeHero = keep.home;
       pushScene();
       renderHud();
       if (state.sheet) renderSheet();

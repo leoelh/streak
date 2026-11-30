@@ -8,8 +8,9 @@
  * and for the layers round them (drawGround, drawAir, drawLabels, drawSky).
  *
  * Villagers have jobs: miners push carts from the mines to a vault, builders
- * climb the scaffolding of whatever is being upgraded, guards walk the
- * walls, a smith hammers at a forge, a farmer hoes a field, kids play tag in
+ * climb the scaffolding of whatever is being upgraded, the keep's real guards
+ * (setGuards: the ones trained at its guard posts) keep watch by their post,
+ * archer guards on the nearest wall, a smith hammers at a forge, a farmer hoes a field, kids play tag in
  * the square, and the rest wander between buildings. They walk the plot's
  * grid (a breadth-first search round buildings and walls), and the world
  * changes what they do:
@@ -29,12 +30,12 @@
  * always happen. Reduced motion holds everything still.
  */
 
-import { TILE, TILT, drawCharacter } from './keep-art.js?v=59';
-import { footprint, heightOf } from './keep-art-buildings.js?v=59';
-import { rgba, mix, circle, ellipse, line, blob, rrect, paint, hash2, TAU } from './keep-paint.js?v=59';
-import { BALANCE } from './keep-balance.js?v=59';
-import { VILLAGER_LINES } from './keep-data.js?v=59';
-import { keepSound } from './keep-sound.js?v=59';
+import { TILE, TILT, drawCharacter } from './keep-art.js?v=60';
+import { footprint, heightOf } from './keep-art-buildings.js?v=60';
+import { rgba, mix, circle, ellipse, line, blob, rrect, paint, hash2, TAU } from './keep-paint.js?v=60';
+import { BALANCE } from './keep-balance.js?v=60';
+import { VILLAGER_LINES } from './keep-data.js?v=60';
+import { keepSound } from './keep-sound.js?v=60';
 
 const V = BALANCE.village;
 const D = TILE * TILT;
@@ -398,8 +399,11 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
 
   /* --- the pool --- */
 
+  // 16 villagers (the last is the messenger's), then a slot for each guard shown.
+  const GUARD_FROM = 16;
+  let guardList = [];
   const pool = [];
-  for (let i = 0; i < 16; i += 1) {
+  for (let i = 0; i < GUARD_FROM + V.guards.shown; i += 1) {
     const v = {
       i, role: 'villager', variant: i % 4, size: V.villagers.size, key: 'villager',
       x: cx(10), y: cy(12), facing: 1, lift: 0, liftTo: 0, ox: ((i * 37) % 11) - 5, oy: ((i * 53) % 7) - 3,
@@ -612,13 +616,34 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
 
   function populate() {
     const n = headcount();
+    // The guards: the keep's own, by their posts. In a raid the battle draws them fighting instead.
+    const shown = raid ? 0 : Math.min(guardList.length, low ? V.guards.lowShown : V.guards.shown);
     for (const v of pool) {
-      if (v.messenger) continue;
+      if (v.i < GUARD_FROM) continue;
+      const g = guardList[v.i - GUARD_FROM];
+      const on = v.i - GUARD_FROM < shown;
+      if (on && (!v.active || v.key !== g.kind || v.post !== g.post)) {
+        v.active = true;
+        v.role = 'guard';
+        v.key = g.kind;
+        v.post = g.post;
+        v.size = V.villagers.size + 1;
+        v.item = null;
+        const post = buildings.find((b) => b.id === g.post);
+        const start = post ? nearestFree(post.x + (v.i % 3) - 1, post.y + post.h) : nearestFree(10, 14);
+        v.x = cx(txOf(start)) + v.ox; v.y = cy(tyOf(start)) + v.oy;
+        v.hidden = false; v.where = null; v.pathLen = 0; v.timer = (v.i % 5) * 0.4; v.doing = null; v.free = false;
+      } else if (!on && v.active) {
+        v.active = false;
+      }
+    }
+    for (const v of pool) {
+      if (v.messenger || v.i >= GUARD_FROM) continue;
       const on = v.i < n;
       if (on && !v.active) {
         v.active = true;
         v.role = V.roles[v.i % V.roles.length];
-        v.key = v.role === 'guard' ? 'knight' : 'villager';
+        v.key = 'villager';
         v.size = v.role === 'kid' ? V.villagers.kidSize : V.villagers.size;
         v.variant = v.role === 'miner' ? 2 : v.role === 'kid' ? (v.i % 2 ? 0 : 3) : v.role === 'farmer' ? 0 : v.i % 4;
         v.item = v.role === 'miner' ? 'cart' : v.role === 'builder' || v.role === 'smith' ? 'hammer' : v.role === 'farmer' ? 'hoe' : null;
@@ -711,13 +736,29 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
         else wander(v);
         return;
       }
-      case 'guard':
-        if (townHall && hash2(v.i, Math.floor(now / 9)) < 0.25) goTile(v, props.door, 'salute');
+      case 'guard': {
+        // By their own post; archer guards up on the wall nearest it; now and then a salute at the hall.
+        const post = buildings.find((b) => b.id === v.post);
+        if (v.key === 'archerguard' && post && wallSpots.length) { goTile(v, nearestOf(wallSpots, post), 'watch'); return; }
+        if (townHall && hash2(v.i, Math.floor(now / 9)) < 0.15) { goTile(v, props.door, 'salute'); return; }
+        if (post) goTile(v, nearestFree(post.x - 1 + ((v.i + Math.floor(now / 8)) % 4), post.y + post.h + (v.i % 2)), 'watch');
         else goTile(v, pick(wallSpots.length ? wallSpots : perimeter, v.i + Math.floor(now)), 'watch');
         return;
+      }
       default:
         wander(v);
     }
+  }
+
+  /** Of a list of tile indexes, the one nearest a building. */
+  function nearestOf(list, b) {
+    let best = list[0];
+    let bestD = Infinity;
+    for (const i of list) {
+      const d = (txOf(i) - (b.x + b.w / 2)) ** 2 + (tyOf(i) - (b.y + b.h / 2)) ** 2;
+      if (d < bestD) { bestD = d; best = i; }
+    }
+    return best;
   }
 
   function goHome(v) {
@@ -1173,6 +1214,8 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
 
   return {
     setLayout,
+    /** The keep's guards on duty: [{ kind, post }]. They keep watch by their post. */
+    setGuards(list) { guardList = list ?? []; populate(); },
     setMood(m) { mood = { ...mood, ...m }; },
     setWallet(w) { wallet = { gold: w.gold ?? 0, cap: Math.max(1, w.cap ?? 1) }; },
     setAlarm,

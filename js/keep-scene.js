@@ -14,19 +14,19 @@
  *   wheel / trackpad: zoom around the pointer; arrows pan, + and − zoom
  */
 
-import { TILE, TILT, readKeepPalette } from './keep-art.js?v=59';
+import { TILE, TILT, readKeepPalette } from './keep-art.js?v=60';
 import {
   drawBuilding, drawBuildingOverlay, drawRubble, footprint, heightOf, lightsOf, smokeOf,
-} from './keep-art-buildings.js?v=59';
+} from './keep-art-buildings.js?v=60';
 import {
   WORLD_PX, drawGround, drawWater, treesInView, drawTree, villagers, drawCritters, drawSmoke, drawFireflies,
   drawFog, daylight, drawDaylight, drawGlows, drawHaze,
-} from './keep-world.js?v=59';
-import { beginFrame, bucketFor, clearSprites, canvasScale, fitScale, graphics } from './keep-paint.js?v=59';
-import { villageClock } from './keep-life.js?v=59';
+} from './keep-world.js?v=60';
+import { beginFrame, bucketFor, clearSprites, canvasScale, fitScale, graphics } from './keep-paint.js?v=60';
+import { villageClock } from './keep-life.js?v=60';
 import {
   GRID, HIDDEN_FROM_SCOUTS, levelNow, isBuilding, buildProgress, secondsLeft, formatDuration, mineStock,
-} from './keep-data.js?v=59';
+} from './keep-data.js?v=60';
 
 const PLOT_W = GRID * TILE;
 const PLOT_D = GRID * TILE * TILT;
@@ -74,7 +74,7 @@ export function createBaseScene(canvas, hooks = {}) {
   });
 
   function visible(b) {
-    if (data.mode === 'attack') return b.type !== 'trap' || Boolean(data.battle?.stateOf(b.id)?.revealed);
+    if (data.mode === 'attack') return !HIDDEN_FROM_SCOUTS.has(b.type) || Boolean(data.battle?.stateOf(b.id)?.revealed);
     return !(data.mode !== 'own' && HIDDEN_FROM_SCOUTS.has(b.type));
   }
 

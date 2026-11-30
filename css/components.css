@@ -8765,6 +8765,139 @@ button.keep-chip:active { transform: scale(0.94); }
 .keep-coin-fly svg { width: 100%; height: 100%; }
 
 /* ==========================================================================
+   Kindlekeep defenders: hero specials in a raid, guards at a guard post, the
+   hero kept home, and the defence log's tips
+   ========================================================================== */
+
+/* A special: the hero's face in a ring that fills gold as it charges. */
+.raid-specials {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: var(--space-3) var(--space-2);
+  width: 100%;
+  max-width: 520px;
+  margin-inline: auto;
+}
+.raid-specials:not(:has(.raid-special:not([hidden]))) { display: none; }
+.raid-special {
+  --charge: 0;
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  margin-bottom: 6px;
+  padding: 0;
+  border-radius: 50%;
+  border: 3px solid var(--keep-outline);
+  background: conic-gradient(var(--keep-btn-gold) calc(var(--charge) * 360deg), color-mix(in srgb, var(--keep-outline) 30%, var(--surface-2)) 0);
+  box-shadow: 0 3px 0 var(--keep-outline);
+  transition: transform 80ms var(--ease-out);
+}
+.raid-special__ring {
+  position: absolute;
+  inset: 4px;
+  border-radius: 50%;
+  background: var(--surface-2);
+}
+.raid-special canvas { position: relative; z-index: 1; pointer-events: none; }
+.raid-special__name {
+  position: absolute;
+  bottom: -9px;
+  left: 50%;
+  z-index: 2;
+  transform: translateX(-50%);
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  border: 1.5px solid var(--keep-outline);
+  background: var(--keep-hud);
+  color: var(--keep-hud-text);
+  font-family: var(--font-game);
+  font-size: 0.6rem;
+  white-space: nowrap;
+}
+.raid-special:active:not(:disabled) { transform: translateY(3px); }
+.raid-special:disabled { cursor: default; }
+.raid-special[data-state='charging'] canvas,
+.raid-special[data-state='gone'] canvas { filter: grayscale(0.7); opacity: 0.7; }
+.raid-special[data-state='used'] { opacity: 0.4; }
+.raid-special[data-state='used'] .raid-special__name { text-decoration: line-through; }
+.raid-special[data-state='ready'] { animation: skill-ready 1.8s var(--ease-in-out) infinite; }
+.raid-special.is-fresh { animation: raid-special-pop 380ms var(--ease-out), skill-ready 1.8s var(--ease-in-out) 380ms infinite; }
+@keyframes raid-special-pop { 50% { transform: scale(1.16); } }
+@media (prefers-reduced-motion: reduce) {
+  :root[data-motion='system'] .raid-special[data-state='ready'],
+  :root[data-motion='system'] .raid-special.is-fresh { animation: none; }
+}
+
+.raid-results__guards { text-align: center; font-size: var(--text-sm); color: var(--text-muted); }
+
+/* A guard post's guards, and training more. */
+.guard-box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+  padding: var(--space-3);
+  border-radius: 14px;
+  background: var(--surface-2);
+}
+.guard-box__title { font-family: var(--font-game); font-weight: 400; font-size: 1.05rem; }
+.guard-list { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.guard-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 10px 2px 4px;
+  border-radius: var(--radius-pill);
+  border: 1.5px solid var(--border);
+  background: var(--surface);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+}
+.guard-chip.is-training { border-style: dashed; opacity: 0.8; }
+.guard-chip__time { color: var(--text-faint); }
+.guard-train { display: flex; align-items: center; gap: var(--space-3); }
+.guard-train .btn { flex: none; min-height: 44px; }
+.guard-train__what { display: flex; flex-direction: column; min-width: 0; font-size: var(--text-sm); line-height: var(--leading-snug); }
+.guard-train__what b { font-weight: var(--weight-semibold); }
+
+/* The hero kept home. */
+.hero-card__home {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 3;
+  padding: 1px 8px;
+  border-radius: var(--radius-pill);
+  border: 2px solid var(--keep-outline);
+  background: var(--keep-btn-blue);
+  color: var(--game-white);
+  font-family: var(--font-game);
+  font-size: 0.75rem;
+}
+.hero-home {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-radius: 14px;
+  border: 2px dashed color-mix(in srgb, var(--keep-outline) 30%, transparent);
+  background: var(--surface-2);
+}
+.hero-home.is-home { border-style: solid; border-color: var(--keep-btn-blue); }
+.hero-home__icon { font-size: 22px; }
+.hero-home__text { flex: 1 1 180px; font-size: var(--text-sm); line-height: var(--leading-snug); }
+.hero-home .btn { flex: 1 1 100%; }
+.deck-card.is-home { opacity: 0.5; }
+
+/* Where the last raids came from, and what would have met them. */
+.raid-log__tip { display: block; margin-top: 4px; font-size: var(--text-xs); line-height: var(--leading-snug); color: var(--text-muted); }
+.keep-away__tip { font-size: var(--text-sm); line-height: var(--leading-snug); color: color-mix(in srgb, var(--keep-hud-text) 85%, transparent); }
+
+/* ==========================================================================
    Form fields on touch screens — keep this last in the file
    iPhone Safari zooms the whole page in on any field under 16px and leaves it
    zoomed when you're done, which is most of what made the app feel like a web
