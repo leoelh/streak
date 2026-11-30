@@ -10,26 +10,26 @@
  * (keep.js) through `finish`; nothing here decides gold.
  */
 
-import { el, clear, prefersReducedMotion, fireConfetti, toast } from './ui.js?v=60';
-import { COIN_SVG } from './gold.js?v=60';
-import { BALANCE } from './keep-balance.js?v=60';
-import { createBattle, towerStats, heroStats, heroLevelFor } from './keep-td.js?v=60';
-import { prepareLevelMap, MAP_W, MAP_H } from './keep-maps.js?v=60';
-import { drawCharacter, characterCanvas, readKeepPalette, rgba, worldSkin, ENEMY_ART } from './keep-art.js?v=60';
-import { biome } from './keep-campaign-art.js?v=60';
-import { drawTowerArt } from './keep-art-buildings.js?v=60';
-import { drawTree } from './keep-world.js?v=60';
+import { el, clear, prefersReducedMotion, fireConfetti, toast } from './ui.js?v=61';
+import { COIN_SVG } from './gold.js?v=61';
+import { BALANCE } from './keep-balance.js?v=61';
+import { createBattle, towerStats, heroStats, heroLevelFor } from './keep-td.js?v=61';
+import { prepareLevelMap, MAP_W, MAP_H } from './keep-maps.js?v=61';
+import { drawCharacter, characterCanvas, readKeepPalette, rgba, worldSkin, ENEMY_ART } from './keep-art.js?v=61';
+import { biome } from './keep-campaign-art.js?v=61';
+import { drawTowerArt } from './keep-art-buildings.js?v=61';
+import { drawTree } from './keep-world.js?v=61';
 import {
   beginFrame, bucketFor, clearSprites, blob, gameText,
   canvasScale, fitScale, releaseCanvases, graphics, setGraphics, lowerGraphicsForNow,
   stampMarker, canvasAlive, takeCanvas, giveBack,
-} from './keep-paint.js?v=60';
+} from './keep-paint.js?v=61';
 import {
   paintMapGround, drawRiverShimmer, drawCrackGlow, drawEntrance, bridgeSpots, drawBridge,
   drawProjectile, drawEffect, drawRange, drawHealth, drawStatus,
-} from './keep-campaign-art.js?v=60';
-import { keepSound } from './keep-sound.js?v=60';
-import { characterInfo } from './keep-data.js?v=60';
+} from './keep-campaign-art.js?v=61';
+import { keepSound } from './keep-sound.js?v=61';
+import { characterInfo } from './keep-data.js?v=61';
 
 const C = BALANCE.campaign;
 const TOWER_ART = { archer: ['archer', [1, 3, 5]], cannon: ['cannon', [1, 3, 5]], mage: ['magetower', [1, 2, 3]], barracks: ['barracks', [1, 2, 3]] };
@@ -270,14 +270,17 @@ export function openCampaign(opts) {
   /* --- the build / tower menu --- */
   let menuSpot = null;
   let rallyFor = null;
+  // The reach of the option under the finger (or focused) in the build menu: what a new tower, or the next level, would cover.
+  let menuPreview = null;
   function openMenu(i) {
     cancelTargeting();
     deselectHero();
     menuSpot = i;
     clear(menu);
     const tower = S.towers.get(i);
+    menuPreview = tower ? null : { range: towerStats('archer', 1).range };
     // `price` is what it costs (null for free); affordability is checked live.
-    const opt = (pos, icon, label, cost, action, { disabled = false, reason = '', tone = '', price = null } = {}) => {
+    const opt = (pos, icon, label, cost, action, { disabled = false, reason = '', tone = '', price = null, preview = null } = {}) => {
       const b = el('button', {
         class: `camp-menu__opt camp-menu__opt--${pos}${tone ? ` is-${tone}` : ''}`,
         type: 'button',
@@ -294,6 +297,12 @@ export function openCampaign(opts) {
       }, [el('span', { class: 'camp-menu__icon', 'aria-hidden': 'true', text: icon }),
         cost !== null ? el('span', { class: 'camp-menu__cost num', text: String(cost) }) : el('span', { class: 'camp-menu__cost', text: label })]);
       if (price !== null) b.dataset.price = String(price);
+      if (preview) {
+        const show = () => { menuPreview = preview; };
+        b.addEventListener('pointerenter', show);
+        b.addEventListener('pointerdown', show);
+        b.addEventListener('focus', show);
+      }
       menu.append(b);
       return b;
     };
@@ -303,19 +312,21 @@ export function openCampaign(opts) {
       kinds.forEach((kind, k) => {
         const st = towerStats(kind, 1);
         const allowed = battle.canBuild(kind);
+        const preview = { range: kind === 'barracks' ? C.towers.barracks.range : st.range };
         opt(where[k], TOWER_ICON[kind], st.name, st.cost, () => act(battle.build(i, kind)), allowed
-          ? { price: st.cost }
-          : { disabled: true, reason: `Iron challenge: ${C.towers[spec.iron].plural} only.` });
+          ? { price: st.cost, preview }
+          : { disabled: true, reason: `Iron challenge: ${C.towers[spec.iron].plural} only.`, preview });
       });
       menu.dataset.title = spec.iron ? `Build · ${C.towers[spec.iron].plural} only` : 'Build';
     } else {
       const st = towerStats(tower.kind, tower.level, tower.special);
       if (st.nextCost) {
-        opt('top', '⬆️', `Upgrade to level ${tower.level + 1}`, st.nextCost, () => act(battle.upgrade(i)), { price: st.nextCost, tone: 'up' });
+        const up = towerStats(tower.kind, tower.level + 1);
+        opt('top', '⬆️', `Upgrade to level ${tower.level + 1}`, st.nextCost, () => act(battle.upgrade(i)), { price: st.nextCost, tone: 'up', preview: tower.kind === 'barracks' ? null : { range: up.range } });
       } else if (st.specials.length) {
         // Level 3: the choice of two specials.
         st.specials.forEach((sp, k) => {
-          opt(k ? 'right' : 'left', SPECIAL_ICON[sp.key] ?? '⭐', `${sp.name}: ${sp.blurb}`, sp.cost, () => act(battle.upgrade(i, sp.key)), { price: sp.cost, tone: 'special' });
+          opt(k ? 'right' : 'left', SPECIAL_ICON[sp.key] ?? '⭐', `${sp.name}: ${sp.blurb}`, sp.cost, () => act(battle.upgrade(i, sp.key)), { price: sp.cost, tone: 'special', preview: sp.range ? { range: sp.range } : null });
         });
       } else {
         opt('top', SPECIAL_ICON[tower.special] ?? '⭐', `${st.name}: at its best`, null, () => {}, { disabled: true, reason: 'Already at its best.' });
@@ -335,6 +346,7 @@ export function openCampaign(opts) {
   }
   function closeMenu() {
     menuSpot = null;
+    menuPreview = null;
     menu.hidden = true;
   }
   function act(result) {
@@ -883,9 +895,13 @@ export function openCampaign(opts) {
       const tw = S.towers.get(menuSpot);
       const s = map.spots[menuSpot];
       if (tw) {
-        const st = towerStats(tw.kind, tw.level);
+        const st = towerStats(tw.kind, tw.level, tw.special);
         drawRange(c, P, s.x, s.y, tw.kind === 'barracks' ? C.towers.barracks.range : st.range, C.depth, P.white);
         if (tw.rally) drawRange(c, P, tw.rally.x, tw.rally.y, 14, C.depth, P.roofAlt);
+        if (menuPreview?.range && menuPreview.range !== st.range) drawRange(c, P, s.x, s.y, menuPreview.range, C.depth, P.btnGold);
+      } else if (menuPreview?.range) {
+        // a tower not built yet: the reach of the one under the finger
+        drawRange(c, P, s.x, s.y, menuPreview.range, C.depth, P.btnGold);
       }
     }
     if (rallyFor !== null) {

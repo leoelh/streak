@@ -8898,6 +8898,271 @@ button.keep-chip:active { transform: scale(0.94); }
 .keep-away__tip { font-size: var(--text-sm); line-height: var(--leading-snug); color: color-mix(in srgb, var(--keep-hud-text) 85%, transparent); }
 
 /* ==========================================================================
+   Kindlekeep build mode: a short bar of cards, a popover, a floating toolbar
+   The Build tab doesn't cover the map any more. Cards sit in one row along
+   the bottom; drag one up onto the map to place it. While something is
+   being placed, moved or selected, the bar and the tabs slide away and a
+   small toolbar (✕ and ✓) floats at the bottom instead.
+   ========================================================================== */
+
+.keep-build {
+  --card-w: 88px;
+  grid-row: 2;
+  grid-column: 1;
+  align-self: end;
+  justify-self: center;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: min(760px, calc(100% - 12px));
+  margin-bottom: 6px;
+  padding: 5px 5px 6px;
+  border-radius: 22px;
+  background: color-mix(in srgb, var(--keep-hud) 90%, transparent);
+  border: 2px solid color-mix(in srgb, var(--keep-hud-text) 14%, transparent);
+  box-shadow: 0 6px 0 color-mix(in srgb, var(--keep-outline) 45%, transparent), 0 14px 30px color-mix(in srgb, var(--keep-outline) 35%, transparent);
+  animation: sheet-in 240ms var(--ease-out);
+  transition: transform 240ms var(--ease-out), opacity 200ms var(--ease-out);
+}
+.keep[data-chrome='edit'] .keep-build,
+.keep[data-chrome='select'] .keep-build,
+.keep[data-sheet] .keep-build {
+  transform: translateY(calc(100% + 110px));
+  opacity: 0;
+  pointer-events: none;
+}
+.keep-tabs { transition: transform 240ms var(--ease-out), opacity 200ms var(--ease-out); }
+.keep[data-chrome='edit'] .keep-tabs,
+.keep[data-chrome='select'] .keep-tabs {
+  transform: translateY(calc(100% + 40px));
+  opacity: 0;
+  pointer-events: none;
+}
+
+.keep-build__top { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.keep-build__cats {
+  display: flex;
+  flex: 1;
+  gap: 3px;
+  min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+.keep-build__cats::-webkit-scrollbar, .keep-build__row::-webkit-scrollbar { display: none; }
+.keep-build__cat,
+.keep-build__tool {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 4px;
+  min-height: 34px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: color-mix(in srgb, var(--keep-hud-text) 80%, transparent);
+  font-family: var(--font-game);
+  font-size: 0.82rem;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+}
+.keep-build__cat-icon { font-size: 15px; }
+.keep-build__cat[aria-selected='true'],
+.keep-build__tool[aria-pressed='true'] {
+  color: var(--keep-outline);
+  background: linear-gradient(180deg, var(--keep-btn-gold), color-mix(in srgb, var(--keep-btn-gold) 70%, var(--keep-btn-gold-dark)));
+  box-shadow: 0 2px 0 var(--keep-btn-gold-dark);
+}
+.keep-build__tools { display: flex; gap: 3px; flex: 0 0 auto; }
+.keep-build__tool { border: 1.5px solid color-mix(in srgb, var(--keep-hud-text) 22%, transparent); }
+.keep-build__cat:focus-visible, .keep-build__tool:focus-visible, .build-card__btn:focus-visible { outline: 3px solid var(--focus); outline-offset: 1px; }
+
+.keep-build__row {
+  display: flex;
+  gap: 6px;
+  margin: 0;
+  padding: 2px 1px 3px;
+  list-style: none;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x proximity;
+  scrollbar-width: none;
+}
+.build-card { flex: 0 0 auto; scroll-snap-align: start; }
+.build-card__btn {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  width: var(--card-w);
+  height: 100px;
+  padding: 4px 4px 5px;
+  border: 2px solid color-mix(in srgb, var(--keep-outline) 35%, transparent);
+  border-radius: 15px;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--surface) 92%, var(--game-white)), var(--surface));
+  box-shadow: 0 3px 0 color-mix(in srgb, var(--keep-outline) 40%, transparent);
+  color: var(--text);
+  cursor: grab;
+  /* sideways scrolls the row; up starts a drag onto the map */
+  touch-action: pan-x;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  transition: transform 110ms var(--ease-out);
+}
+.build-card__btn:active { transform: translateY(2px) scale(0.97); }
+.build-card__art { display: grid; place-items: center; height: 42px; }
+.build-card__art canvas { width: 46px; height: 46px; margin-top: -4px; }
+.build-card__name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  font-family: var(--font-game);
+  font-size: 0.76rem;
+  line-height: 1.05;
+  text-align: center;
+}
+.build-card__price { display: inline-flex; align-items: center; gap: 2px; margin-top: auto; font-size: 0.78rem; font-weight: var(--weight-semibold); }
+.build-card__price .keep-res__coin { width: 14px; height: 14px; }
+.build-card__price.is-locked { color: var(--text-muted); font-size: 0.72rem; }
+.build-card__count { position: absolute; top: 3px; right: 6px; font-size: 0.66rem; color: var(--text-muted); }
+.build-card.is-blocked .build-card__art { filter: grayscale(0.55); opacity: 0.75; }
+.build-card.is-locked .build-card__btn { background: color-mix(in srgb, var(--surface) 70%, var(--keep-hud)); }
+.build-card.is-locked .build-card__art { filter: grayscale(1) brightness(0.8); opacity: 0.55; }
+
+/* A card's details, just above the bar. */
+.keep-pop {
+  max-height: calc(100% - var(--keep-build-h, 150px) - 120px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  grid-row: 2;
+  grid-column: 1;
+  align-self: end;
+  justify-self: center;
+  z-index: 4;
+  width: min(400px, calc(100% - 20px));
+  margin-bottom: calc(var(--keep-build-h, 150px) + 12px);
+  padding: var(--space-3) var(--space-4) var(--space-4);
+  border-radius: 20px;
+  background: var(--surface);
+  border: 2px solid color-mix(in srgb, var(--keep-outline) 30%, transparent);
+  box-shadow: 0 6px 0 color-mix(in srgb, var(--keep-outline) 35%, transparent), 0 18px 40px color-mix(in srgb, var(--keep-outline) 40%, transparent);
+  animation: keep-pop-in 200ms var(--ease-out);
+}
+@keyframes keep-pop-in { from { transform: translateY(10px) scale(0.97); opacity: 0; } }
+.keep-pop__head { display: flex; align-items: center; gap: var(--space-2); }
+.keep-pop__art canvas { width: 44px; height: 44px; }
+.keep-pop__title { flex: 1; margin: 0; font-family: var(--font-game); font-weight: 400; font-size: 1.25rem; }
+.keep-pop__title:focus { outline: none; }
+.keep-pop__blurb { margin: var(--space-1) 0 var(--space-2); font-size: var(--text-sm); line-height: var(--leading-snug); color: var(--text-muted); }
+.keep-pop__facts { display: grid; grid-template-columns: 1fr 1fr; gap: 0 var(--space-3); margin: 0 0 var(--space-3); font-size: var(--text-xs); }
+.keep-pop__facts div { display: flex; justify-content: space-between; gap: var(--space-2); padding: 3px 0; border-bottom: 1px dashed color-mix(in srgb, var(--keep-outline) 18%, transparent); }
+.keep-pop__facts dt { color: var(--text-muted); }
+.keep-pop__facts dd { margin: 0; display: inline-flex; align-items: center; font-weight: var(--weight-semibold); text-align: right; }
+.keep-pop__facts .keep-res__coin { width: 14px; height: 14px; }
+.keep-pop__actions { display: flex; align-items: center; gap: var(--space-3); }
+.keep-pop__tip { font-size: var(--text-xs); }
+
+/* Placing, moving or selecting: what, how much, ✕ and ✓. */
+.keep-tool {
+  position: absolute;
+  left: max(10px, var(--safe-left));
+  right: max(10px, var(--safe-right));
+  bottom: calc(var(--safe-bottom) + 14px);
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 540px;
+  margin-inline: auto;
+  padding: 8px 8px 8px 14px;
+  border-radius: 20px;
+  background: var(--surface);
+  border: 2px solid color-mix(in srgb, var(--keep-outline) 30%, transparent);
+  box-shadow: 0 6px 0 color-mix(in srgb, var(--keep-outline) 35%, transparent), 0 14px 30px color-mix(in srgb, var(--keep-outline) 40%, transparent);
+  animation: sheet-in 220ms var(--ease-out);
+}
+.keep-tool__text { display: flex; flex: 1; flex-direction: column; min-width: 0; line-height: 1.22; }
+.keep-tool__text b { font-family: var(--font-game); font-weight: 400; font-size: 1.05rem; letter-spacing: 0.01em; }
+.keep-tool__cost { display: inline-flex; align-items: center; gap: 3px; font-size: var(--text-sm); font-weight: var(--weight-semibold); }
+.keep-tool__cost .keep-res__coin { width: 15px; height: 15px; }
+.keep-tool__cost.is-bad { color: var(--negative); }
+.keep-tool__hint { font-size: var(--text-xs); color: var(--text-muted); }
+.keep-tool__hint.is-bad { color: var(--negative); }
+.keep-tool__btn {
+  --game-face: var(--surface-2);
+  --game-edge: color-mix(in srgb, var(--keep-outline) 40%, transparent);
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border: 2px solid var(--keep-outline);
+  border-radius: 16px;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--game-face) 80%, var(--game-white)), var(--game-face));
+  box-shadow: 0 4px 0 var(--game-edge);
+  color: var(--game-white);
+  font-family: var(--font-game);
+  font-size: 1.5rem;
+  line-height: 1;
+  text-shadow: 0 2px 0 color-mix(in srgb, var(--game-edge) 85%, var(--keep-outline));
+  cursor: pointer;
+  transition: transform 90ms var(--ease-out), box-shadow 90ms var(--ease-out);
+}
+.keep-tool__btn:active:not(:disabled) { transform: translateY(4px); box-shadow: 0 0 0 var(--game-edge); }
+.keep-tool__btn:disabled { filter: grayscale(0.9) brightness(0.9); opacity: 0.6; cursor: not-allowed; }
+.keep-tool__btn:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.keep-tool__btn--yes { --game-face: var(--keep-btn-green); --game-edge: var(--keep-btn-green-dark); }
+.keep-tool__btn--no { --game-face: var(--keep-btn-red); --game-edge: var(--keep-btn-red-dark); }
+.keep-tool__btn--plain { color: var(--text); text-shadow: none; font-size: 1.2rem; }
+.keep-tool__up { flex: 0 0 auto; }
+@media (max-width: 420px) {
+  .keep-tool { gap: 6px; padding-left: 12px; }
+  .keep-tool__btn { width: 48px; height: 48px; }
+  .keep-tool .keep-tool__up { padding: 0 10px; font-size: 0.85rem; }
+  .keep-build__tool span:last-child { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .keep-build__tool { padding: 0 9px; font-size: 1rem; }
+}
+.keep-move-btn { margin-top: var(--space-1); }
+
+@media (prefers-reduced-motion: reduce) {
+  :root[data-motion='system'] .keep-build,
+  :root[data-motion='system'] .keep-pop,
+  :root[data-motion='system'] .keep-tool { animation: none; transition: none; }
+  :root[data-motion='system'] .keep-tabs { transition: none; }
+}
+
+/* A hero's reach on its card: a ring sized by its range, melee/short/long, what it goes for. */
+.hero-card__reach {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-semibold);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+.hero-card__reach-ring {
+  position: relative;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  border: 1.5px dashed color-mix(in srgb, var(--keep-btn-gold-dark) 80%, var(--text));
+}
+.hero-card__reach-ring::after {
+  content: '';
+  position: absolute;
+  inset: calc(50% - (1 - var(--reach)) * 4px - 1.5px);
+  border-radius: 50%;
+  background: var(--keep-btn-gold-dark);
+}
+.hero-card__reach-sep { opacity: 0.6; }
+
+/* ==========================================================================
    Form fields on touch screens — keep this last in the file
    iPhone Safari zooms the whole page in on any field under 16px and leaves it
    zoomed when you're done, which is most of what made the app feel like a web

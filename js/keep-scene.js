@@ -9,28 +9,43 @@
  *   one finger: pan, with a little momentum when you let go
  *   two fingers: pinch to zoom around the middle of the pinch
  *   tap: select a building (or nothing)
- *   drag a selected building, or the one being placed: move it, tile by tile,
- *   with its footprint green where it fits and red where it doesn't
+ *   drag a selected building: it lifts off as a ghost and follows the finger,
+ *   tile by tile, green where it fits and red where it doesn't, until the
+ *   page confirms or cancels the move
  *   wheel / trackpad: zoom around the pointer; arrows pan, + and − zoom
+ *
+ * An "edit" is one or more ghosts on the plot: new buildings being placed
+ * (one, or copies tapped down one after another, or a line of walls drawn
+ * with a finger), or buildings being moved (one, or a whole selection, which
+ * keeps its shape). Every ghost is checked against the buildings and the
+ * other ghosts, and the page confirms only when all of them fit. Dragging a
+ * ghost near the edge of the screen scrolls the map that way.
+ *
+ * Select mode (or a long press on empty ground) draws a box to select
+ * buildings, and taps add or remove them.
  */
 
-import { TILE, TILT, readKeepPalette } from './keep-art.js?v=60';
+import { TILE, TILT, readKeepPalette } from './keep-art.js?v=61';
 import {
   drawBuilding, drawBuildingOverlay, drawRubble, footprint, heightOf, lightsOf, smokeOf,
-} from './keep-art-buildings.js?v=60';
+} from './keep-art-buildings.js?v=61';
 import {
   WORLD_PX, drawGround, drawWater, treesInView, drawTree, villagers, drawCritters, drawSmoke, drawFireflies,
   drawFog, daylight, drawDaylight, drawGlows, drawHaze,
-} from './keep-world.js?v=60';
-import { beginFrame, bucketFor, clearSprites, canvasScale, fitScale, graphics } from './keep-paint.js?v=60';
-import { villageClock } from './keep-life.js?v=60';
+} from './keep-world.js?v=61';
+import { beginFrame, bucketFor, clearSprites, canvasScale, fitScale, graphics, rgba, rrect } from './keep-paint.js?v=61';
+import { villageClock } from './keep-life.js?v=61';
+import { rangeOf, drawRange } from './keep-ranges.js?v=61';
 import {
   GRID, HIDDEN_FROM_SCOUTS, levelNow, isBuilding, buildProgress, secondsLeft, formatDuration, mineStock,
-} from './keep-data.js?v=60';
+} from './keep-data.js?v=61';
 
 const PLOT_W = GRID * TILE;
 const PLOT_D = GRID * TILE * TILT;
 const TAP_SLOP = 8;
+const EDGE = 46;            // px from the screen's edge where a drag scrolls the map
+const EDGE_SPEED = 520;     // px a second at the very edge
+const LONG_PRESS = 480;     // ms
 
 export function createBaseScene(canvas, hooks = {}) {
   const ctx = canvas.getContext('2d');
@@ -49,7 +64,12 @@ export function createBaseScene(canvas, hooks = {}) {
     battle: null,         // attack mode: { stateOf(id) -> { destroyed, flash, revealed } }
   };
   let selectedId = null;
-  let ghost = null;          // { type, x, y, valid, id? } — a building being placed or moved
+  // { kind: 'place' | 'move', type, multi, paint, items: [{ id, type, x, y, valid, fromX, fromY }] }
+  let edit = null;
+  let selection = new Set();
+  let selectMode = false;
+  let rangesAll = false;
+  let box = null;            // a selection box being drawn, in screen pixels
   const cam = { s: 1, ox: 0, oy: 0, min: 0.5, max: 3, fitted: false, vx: 0, vy: 0, glide: null };
   let css = { w: 1, h: 1, dpr: 1 };
   let raf = 0;
@@ -78,17 +98,55 @@ export function createBaseScene(canvas, hooks = {}) {
     return !(data.mode !== 'own' && HIDDEN_FROM_SCOUTS.has(b.type));
   }
 
-  /** Same rule as the server's game__fits. */
-  function fits(type, x, y, ignoreId = null) {
+  /**
+   * Same rule as the server's game__fits: inside the plot, on land that's
+   * open (hooks.landOk), clear of every building but the ones in `ignore`
+   * (a Set of ids, or one id), and clear of the other ghosts in `others`.
+   */
+  function fits(type, x, y, ignore = null, others = null, self = null) {
     const d = def(type);
     if (!d) return false;
     if (x < 0 || y < 0 || x + d.width > GRID || y + d.height > GRID) return false;
-    return !data.buildings.some((b) => {
-      if (b.id === ignoreId) return false;
+    if (hooks.landOk && !hooks.landOk(x, y, d.width, d.height)) return false;
+    const skip = ignore instanceof Set ? ignore : null;
+    const clash = (o, ox, oy) => x < ox + o.width && ox < x + d.width && y < oy + o.height && oy < y + d.height;
+    for (const b of data.buildings) {
+      if (skip ? skip.has(b.id) : b.id === ignore) continue;
       const o = def(b.type);
-      return x < b.x + o.width && b.x < x + d.width && y < b.y + o.height && b.y < y + d.height;
-    });
+      if (o && clash(o, b.x, b.y)) return false;
+    }
+    if (others) {
+      for (const it of others) {
+        if (it === self) continue;
+        const o = def(it.type);
+        if (o && clash(o, it.x, it.y)) return false;
+      }
+    }
+    return true;
   }
+
+  /** Every ghost checked against the buildings and the other ghosts. */
+  function validate() {
+    if (!edit) return;
+    const moving = new Set();
+    for (const it of edit.items) if (it.id) moving.add(it.id);
+    for (const it of edit.items) it.valid = fits(it.type, it.x, it.y, moving, edit.items, it);
+  }
+
+  /** The ghost under a world point (a little slop round its footprint, and up its height). */
+  function itemAt(w) {
+    if (!edit) return null;
+    for (let i = edit.items.length - 1; i >= 0; i -= 1) {
+      const it = edit.items[i];
+      const d = def(it.type);
+      const f = footprint(it, d);
+      const tall = Math.min(60, heightOf(it.type, 1));
+      if (w.x >= f.x - 6 && w.x <= f.x + f.w + 6 && w.y >= f.y - tall && w.y <= f.y + f.d + 6) return it;
+    }
+    return null;
+  }
+
+  const moved = (id) => Boolean(edit && edit.kind === 'move' && edit.items.some((it) => it.id === id));
 
   /**
    * The building under a world point. A building's own tiles win first —
@@ -97,7 +155,7 @@ export function createBaseScene(canvas, hooks = {}) {
    * nobody's tiles falls back to the drawn shapes (a roof, a tower top).
    */
   function hit(w) {
-    const order = drawOrder().reverse().filter((b) => visible(b) && b.id !== ghost?.id);
+    const order = drawOrder().reverse().filter((b) => visible(b) && !moved(b.id));
     for (const b of order) {
       const f = footprint(b, def(b.type));
       if (w.x >= f.x && w.x <= f.x + f.w && w.y >= f.y && w.y <= f.y + f.d) return b;
@@ -234,7 +292,7 @@ export function createBaseScene(canvas, hooks = {}) {
     lastFrame = now;
     hooks.beforeDraw?.(now);
     // With reduced motion the world holds still, so an idle frame can be skipped.
-    const idle = still() && now - lastInput > 2500 && !cam.vx && !cam.vy && !cam.glide && !hooks.busy?.();
+    const idle = still() && now - lastInput > 2500 && !cam.vx && !cam.vy && !cam.glide && !gesture && !hooks.busy?.();
     frameSkip = idle ? !frameSkip : false;
     if (frameSkip) return;
 
@@ -257,6 +315,7 @@ export function createBaseScene(canvas, hooks = {}) {
       if (Math.hypot(cam.vx, cam.vy) < 0.02) cam.vx = cam.vy = 0;
       clampCam();
     }
+    edgeScroll(dt);
     draw(now / 1000);
   }
 
@@ -284,13 +343,16 @@ export function createBaseScene(canvas, hooks = {}) {
     const light = battle ? { tint: null, lights: 0 } : daylight(new Date(), hourOverride ?? hourNow);
     const dark = P.grass[1] < 150;
 
-    drawGround(c, P, v, bucket, { grid: Boolean(ghost) });
+    drawGround(c, P, v, bucket, { grid: Boolean(edit) || selectMode });
     drawWater(c, P, v, tt, bucket);
     life?.drawGround(c, P, tt, v);
+    hooks.groundDraw?.(c, { t, cam, view: v, P });
+    if (!battle) drawMarks(c, v, t);
 
     const walls = new Set(data.buildings
-      .filter((b) => b.type === 'wall' && b.id !== ghost?.id && !(battle && battle.stateOf(b.id)?.destroyed))
+      .filter((b) => b.type === 'wall' && !moved(b.id) && !(battle && battle.stateOf(b.id)?.destroyed))
       .map((b) => `${b.x},${b.y}`));
+    if (edit) for (const it of edit.items) if (it.type === 'wall') walls.add(`${it.x},${it.y}`);
     const options = (b) => {
       const level = levelNow(b, now);
       let building = null;
@@ -317,7 +379,7 @@ export function createBaseScene(canvas, hooks = {}) {
     const smokePoints = [];
     for (const b of data.buildings) {
       const d = def(b.type);
-      if (!d || !visible(b) || b.id === ghost?.id) continue;
+      if (!d || !visible(b) || moved(b.id)) continue;
       const f = footprint(b, d);
       if (f.x > v.right + 40 || f.x + f.w < v.left - 40 || f.y - 170 > v.bottom || f.y + f.d < v.top - 20) continue;
       if (battle) {
@@ -363,10 +425,15 @@ export function createBaseScene(canvas, hooks = {}) {
     items.sort((a, b) => a.y - b.y);
     for (const it of items) it.draw(c);
 
-    if (ghost) {
-      const g = { ...data.buildings.find((b) => b.id === ghost.id), type: ghost.type, x: ghost.x, y: ghost.y };
-      const o = ghost.id ? options(data.buildings.find((b) => b.id === ghost.id)) : { t: tt, level: 1, walls, scale: cam.s, dpr: css.dpr };
-      drawBuilding(c, g, def(ghost.type), P, { ...o, selected: false, ghost: { valid: ghost.valid }, lift: 6 });
+    if (edit) {
+      // ghosts, back to front, lifted a little off the ground
+      const list = edit.items.slice().sort((a, b) => (a.y + def(a.type).height) - (b.y + def(b.type).height) || a.x - b.x);
+      for (const it of list) {
+        const real = it.id ? data.buildings.find((b) => b.id === it.id) : null;
+        const g = { ...(real ?? {}), type: it.type, x: it.x, y: it.y };
+        const o = real ? options(real) : { t: tt, level: 1, walls, scale: cam.s, dpr: css.dpr };
+        drawBuilding(c, g, def(it.type), P, { ...o, walls, selected: false, ghost: { valid: it.valid }, lift: 6 });
+      }
     }
 
     life?.drawAir(c, P, tt);
@@ -390,7 +457,7 @@ export function createBaseScene(canvas, hooks = {}) {
 
     if (!battle) {
       for (const b of data.buildings) {
-        if (!def(b.type) || !visible(b) || b.id === ghost?.id) continue;
+        if (!def(b.type) || !visible(b) || moved(b.id)) continue;
         drawBuildingOverlay(c, b, def(b.type), P, options(b));
       }
     }
@@ -405,8 +472,76 @@ export function createBaseScene(canvas, hooks = {}) {
     c.save();
     c.setTransform(css.dpr, 0, 0, css.dpr, 0, 0);
     drawHaze(c, P, css.w, css.h);
+    if (box) drawBox(c, P);
     c.restore();
     hooks.afterDraw?.(c, { t, cam, view: v, P });
+  }
+
+  /**
+   * On the ground, under everything that stands: every range (Show all
+   * ranges) or the selected building's, the ranges of defences being placed
+   * or moved (they follow the finger), and a glowing ring round each
+   * selected building.
+   */
+  function drawMarks(c, v, t) {
+    const k = 1 / cam.s;
+    const now = Date.now();
+    const seen = (b, f, r) => f.x + f.w / 2 + r > v.left && f.x + f.w / 2 - r < v.right && f.y + f.d / 2 + r * TILT > v.top && f.y + f.d / 2 - r * TILT < v.bottom;
+    for (const b of data.buildings) {
+      const d = def(b.type);
+      if (!d || !visible(b) || moved(b.id)) continue;
+      const strong = b.id === selectedId || selection.has(b.id);
+      if (!rangesAll && !strong) continue;
+      if (selection.size > 1 && !rangesAll) continue;   // a whole selection: rings only, not a pile of ranges
+      const spec = rangeOf(b.type, data.mode === 'attack' ? b.level : levelNow(b, now), Math.max(d.width, d.height) / 2);
+      if (!spec) continue;
+      const f = footprint(b, d);
+      const reach = (spec.outer || spec.r) * TILE;
+      if (!seen(b, f, reach)) continue;
+      drawRange(c, P, f.x + f.w / 2, f.y + f.d / 2, spec, { strong, t, k });
+    }
+    if (edit) {
+      for (const it of edit.items) {
+        const real = it.id ? data.buildings.find((b) => b.id === it.id) : null;
+        const d = def(it.type);
+        const spec = rangeOf(it.type, real ? levelNow(real, now) : 1, Math.max(d.width, d.height) / 2);
+        if (!spec || (edit.items.length > 6 && !rangesAll)) continue;
+        const f = footprint(it, d);
+        drawRange(c, P, f.x + f.w / 2, f.y + f.d / 2, spec, { strong: true, t, k, alpha: it.valid ? 1 : 0.55 });
+      }
+    }
+    if (selection.size) {
+      const pulse = 0.75 + Math.sin(t * 4) * 0.25;
+      for (const b of data.buildings) {
+        if (!selection.has(b.id) || moved(b.id)) continue;
+        const f = footprint(b, def(b.type));
+        c.beginPath();
+        rrect(c, f.x - 3, f.y - 3, f.w + 6, f.d + 6, 7);
+        c.fillStyle = rgba(P.btnGold, 0.22 * pulse);
+        c.fill();
+        c.lineWidth = 5 * k;
+        c.strokeStyle = rgba(P.btnGold, 0.35 * pulse);
+        c.stroke();
+        c.lineWidth = 2.2 * k;
+        c.strokeStyle = rgba(P.btnGold, 0.95);
+        c.stroke();
+      }
+    }
+  }
+
+  /** The selection box, in screen pixels (dpr transform). */
+  function drawBox(c, P) {
+    const x = Math.min(box.x0, box.x1);
+    const y = Math.min(box.y0, box.y1);
+    const w = Math.abs(box.x1 - box.x0);
+    const h = Math.abs(box.y1 - box.y0);
+    c.fillStyle = rgba(P.btnGold, 0.16);
+    c.fillRect(x, y, w, h);
+    c.setLineDash([7, 5]);
+    c.lineWidth = 2;
+    c.strokeStyle = rgba(P.btnGold, 0.95);
+    c.strokeRect(x + 0.5, y + 0.5, w, h);
+    c.setLineDash([]);
   }
 
   function start() {
@@ -441,18 +576,126 @@ export function createBaseScene(canvas, hooks = {}) {
   /* --- input --- */
 
   const pointers = new Map();
-  let gesture = null;   // { kind: 'pan'|'move'|'ghost'|'pinch', ... }
+  // { kind: 'pan' | 'pinch' | 'items' | 'paint' | 'box' | 'pending-move' | 'pending-group' | 'toggle' | 'external', ... }
+  let gesture = null;
   let history = [];
+  let pressTimer = 0;
 
   const local = (e) => {
     const r = canvas.getBoundingClientRect();
     const k = r.width / css.w || 1;
     return { x: (e.clientX - r.left) / k, y: (e.clientY - r.top) / k };
   };
+  const fromClient = (clientX, clientY) => local({ clientX, clientY });
+  const tileAt = (w) => ({ x: Math.floor(w.x / TILE), y: Math.floor(w.y / (TILE * TILT)) });
+  const changed = () => hooks.onEdit?.(edit);
+  const own = () => data.mode === 'own' && !hooks.locked?.();
 
-  function tileFor(w, grab) {
-    return { x: Math.round(w.x / TILE - grab.x), y: Math.round(w.y / (TILE * TILT) - grab.y) };
+  /** A new ghost of `type` whose footprint is centred on tile (tx, ty). */
+  function newItem(type, tx, ty) {
+    const d = def(type);
+    const x = Math.max(0, Math.min(GRID - d.width, Math.round(tx - (d.width - 1) / 2)));
+    const y = Math.max(0, Math.min(GRID - d.height, Math.round(ty - (d.height - 1) / 2)));
+    return { id: null, type, x, y, valid: false, fromX: x, fromY: y };
   }
+
+  /** Starts dragging some ghosts: each keeps its offset from the finger. */
+  function grabItems(list, p, kind = 'items', lift = null) {
+    const w = toWorld(p.x, p.y);
+    const anchor = list[0];
+    const d = def(anchor.type);
+    const grab = lift
+      ? { x: d.width / 2, y: d.height / 2 + lift }
+      : { x: w.x / TILE - anchor.x, y: w.y / (TILE * TILT) - anchor.y };
+    return { kind, items: list, anchor, grab, start: { ...p, time: performance.now() }, last: p, moved: false };
+  }
+
+  /** Moves the dragged ghosts so the anchor sits under the finger, all inside the plot. */
+  function dragItems(g, p) {
+    const w = toWorld(p.x, p.y);
+    let dx = Math.round(w.x / TILE - g.grab.x) - g.anchor.x;
+    let dy = Math.round(w.y / (TILE * TILT) - g.grab.y) - g.anchor.y;
+    for (const it of g.items) {
+      const d = def(it.type);
+      dx = Math.max(dx, -it.x);
+      dy = Math.max(dy, -it.y);
+      dx = Math.min(dx, GRID - d.width - it.x);
+      dy = Math.min(dy, GRID - d.height - it.y);
+    }
+    if (!dx && !dy) return;
+    for (const it of g.items) { it.x += dx; it.y += dy; }
+    validate();
+    changed();
+  }
+
+  /** A line of walls drawn with a finger: every tile it passes gets one. */
+  function paintTo(g, p) {
+    const t = tileAt(toWorld(p.x, p.y));
+    const max = hooks.maxItems?.(edit.type) ?? Infinity;
+    let { x, y } = g.tile;
+    let added = false;
+    while ((x !== t.x || y !== t.y) && edit.items.length < max) {
+      // one step at a time along the longer way, so the line never skips a tile
+      if (Math.abs(t.x - x) >= Math.abs(t.y - y)) x += Math.sign(t.x - x); else y += Math.sign(t.y - y);
+      if (x < 0 || y < 0 || x >= GRID || y >= GRID) break;
+      if (edit.items.some((it) => it.x === x && it.y === y)) continue;
+      const it = { id: null, type: edit.type, x, y, valid: false, fromX: x, fromY: y };
+      if (!fits(edit.type, x, y, null, edit.items, it)) continue;   // round what's already there
+      edit.items.push(it);
+      added = true;
+    }
+    g.tile = t;
+    if (added) { validate(); changed(); }
+  }
+
+  function boxIds() {
+    const x0 = Math.min(box.x0, box.x1); const x1 = Math.max(box.x0, box.x1);
+    const y0 = Math.min(box.y0, box.y1); const y1 = Math.max(box.y0, box.y1);
+    const ids = [];
+    for (const b of data.buildings) {
+      const d = def(b.type);
+      if (!d || !visible(b)) continue;
+      const f = footprint(b, d);
+      const sx = cam.ox + (f.x + f.w / 2) * cam.s;
+      const sy = cam.oy + (f.y + f.d / 2) * cam.s;
+      if (sx >= x0 && sx <= x1 && sy >= y0 && sy <= y1) ids.push(b.id);
+    }
+    return ids;
+  }
+
+  /** A drag that moves things, applied at a screen point (also after the map scrolled under it). */
+  function applyDrag(g, p) {
+    g.last = p;
+    if (g.kind === 'items' || g.kind === 'external') dragItems(g, p);
+    else if (g.kind === 'paint') paintTo(g, p);
+    else if (g.kind === 'box') { box.x1 = p.x; box.y1 = p.y; }
+  }
+
+  /**
+   * Near the screen's edge, a drag scrolls the map that way, faster the
+   * closer it gets, and whatever is being dragged stays under the finger.
+   */
+  function edgeScroll(dt) {
+    const g = gesture;
+    if (!g || !g.last || !['items', 'paint', 'box', 'external'].includes(g.kind)) return;
+    const p = g.last;
+    const bottom = css.h - (hooks.editInset?.() ?? 0);
+    const push = (d) => (d < EDGE ? (1 - Math.max(0, d) / EDGE) : 0);
+    const vx = push(p.x) - push(css.w - p.x);
+    const vy = push(p.y - (hooks.topInset?.() ?? 0)) - push(bottom - p.y);
+    if (!vx && !vy) return;
+    const ox = cam.ox;
+    const oy = cam.oy;
+    cam.ox += vx * EDGE_SPEED * dt;
+    cam.oy += vy * EDGE_SPEED * dt;
+    clampCam();
+    if (cam.ox === ox && cam.oy === oy) return;
+    if (g.kind === 'box') { box.x0 += cam.ox - ox; box.y0 += cam.oy - oy; }
+    lastInput = performance.now();
+    applyDrag(g, p);
+  }
+
+  function cancelPress() { clearTimeout(pressTimer); pressTimer = 0; }
 
   canvas.addEventListener('pointerdown', (e) => {
     e.preventDefault();
@@ -463,10 +706,13 @@ export function createBaseScene(canvas, hooks = {}) {
     const p = { ...local(e), type: e.pointerType };
     pointers.set(e.pointerId, p);
 
+    // Two fingers: always the map, never the building under them.
     if (pointers.size === 2) {
+      cancelPress();
       const [a, b] = [...pointers.values()];
       const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-      gesture = { kind: 'pinch', d0: Math.hypot(a.x - b.x, a.y - b.y) || 1, s0: cam.s, world: toWorld(mid.x, mid.y), restore: gesture };
+      if (gesture?.kind === 'box') box = null;
+      gesture = { kind: 'pinch', d0: Math.hypot(a.x - b.x, a.y - b.y) || 1, s0: cam.s, world: toWorld(mid.x, mid.y), mid0: mid, ox: cam.ox, oy: cam.oy };
       return;
     }
     if (pointers.size > 2) return;
@@ -475,24 +721,44 @@ export function createBaseScene(canvas, hooks = {}) {
     const start = { ...p, time: performance.now() };
     history = [{ ...p, time: start.time }];
 
-    if (ghost && !ghost.id) {
-      const d = def(ghost.type);
-      const inside = w.x >= ghost.x * TILE - 8 && w.x <= (ghost.x + d.width) * TILE + 8
-        && w.y >= ghost.y * TILE * TILT - 40 && w.y <= (ghost.y + d.height) * TILE * TILT + 8;
-      if (inside) {
-        gesture = { kind: 'ghost', start, grab: { x: w.x / TILE - ghost.x, y: w.y / (TILE * TILT) - ghost.y }, moved: false };
+    if (edit) {
+      const it = itemAt(w);
+      if (it) {
+        // From a wall that stands clear, a drag draws a line; one on a taken spot is dragged clear first.
+        if (edit.paint && it.valid) { gesture = { kind: 'paint', tile: { x: it.x, y: it.y }, start, last: p, moved: false, on: it }; return; }
+        const list = edit.kind === 'move' ? edit.items : [it];
+        gesture = { ...grabItems([it, ...list.filter((x) => x !== it)], p), start, on: it };
         return;
       }
+      gesture = { kind: 'pan', start, ox: cam.ox, oy: cam.oy, moved: false };
+      return;
     }
-    const target = hit(w);
-    if (data.mode === 'own' && target && target.id === selectedId && !hooks.locked?.()) {
-      gesture = {
-        kind: 'pending-move', start, target,
-        grab: { x: w.x / TILE - target.x, y: w.y / (TILE * TILT) - target.y }, moved: false,
-      };
+
+    const target = data.mode === 'attack' ? null : hit(w);
+    if (selectMode && own()) {
+      if (target && selection.has(target.id)) gesture = { kind: 'pending-group', start, target, moved: false };
+      else if (target) gesture = { kind: 'toggle', start, target, ox: cam.ox, oy: cam.oy, moved: false };
+      else { box = { x0: p.x, y0: p.y, x1: p.x, y1: p.y }; gesture = { kind: 'box', start, last: p, moved: false }; }
+      return;
+    }
+    if (own() && target && target.id === selectedId) {
+      gesture = { kind: 'pending-move', start, target, moved: false };
       return;
     }
     gesture = { kind: 'pan', start, ox: cam.ox, oy: cam.oy, moved: false };
+    // A long press: select mode, starting with what's under the finger.
+    if (own() && hooks.canSelect?.()) {
+      const g = gesture;
+      cancelPress();
+      pressTimer = setTimeout(() => {
+        pressTimer = 0;
+        if (gesture !== g || g.moved || pointers.size !== 1) return;
+        hooks.onLongPress?.(target);
+        if (!selectMode) return;
+        if (target) gesture = { kind: 'pending-group', start, target, moved: false, fromPress: true };
+        else { box = { x0: start.x, y0: start.y, x1: start.x, y1: start.y }; gesture = { kind: 'box', start, last: start, moved: false }; }
+      }, LONG_PRESS);
+    }
   });
 
   canvas.addEventListener('pointermove', (e) => {
@@ -517,9 +783,11 @@ export function createBaseScene(canvas, hooks = {}) {
     const dx = p.x - gesture.start.x;
     const dy = p.y - gesture.start.y;
     const far = Math.hypot(dx, dy) > TAP_SLOP;
+    if (far) cancelPress();
     history.push({ ...p, time: performance.now() });
     if (history.length > 6) history.shift();
 
+    if (gesture.kind === 'toggle' && far) gesture = { kind: 'pan', start: gesture.start, ox: gesture.ox, oy: gesture.oy, moved: true };
     if (gesture.kind === 'pan') {
       if (far) gesture.moved = true;
       if (gesture.moved) {
@@ -527,31 +795,24 @@ export function createBaseScene(canvas, hooks = {}) {
         cam.oy = gesture.oy + dy;
         clampCam();
       }
-    } else if (gesture.kind === 'pending-move' && far) {
-      const b = gesture.target;
-      gesture = { ...gesture, kind: 'move', moved: true };
-      ghost = { id: b.id, type: b.type, x: b.x, y: b.y, valid: true, from: { x: b.x, y: b.y } };
-      hooks.onGhost?.(ghost);
+      return;
     }
-    if (gesture.kind === 'move' || gesture.kind === 'ghost') {
-      if (far) gesture.moved = true;
-      const t = tileFor(toWorld(p.x, p.y), gesture.grab);
-      const d = def(ghost.type);
-      t.x = Math.min(GRID - d.width, Math.max(0, t.x));
-      t.y = Math.min(GRID - d.height, Math.max(0, t.y));
-      if (t.x !== ghost.x || t.y !== ghost.y) {
-        ghost.x = t.x;
-        ghost.y = t.y;
-        ghost.valid = fits(ghost.type, t.x, t.y, ghost.id ?? null);
-        hooks.onGhost?.(ghost);
-      }
+    if ((gesture.kind === 'pending-move' || gesture.kind === 'pending-group') && far) {
+      // The building lifts off as a ghost (a whole selection, if it's part of one).
+      const ids = gesture.kind === 'pending-group' ? [...selection] : [gesture.target.id];
+      const first = gesture.target.id;
+      beginMove([first, ...ids.filter((id) => id !== first)]);
+      gesture = { ...grabItems(edit.items, gesture.start), moved: true };
     }
+    if (far) gesture.moved = true;
+    if (gesture.moved) applyDrag(gesture, p);
   });
 
   function release(e, cancelled = false) {
     if (!pointers.has(e.pointerId)) return;
     pointers.delete(e.pointerId);
     lastInput = performance.now();
+    cancelPress();
     if (!gesture) return;
 
     if (gesture.kind === 'pinch') {
@@ -566,10 +827,13 @@ export function createBaseScene(canvas, hooks = {}) {
 
     const g = gesture;
     gesture = null;
-    if (cancelled) {
-      if (g.kind === 'move') { ghost = null; hooks.onGhost?.(null); }
+    if (g.kind === 'box') {
+      const ids = cancelled || !g.moved ? [] : boxIds();
+      box = null;
+      if (ids.length) hooks.onBox?.(ids);
       return;
     }
+    if (cancelled) return;
     const p = local(e);
 
     if (g.kind === 'pan' && g.moved) {
@@ -583,33 +847,75 @@ export function createBaseScene(canvas, hooks = {}) {
       }
       return;
     }
-    if (g.kind === 'move') {
-      const b = data.buildings.find((x) => x.id === ghost.id);
-      const moved = ghost.x !== ghost.from.x || ghost.y !== ghost.from.y;
-      const result = { ...ghost };
-      ghost = null;
-      hooks.onGhost?.(null);
-      if (b && moved) hooks.onMove?.(b, result.x, result.y, result.valid);
+    if (g.moved) return;   // a drag of ghosts or a line of walls: the page confirms
+    const w = toWorld(p.x, p.y);
+
+    // Taps.
+    if (edit) {
+      if (g.on) {
+        // a tap on a copy takes it away again
+        if (edit.multi && edit.items.length > 1) { edit.items.splice(edit.items.indexOf(g.on), 1); validate(); changed(); }
+        return;
+      }
+      if (edit.kind !== 'place') return;
+      const t = tileAt(w);
+      if (t.x < 0 || t.y < 0 || t.x >= GRID || t.y >= GRID) return;
+      if (edit.multi) {
+        if (edit.items.length >= (hooks.maxItems?.(edit.type) ?? Infinity)) { hooks.onEditFull?.(); return; }
+        const it = newItem(edit.type, t.x, t.y);
+        if (!fits(it.type, it.x, it.y, null, edit.items, it)) { hooks.onEditBlocked?.(); return; }
+        edit.items.push(it);
+      } else {
+        const it = newItem(edit.type, t.x, t.y);
+        edit.items[0].x = it.x;
+        edit.items[0].y = it.y;
+      }
+      validate();
+      changed();
       return;
     }
-    if (g.kind === 'ghost') {
-      if (!g.moved) hooks.onGhostTap?.(ghost);
-      return;
-    }
-    // A tap.
-    if (!g.moved) {
-      const w = toWorld(p.x, p.y);
-      const mine = data.mode === 'own' ? bubbleAt(w) : null;
-      if (mine) { hooks.onCollect?.(mine, { x: e.clientX, y: e.clientY }); return; }
-      if (data.mode !== 'attack' && life?.tap(w.x, w.y)) return;
-      const b = hit(w);
-      hooks.onTap?.(b, { x: Math.floor(w.x / TILE), y: Math.floor(w.y / (TILE * TILT)) }, { x: w.x / TILE, y: w.y / (TILE * TILT) });
-    }
+    if (g.kind === 'toggle' || (g.kind === 'pending-group' && !g.fromPress)) { hooks.onSelectToggle?.(g.target); return; }
+    if (g.kind === 'pending-group') return;
+    if (selectMode) return;
+    const mine = data.mode === 'own' ? bubbleAt(w) : null;
+    if (mine) { hooks.onCollect?.(mine, { x: e.clientX, y: e.clientY }); return; }
+    if (data.mode !== 'attack' && life?.tap(w.x, w.y)) return;
+    const b = hit(w);
+    hooks.onTap?.(b, { x: Math.floor(w.x / TILE), y: Math.floor(w.y / (TILE * TILT)) }, { x: w.x / TILE, y: w.y / (TILE * TILT) });
   }
   canvas.addEventListener('pointerup', (e) => release(e));
   canvas.addEventListener('pointercancel', (e) => release(e, true));
   canvas.addEventListener('lostpointercapture', (e) => { if (pointers.has(e.pointerId)) release(e, true); });
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+  /** Ghosts for the buildings with these ids, where they stand now. */
+  function beginMove(ids) {
+    const items = [];
+    for (const id of ids) {
+      const b = data.buildings.find((x) => x.id === id);
+      if (b && def(b.type)) items.push({ id: b.id, type: b.type, x: b.x, y: b.y, valid: true, fromX: b.x, fromY: b.y });
+    }
+    if (!items.length) return null;
+    edit = { kind: 'move', type: null, multi: items.length > 1, paint: false, items };
+    selectedId = null;
+    validate();
+    changed();
+    return edit;
+  }
+
+  /** The first clear spot for a building, spiralling out from a tile. */
+  function clearSpotNear(type, cx, cy, others = null) {
+    const d = def(type);
+    for (let r = 0; r < GRID * 2; r += 1) {
+      for (let dy = -r; dy <= r; dy += 1) {
+        for (let dx = -r; dx <= r; dx += 1) {
+          if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+          if (fits(type, cx + dx, cy + dy, null, others)) return { x: cx + dx, y: cy + dy };
+        }
+      }
+    }
+    return { x: Math.max(0, Math.min(GRID - d.width, cx)), y: Math.max(0, Math.min(GRID - d.height, cy)) };
+  }
 
   canvas.addEventListener('wheel', (e) => {
     e.preventDefault();
@@ -648,33 +954,57 @@ export function createBaseScene(canvas, hooks = {}) {
     setPalette(next) { P = next ?? readKeepPalette(); clearSprites(); },
     select(id) { selectedId = id; lastInput = performance.now(); },
     get selectedId() { return selectedId; },
-    get ghost() { return ghost; },
+    get edit() { return edit; },
     fits,
 
-    /** Puts a new building on the plot at the first clear spot nearest the middle of the screen. */
-    startPlacing(type) {
+    /**
+     * New ghosts of a type. multi: tap to add copies until confirmed;
+     * paint: drag from a wall to draw a line of them. The first one goes on
+     * the clear spot nearest the middle of the screen, or under a finger
+     * that dragged a card in from the build bar (`at`, client pixels).
+     */
+    beginPlace(type, { multi = false, paint = false, at = null } = {}) {
       const d = def(type);
-      const centre = toWorld(css.w / 2, css.h / 2);
-      const cx = Math.round(centre.x / TILE - d.width / 2);
-      const cy = Math.round(centre.y / (TILE * TILT) - d.height / 2);
-      let best = null;
-      for (let r = 0; r < GRID * 2 && !best; r += 1) {
-        for (let dy = -r; dy <= r && !best; dy += 1) {
-          for (let dx = -r; dx <= r && !best; dx += 1) {
-            if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
-            const x = cx + dx;
-            const y = cy + dy;
-            if (fits(type, x, y)) best = { x, y };
-          }
-        }
-      }
-      const spot = best ?? { x: Math.max(0, Math.min(GRID - d.width, cx)), y: Math.max(0, Math.min(GRID - d.height, cy)) };
-      ghost = { type, x: spot.x, y: spot.y, valid: Boolean(best) };
+      if (!d) return null;
+      cancelPress();
+      box = null;
       selectedId = null;
+      const p = at ? fromClient(at.x, at.y) : { x: css.w / 2, y: css.h / 2 };
+      const w = toWorld(p.x, p.y);
+      const tx = Math.round(w.x / TILE - d.width / 2);
+      const ty = Math.round(w.y / (TILE * TILT) - d.height / 2 - (at ? 1.2 : 0));
+      const spot = at ? { x: Math.max(0, Math.min(GRID - d.width, tx)), y: Math.max(0, Math.min(GRID - d.height, ty)) } : clearSpotNear(type, tx, ty);
+      edit = { kind: 'place', type, multi, paint, items: [{ id: null, type, x: spot.x, y: spot.y, valid: false, fromX: spot.x, fromY: spot.y }] };
+      validate();
+      if (at) {
+        // the card's finger keeps dragging it, a little below the building so it stays in sight
+        gesture = { ...grabItems(edit.items, p, 'external', 1.2), moved: true };
+      }
       lastInput = performance.now();
-      return ghost;
+      changed();
+      return edit;
     },
-    clearGhost() { ghost = null; },
+    /** A card being dragged in from the build bar (client pixels), then let go. */
+    dragTo(clientX, clientY) {
+      if (gesture?.kind !== 'external') return;
+      lastInput = performance.now();
+      applyDrag(gesture, fromClient(clientX, clientY));
+    },
+    dragEnd() { if (gesture?.kind === 'external') gesture = null; },
+    /** Ghosts for these buildings, to be moved together. */
+    beginMove(ids) { return beginMove(ids); },
+    endEdit() {
+      edit = null;
+      if (gesture && ['items', 'paint', 'external'].includes(gesture.kind)) gesture = null;
+      lastInput = performance.now();
+    },
+    /** Selected buildings (a Set of ids): a glowing ring round each. */
+    setSelection(ids) { selection = new Set(ids); lastInput = performance.now(); },
+    get selection() { return selection; },
+    /** Select mode: a drag draws a box, a tap adds or removes. */
+    setSelectMode(on) { selectMode = Boolean(on); if (!on) box = null; lastInput = performance.now(); },
+    /** Every defence's range at once. */
+    setRanges(on) { rangesAll = Boolean(on); lastInput = performance.now(); },
 
     /**
      * Glides the camera only if a building would otherwise be hidden: off
@@ -700,6 +1030,15 @@ export function createBaseScene(canvas, hooks = {}) {
       lastInput = performance.now();
     },
     fit() { fit(); },
+    /** Centres the camera on a tile (fractional), at the zoom it has now. */
+    lookAt(tx, ty) {
+      cam.glide = null;
+      cam.vx = cam.vy = 0;
+      cam.ox = css.w / 2 - tx * TILE * cam.s;
+      cam.oy = css.h / 2 - ty * TILE * TILT * cam.s;
+      clampCam();
+      lastInput = performance.now();
+    },
     /**
      * Something full screen is on top (a battle, the world map, a raid):
      * stop, and give the canvas and the sprites back, since on a phone the

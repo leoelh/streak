@@ -13,7 +13,7 @@
  * imports nothing.
  */
 
-import { troopAt } from './keep-balance.js?v=60';
+import { troopAt } from './keep-balance.js?v=61';
 
 export const GAME_NAME = 'Kindlekeep';
 export const GRID = 20;
@@ -162,6 +162,23 @@ export const BUILDING_INFO = {
   wall: { blurb: 'Slows raiders down while your towers work. Walls next to each other join up.', icon: '🧱' },
   trap: { blurb: 'Hidden spikes that hurt every troop on foot nearby. Raiders and scouts can’t see them until one goes off.', icon: '⚠️' },
 };
+
+/**
+ * The build bar's tabs, in order. A type not listed goes under Village. A
+ * tab with nothing in it yet isn't shown.
+ */
+export const BUILD_CATEGORIES = [
+  { key: 'defense', label: 'Defense', icon: '🏹', types: ['archer', 'cannon', 'watchtower', 'crossbow', 'magetower', 'wall', 'trap', 'bombtrap', 'tarpit'] },
+  { key: 'resources', label: 'Resources', icon: '⛏️', types: ['goldmine', 'vault'] },
+  { key: 'village', label: 'Village', icon: '🏡', types: [] },
+  { key: 'army', label: 'Army', icon: '⚔️', types: ['guardpost'] },
+  { key: 'decor', label: 'Decor', icon: '🌷', types: [] },
+];
+
+/** Which build tab a type sits under. */
+export function categoryOf(type) {
+  return BUILD_CATEGORIES.find((c) => c.types.includes(type))?.key ?? 'village';
+}
 
 /** Building types a scout doesn't get to see. */
 export const HIDDEN_FROM_SCOUTS = new Set(['trap', 'bombtrap']);

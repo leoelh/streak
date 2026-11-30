@@ -18,7 +18,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="Streak." />
   <!-- Opening splash on phones: classic script, so it runs before the first paint. -->
-  <script src="./js/splash.js?v=60"></script>
+  <script src="./js/splash.js?v=61"></script>
   <script>
     if ('serviceWorker' in navigator) {
       addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
@@ -31,9 +31,9 @@
     href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wdth,wght@12..96,75..100,400..800&family=JetBrains+Mono:wght@400;500;600&family=Lilita+One&family=Public+Sans:ital,wght@0,400;0,500;0,600;1,400&display=swap"
     rel="stylesheet" />
 
-  <link rel="stylesheet" href="css/tokens.css?v=60" />
-  <link rel="stylesheet" href="css/base.css?v=60" />
-  <link rel="stylesheet" href="css/components.css?v=60" />
+  <link rel="stylesheet" href="css/tokens.css?v=61" />
+  <link rel="stylesheet" href="css/base.css?v=61" />
+  <link rel="stylesheet" href="css/components.css?v=61" />
 </head>
 
 <!-- A full-screen game, not a scrolling page: no top bar, its own HUD, and
@@ -64,7 +64,13 @@
       <canvas class="keep-canvas" id="keep-canvas" tabindex="0" role="img"
         aria-label="Your keep: buildings on a grid. Tap one to see it; arrow keys pan, plus and minus zoom."></canvas>
       <div class="keep-place" id="keep-place" hidden></div>
+      <!-- Placing, moving or selecting: what it is, what it costs, ✕ and ✓. -->
+      <div class="keep-tool" id="keep-tool" hidden></div>
     </div>
+
+    <!-- Build mode: kinds of building, then a row of cards to drag onto the map. -->
+    <section class="keep-build" id="keep-build" hidden aria-label="Build"></section>
+    <div class="keep-pop" id="keep-pop" hidden role="dialog" aria-labelledby="pop-title"></div>
 
     <section class="keep-sheet" id="keep-sheet" hidden aria-labelledby="sheet-title"></section>
 
@@ -74,7 +80,7 @@
   <dialog class="modal hero-modal" id="hero-modal" aria-labelledby="hero-title"></dialog>
 
   <script type="module">
-    import { initKeepPage } from './js/keep.js?v=60';
+    import { initKeepPage } from './js/keep.js?v=61';
     initKeepPage();
   </script>
 </body>

@@ -15,17 +15,18 @@
  * own randomness is the sim's seeded generator, so a replay is exact.
  */
 
-import { el, clear, prefersReducedMotion, fireConfetti, countUp } from './ui.js?v=60';
-import { COIN_SVG } from './gold.js?v=60';
-import { BALANCE, DEFENSES, TRAPS, buildingAt } from './keep-balance.js?v=60';
-import { createBattle, createReplay, roundPos } from './keep-sim.js?v=60';
-import { releaseCanvases } from './keep-paint.js?v=60';
-import { createBaseScene } from './keep-scene.js?v=60';
-import { TILE, TILT, drawCharacter, characterCanvas, rgba, mix, readKeepPalette } from './keep-art.js?v=60';
-import { HEIGHTS } from './keep-art-buildings.js?v=60';
-import { characterInfo, formatNumber, GUARDS } from './keep-data.js?v=60';
-import { leagueOf, leagueBadge } from './keep-league.js?v=60';
-import { createVillage } from './keep-life.js?v=60';
+import { el, clear, prefersReducedMotion, fireConfetti, countUp } from './ui.js?v=61';
+import { COIN_SVG } from './gold.js?v=61';
+import { BALANCE, DEFENSES, TRAPS, buildingAt } from './keep-balance.js?v=61';
+import { createBattle, createReplay, roundPos } from './keep-sim.js?v=61';
+import { releaseCanvases } from './keep-paint.js?v=61';
+import { createBaseScene } from './keep-scene.js?v=61';
+import { TILE, TILT, drawCharacter, characterCanvas, rgba, mix, readKeepPalette } from './keep-art.js?v=61';
+import { HEIGHTS } from './keep-art-buildings.js?v=61';
+import { characterInfo, formatNumber, GUARDS } from './keep-data.js?v=61';
+import { leagueOf, leagueBadge } from './keep-league.js?v=61';
+import { createVillage } from './keep-life.js?v=61';
+import { heroReach, drawRange as drawRangeRing } from './keep-ranges.js?v=61';
 
 /** How tall each troop is drawn, in world pixels (a tile is 32 across). */
 const SIZE = {
@@ -108,6 +109,8 @@ export function openRaid(opts) {
   let keyAim = { x: 1.5, y: F / 2 };
   let keyAiming = false;
   let range = null;              // { id, until }
+  let hold = null;               // a card pressed and held: { key, at } — its hero's reach, shown before it's dropped
+  let holdTimer = 0;
   let shown = { tick: -1, pct: -1, stars: 0, energy: -1, next: undefined };
   let closed = false;
   const opener = document.activeElement;
@@ -855,9 +858,33 @@ export function openRaid(opts) {
 
   /** Where a dragged or picked card would land: green in the band, red anywhere else. */
   function drawAim(c, P, t, k) {
+    if (hold && !drag?.moved) {
+      // pressed and held: the hero's reach in the middle of the map, before anything is dropped
+      const X = wx(hold.at.x);
+      const Y = wy(hold.at.y);
+      const reach = heroReach(BALANCE.troops[hold.key]);
+      drawRangeRing(c, P, X, Y, { r: Math.max(0.6, reach.r), colour: 'btnGold' }, { strong: true, t, k });
+      c.save();
+      c.globalAlpha = 0.7;
+      drawCharacter(c, ART[hold.key] ?? hold.key, X, Y, SIZE[hold.key] ?? 38, P, { t, shadow: false });
+      c.restore();
+      const size = 11 * k;
+      c.font = `800 ${size}px ${P.mono}`;
+      c.textAlign = 'center';
+      c.textBaseline = 'middle';
+      c.lineWidth = 3 * k;
+      c.strokeStyle = rgba(P.ink, 0.8);
+      const label = `${reach.kind} · ${reach.r} tiles · ${reach.short}`;
+      c.strokeText(label, X, Y + 14 * k);
+      c.fillStyle = rgba(P.white);
+      c.fillText(label, X, Y + 14 * k);
+    }
     const at = drag?.moved ? aim : (selected && keyAiming ? keyAim : null);
     const key = drag?.moved ? drag.key : selected;
     if (!at || !key) return;
+    // the hero's reach round where it would land
+    const reach = heroReach(BALANCE.troops[key]);
+    if (reach) drawRangeRing(c, P, wx(at.x), wy(at.y), { r: Math.max(0.6, reach.r), colour: 'btnGold' }, { t, k, alpha: 0.85 });
     const ok = battle.canDrop(roundPos(at.x), roundPos(at.y));
     const rich = S.energy >= cost(key);
     const X = wx(at.x);
@@ -971,11 +998,22 @@ export function openRaid(opts) {
       e.preventDefault();
       drag = { key: slots[i], id: e.pointerId, sx: e.clientX, sy: e.clientY, moved: false };
       try { btn.setPointerCapture(e.pointerId); } catch { /* already released */ }
+      // Held still for a moment: preview the hero's reach in the middle of the map.
+      clearTimeout(holdTimer);
+      const key = slots[i];
+      holdTimer = setTimeout(() => {
+        if (!drag || drag.key !== key || drag.moved) return;
+        const r = canvas.getBoundingClientRect();
+        const tile = scene.toTile(r.left + r.width / 2, r.top + r.height * 0.42);
+        if (tile) hold = { key, at: { x: tile.x + M, y: tile.y + M } };
+      }, 320);
     });
     btn.addEventListener('pointermove', (e) => {
       if (!drag || drag.id !== e.pointerId) return;
       if (!drag.moved && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) > 8) {
         drag.moved = true;
+        clearTimeout(holdTimer);
+        hold = null;
         selected = drag.key;
         keyAiming = false;
         renderCards();
@@ -987,8 +1025,12 @@ export function openRaid(opts) {
       if (!drag || drag.id !== e.pointerId) return;
       const d = drag;
       drag = null;
+      clearTimeout(holdTimer);
+      const held = Boolean(hold);
+      hold = null;
       ghost.hidden = true;
       aim = null;
+      if (held && !d.moved) { renderCards(); return; }   // a hold was only a look
       if (d.moved) {
         const tile = scene.toTile(e.clientX, e.clientY);
         // Let go back over the cards: keep it picked, ready for a tap on the map.
@@ -1002,6 +1044,8 @@ export function openRaid(opts) {
     });
     btn.addEventListener('pointercancel', () => {
       drag = null;
+      clearTimeout(holdTimer);
+      hold = null;
       ghost.hidden = true;
       aim = null;
       renderCards();

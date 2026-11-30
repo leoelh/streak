@@ -25,36 +25,37 @@
  * hero's raid special, and a tip in the defence log on where raids came from.
  */
 
-import './keep-debug.js?v=60';   // ?debug=1 only: the memory overlay; first, to see every canvas
-import { supabase, describeError } from './supabase.js?v=60';
-import { requireSession } from './auth.js?v=60';
-import { requireActiveProfile, listProfiles } from './profiles.js?v=60';
-import { el, clear, toast, setBusy, applyProfileTheme, emptyState, initials, skeletonList, fireConfetti } from './ui.js?v=60';
-import { announceWallet, COIN_SVG } from './gold.js?v=60';
-import { deviceTimezone, openChest } from './rewards.js?v=60';
-import { initNotifications, refreshNotifications, notify } from './notifications.js?v=60';
-import { createVillage } from './keep-life.js?v=60';
-import { leagueBadge, leagueOf, nextLeague, spanText, shieldLeft, seasonName, LEAGUES } from './keep-league.js?v=60';
-import { drawShieldDome } from './keep-world.js?v=60';
+import './keep-debug.js?v=61';   // ?debug=1 only: the memory overlay; first, to see every canvas
+import { supabase, describeError } from './supabase.js?v=61';
+import { requireSession } from './auth.js?v=61';
+import { requireActiveProfile, listProfiles } from './profiles.js?v=61';
+import { el, clear, toast, setBusy, applyProfileTheme, emptyState, initials, skeletonList, fireConfetti } from './ui.js?v=61';
+import { announceWallet, COIN_SVG } from './gold.js?v=61';
+import { deviceTimezone, openChest } from './rewards.js?v=61';
+import { initNotifications, refreshNotifications, notify } from './notifications.js?v=61';
+import { createVillage } from './keep-life.js?v=61';
+import { leagueBadge, leagueOf, nextLeague, spanText, shieldLeft, seasonName, LEAGUES } from './keep-league.js?v=61';
+import { drawShieldDome } from './keep-world.js?v=61';
 import {
-  GAME_NAME, CHARACTERS, RARITIES, BUILDING_INFO, BUILDERS, MAX_CHARACTER_LEVEL, GRID, GUARDS,
+  GAME_NAME, CHARACTERS, RARITIES, BUILDING_INFO, BUILDERS, MAX_CHARACTER_LEVEL, GRID, GUARDS, BUILD_CATEGORIES, categoryOf,
   characterInfo, statsAt, levelNow, isBuilding, secondsLeft, formatDuration, gemsToFinish,
   mineStock, formatNumber,
-} from './keep-data.js?v=60';
-import { readKeepPalette, characterCanvas, paintPortrait } from './keep-art.js?v=60';
-import { buildingIcon } from './keep-art-buildings.js?v=60';
-import { createBaseScene } from './keep-scene.js?v=60';
+} from './keep-data.js?v=61';
+import { readKeepPalette, characterCanvas, paintPortrait, TILE, TILT } from './keep-art.js?v=61';
+import { buildingIcon } from './keep-art-buildings.js?v=61';
+import { createBaseScene } from './keep-scene.js?v=61';
 import {
   BALANCE, buildingAt, troopAt, rulesMatch, rulesBehind, DEFENSES, TRAPS, wallMaterial,
   campaignRulesMatch, rivalryRulesMatch, trophyPreview, achievementInfo,
-} from './keep-balance.js?v=60';
-import { openRaid, shortName } from './keep-battle.js?v=60';
-import { openCampaign, mapThumbnail } from './keep-campaign.js?v=60';
-import { openWorldMap } from './keep-worldmap.js?v=60';
-import { WORLDS, levelSpec, dailySpec, endlessSpec, weeklySpec, fromIndex, indexOf } from './keep-levels.js?v=60';
-import { heroStats, heroLevelFor } from './keep-td.js?v=60';
-import { keepSound } from './keep-sound.js?v=60';
-import { releaseCanvases, graphics, setGraphics } from './keep-paint.js?v=60';
+} from './keep-balance.js?v=61';
+import { openRaid, shortName } from './keep-battle.js?v=61';
+import { openCampaign, mapThumbnail } from './keep-campaign.js?v=61';
+import { openWorldMap } from './keep-worldmap.js?v=61';
+import { WORLDS, levelSpec, dailySpec, endlessSpec, weeklySpec, fromIndex, indexOf } from './keep-levels.js?v=61';
+import { heroStats, heroLevelFor } from './keep-td.js?v=61';
+import { keepSound } from './keep-sound.js?v=61';
+import { releaseCanvases, graphics, setGraphics } from './keep-paint.js?v=61';
+import { rangeOf, heroReach } from './keep-ranges.js?v=61';
 
 const NOT_SET_UP = new Set(['PGRST202', '42883', '42P01', 'PGRST205']);
 
@@ -69,9 +70,15 @@ const state = {
   buildings: [],
   characters: [],
   scouting: null,       // { profile, buildings, wallet, loot } while looking at someone else's keep
-  sheet: null,          // 'building' | 'build' | 'heroes' | 'attack' | 'deck' | 'log'
+  sheet: null,          // 'building' | 'heroes' | 'attack' | 'deck' | 'log' | 'campaign' | 'rivalry' | 'help'
   selected: null,
-  placing: null,        // building type being placed
+  buildMode: false,     // the Build tab: the card bar along the bottom
+  buildCat: 'defense',  // its open tab
+  pop: null,            // the card whose details are showing
+  editing: false,       // something is being placed or moved (scene.edit)
+  selectMode: false,    // selecting several buildings
+  selection: new Set(),
+  ranges: false,        // every defence's range on the ground
   deck: [],             // the raid deck being picked, in cycle order
   raid: null,           // the open raid or replay
   raids: { loaded: false, missing: false, defense: [], attack: [], today: 0, unseen: 0 },
@@ -353,7 +360,8 @@ const TABS = [
 
 function activeTab() {
   if (state.scouting || state.sheet === 'attack' || state.sheet === 'deck') return 'attack';
-  if (state.sheet === 'build' || state.sheet === 'heroes' || state.sheet === 'log' || state.sheet === 'campaign') return state.sheet;
+  if (state.buildMode) return 'build';
+  if (state.sheet === 'heroes' || state.sheet === 'log' || state.sheet === 'campaign') return state.sheet;
   return 'keep';
 }
 
@@ -377,13 +385,13 @@ function renderTabs() {
 }
 
 function onTab(key) {
-  cancelPlacing();
+  if (key !== 'build') exitBuildMode();
   if (key === 'keep') {
     if (state.scouting) stopScouting();
     closeSheet();
   } else if (key === 'build') {
-    if (state.scouting) stopScouting();
-    openSheet('build');
+    if (state.buildMode) exitBuildMode();
+    else enterBuildMode();
   } else if (key === 'heroes') {
     if (state.scouting) stopScouting();
     openSheet('heroes');
@@ -409,6 +417,8 @@ function openSheet(kind, { focus = true } = {}) {
   delete refs.sheet.dataset.leaving;
   refs.sheet.hidden = false;
   refs.sheet.dataset.kind = kind;
+  refs.keep.dataset.sheet = kind;
+  closePop();
   if (refs.place.dataset.kind === 'raid') refs.place.hidden = true;
   renderSheet();
   renderTabs();
@@ -428,6 +438,7 @@ function closeSheet() {
   if (refs.sheet.hidden) return;
   const reduced = document.documentElement.dataset.motion === 'system'
     && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  delete refs.keep.dataset.sheet;
   const finish = () => {
     if (state.sheet) return;          // reopened while it was leaving
     refs.sheet.hidden = true;
@@ -459,7 +470,6 @@ function renderSheet() {
   releaseCanvases(refs.sheet);
   clear(refs.sheet);
   if (state.sheet === 'building') renderBuildingSheet();
-  else if (state.sheet === 'build') renderBuildSheet();
   else if (state.sheet === 'heroes') renderHeroesSheet();
   else if (state.sheet === 'attack') renderAttackSheet();
   else if (state.sheet === 'deck') renderDeckSheet();
@@ -496,7 +506,10 @@ function statRows(type, level, next) {
   const fightNext = next ? buildingAt(type, next.level) : null;
   const plain = (v) => String(v);
   if (type === 'townhall' || type === 'vault') add('Stores', cur.capacity, nx.capacity, ' gold');
-  if (type === 'guardpost') add('Houses', cur.capacity, nx.capacity, ' guards');
+  if (type === 'guardpost') {
+    add('Houses', cur.capacity, nx.capacity, ' guards');
+    add('Guards protect', BALANCE.guards.aggro, null, ' tiles round it', plain);
+  }
   if (type === 'wall') {
     const cap = (w) => w[0].toUpperCase() + w.slice(1);
     add('Made of', cap(wallMaterial(Math.max(1, level))), next ? cap(wallMaterial(next.level)) : null, '', plain);
@@ -513,7 +526,10 @@ function statRows(type, level, next) {
     if (fight.airRange) add('Reaches flyers', fight.range + fight.airRange, fightNext ? fightNext.range + fightNext.airRange : null, ' tiles', plain);
     if (fight.splash) add('Splash', fight.splash, null, ' tiles', plain);
   }
-  if (TRAPS.has(type) && fight) add('Damage', fight.damage, fightNext?.damage, ' to all nearby');
+  if (TRAPS.has(type) && fight) {
+    add('Damage', fight.damage, fightNext?.damage, ' to all nearby');
+    add('Blast', fight.radius, null, ' tiles', plain);
+  }
   if (type === 'tarpit' && fight) add('Troops wade at', Math.round(fight.slow * 100), fightNext ? Math.round(fightNext.slow * 100) : null, '% speed', plain);
   if (!TRAPS.has(type) && type !== 'tarpit' && fight) add('Health', fight.hp, fightNext?.hp);
   return el('dl', { class: 'keep-stats' }, rows);
@@ -577,49 +593,15 @@ function renderBuildingSheet() {
     } else {
       actions.append(el('p', { class: 'keep-reason', text: 'At its highest level.' }));
     }
-    body.append(el('p', { class: 'faint keep-hint', text: 'Drag it to move it anywhere on the grid.' }));
+    actions.append(el('button', {
+      class: 'btn btn-game btn-game--blue btn-game--small keep-move-btn', type: 'button',
+      onclick: () => { const id = b.id; closeSheet(); scene.beginMove([id]); },
+    }, ['Move']));
+    body.append(el('p', { class: 'faint keep-hint', text: 'Or drag it: it follows your finger, and ✓ puts it down.' }));
   }
   body.append(actions);
 
   refs.sheet.append(sheetHead(`${BUILDING_INFO[b.type]?.icon ?? ''} ${name}`.trim(), sub), body);
-}
-
-/* --- the build list --- */
-
-function renderBuildSheet() {
-  const th = townHall();
-  const body = el('div', { class: 'keep-sheet__body' });
-  const list = el('ul', { class: 'build-list' });
-  for (const type of state.types.values()) {
-    if (type.type === 'townhall') continue;
-    const first = levelRow(type.type, 1);
-    if (!first) continue;
-    const count = state.buildings.filter((b) => b.type === type.type).length;
-    const max = state.limits.get(`${type.type}:${th}`) ?? 0;
-    const block = buildBlock(type.type);
-    const item = el('li', { class: `build-item${block ? ' is-blocked' : ''}` }, [
-      el('span', { class: 'build-item__art' }, buildingIcon(type.type, type, 56, P)),
-      el('div', { class: 'build-item__text' }, [
-        el('span', { class: 'build-item__name', text: type.name }),
-        el('span', { class: 'build-item__meta' }, [
-          coinIcon(), el('span', { class: 'num', text: ` ${formatNumber(first.cost)}` }),
-          el('span', { text: first.build_seconds ? ` · ${formatDuration(first.build_seconds)}` : ' · instant' }),
-          el('span', { class: 'num', text: ` · ${count}/${max}` }),
-        ]),
-        block ? el('span', { class: 'build-item__why', text: block }) : null,
-      ]),
-      el('button', {
-        class: 'btn btn--primary',
-        type: 'button',
-        disabled: Boolean(block),
-        'aria-label': `Build a ${type.name.toLowerCase()} for ${first.cost} gold`,
-        onclick: () => startPlacing(type.type),
-      }, ['Build']),
-    ]);
-    list.append(item);
-  }
-  body.append(list);
-  refs.sheet.append(sheetHead('Build', `Town hall ${th} · ${BUILDERS - busyBuilders()} of ${BUILDERS} builders free`), body);
 }
 
 /* --- heroes --- */
@@ -665,6 +647,7 @@ function heroCard(info, owned) {
     ]),
     el('span', { class: 'hero-card__name', text: owned ? info.name : '???' }),
     el('span', { class: 'hero-card__role', text: owned ? info.role : rarity.label }),
+    owned ? reachChip(info.key) : null,
     owned
       ? cost
         ? el('span', { class: 'hero-card__bar', 'aria-hidden': 'true' }, [
@@ -673,6 +656,18 @@ function heroCard(info, owned) {
           ])
         : el('span', { class: 'hero-card__max', text: 'Max level' })
       : el('span', { class: 'hero-card__bar is-empty', 'aria-hidden': 'true' }, el('i', { text: 'Not found yet' })),
+  ]);
+}
+
+/** A hero's reach in a few words: melee, short or long, its range, and what it goes for. */
+function reachChip(key) {
+  const r = heroReach(BALANCE.troops[key]);
+  if (!r) return null;
+  return el('span', { class: 'hero-card__reach', title: `${r.kind} range (${r.r} tiles) · ${r.targets}` }, [
+    el('span', { class: 'hero-card__reach-ring', 'aria-hidden': 'true', style: `--reach: ${Math.min(1, r.r / 4).toFixed(2)}` }),
+    el('span', { text: `${r.kind} ${r.r}` }),
+    el('span', { class: 'hero-card__reach-sep', 'aria-hidden': 'true', text: '·' }),
+    el('span', { text: r.short }),
   ]);
 }
 
@@ -770,7 +765,8 @@ function openHero(key, { celebrate = false } = {}) {
       ]) : null,
       owned ? el('dl', { class: 'keep-stats' }, [
         el('div', { class: 'keep-stat' }, [el('dt', { text: 'Energy' }), el('dd', { class: 'num', text: String(now.energy) })]),
-        el('div', { class: 'keep-stat' }, [el('dt', { text: 'Goes for' }), el('dd', { text: now.targets })]),
+        el('div', { class: 'keep-stat' }, [el('dt', { text: 'Reach' }), el('dd', { text: `${heroReach(now).kind}, ${now.range} tiles` })]),
+        el('div', { class: 'keep-stat' }, [el('dt', { text: 'Goes for' }), el('dd', { text: `${heroReach(now).targets}${now.flying ? ' · flies over walls' : ''}` })]),
         el('div', { class: 'keep-stat' }, [el('dt', { text: 'Hits every' }), el('dd', { class: 'num', text: `${now.hitSpeed}s` })]),
       ]) : null,
       owned && BALANCE.abilities[key] ? el('div', { class: 'hero-ability' }, [
@@ -1467,7 +1463,7 @@ function renderChips() {
     type: 'button',
     'aria-label': `${s ? `${s.profile.name}: ` : ''}${league.name} league, ${trophies} trophies. Open the rivalry.`,
     title: 'Rivalry, seasons and achievements',
-    onclick: () => { cancelPlacing(); if (state.scouting) stopScouting(); openSheet('rivalry'); },
+    onclick: () => { exitBuildMode(); if (state.scouting) stopScouting(); openSheet('rivalry'); },
   }, [leagueBadge(league.key, 24), el('b', { class: 'num', text: formatNumber(trophies) })]);
   const rewards = state.league.unclaimed.length + achievementsToClaim();
   if (!s && rewards) chip.append(el('span', { class: 'keep-chip__dot', 'aria-hidden': 'true' }));
@@ -1946,10 +1942,15 @@ function renderHelpSheet() {
       `Finish every habit in a day for the daily chest and a ${life.habit_shield_hours}-hour shield. Streaks of ${life.streak_milestones.join(', ')} days open a streak chest with a new hero.`,
       'Unticking and ticking again never pays twice. Habits stay the main source of gold.'),
     section('🔨', 'Build your keep',
-      `Spend gold on buildings. Two builders work at once. Gold mines fill by the hour; tap one to collect, up to what your town hall and vaults can store.`),
+      `Spend gold on buildings. Two builders work at once. Gold mines fill by the hour; tap one to collect, up to what your town hall and vaults can store.`,
+      'Build opens a row of cards along the bottom, by kind. Tap a card for its details; drag it up onto the map to place it. One finger moves the building, two fingers move the map, and dragging near the edge of the screen scrolls that way. ✓ builds it, ✕ puts it back.',
+      'Walls, traps and anything else that goes up at once can be placed again and again before you press ✓: tap to add one, tap one to take it away. With walls, drag from one to draw a whole line. The total cost is in the toolbar.',
+      'Select (or a long press on the map) picks several buildings: drag a box round them or tap them. Drag one of them to move them all together, keeping their shape. A selection of walls can be upgraded in one go.',
+      'Ranges shows every defence’s reach at once: darker ground is covered twice, clear ground not at all. Tap a defence to see its own, and its reach follows it while you place or move it. A guard post’s ring is where its guards run out.'),
     section('⚔️', 'Raids',
       `${LOOT.attacksPerDay} raids a day. Scout a keep, pick up to ${BALANCE.battle.deckMax} heroes, then drop them on the grass round it, at least ${BALANCE.battle.noDrop} tiles from any building: the red area shows where they can’t land.`,
       `Energy starts at ${BALANCE.battle.energyStart} of ${BALANCE.battle.energyMax} and refills one point every ${Math.round(1 / BALANCE.battle.energyPerSecond)} seconds, so a raid comes in waves.`,
+      'Press and hold a card to see that hero’s reach on the map before you drop it; a dragged card shows it round where it would land. Every hero card says whether it fights close up or from afar, and what it goes for.',
       `One star at ${BALANCE.battle.starPercent}% destroyed, one for the town hall, one at 100%. The town hall shoots back.`,
       `You take up to ${LOOT.vaultPercent}% of their gold (scaled by how much you destroyed) and half of what’s waiting in each mine you knock down. Nobody is raided below ${LOOT.defenderFloor} gold.`,
       `Only the last ${BALANCE.rivalry.replays_kept} raids keep a replay; older ones keep their result in the Log.`),
@@ -2009,7 +2010,9 @@ function openFromLink(search) {
   } else if (params.get('open') === 'achievements') {
     state.rivalryView = 'achievements';
     openSheet('rivalry');
-  } else if (['log', 'rivalry', 'help', 'campaign', 'heroes', 'build'].includes(params.get('open'))) {
+  } else if (params.get('open') === 'build') {
+    enterBuildMode();
+  } else if (['log', 'rivalry', 'help', 'campaign', 'heroes'].includes(params.get('open'))) {
     openSheet(params.get('open'));
   } else {
     return false;
@@ -2018,63 +2021,426 @@ function openFromLink(search) {
   return true;
 }
 
+/* ========================================================== build mode == */
+
+/*
+ * The Build tab is a mode, not a sheet: a short bar of building cards along
+ * the bottom (with the map still free to pan and pinch above it), a small
+ * popover for a card's details, and a floating ✕ / ✓ toolbar while
+ * something is being placed, moved or selected. Drag a card up onto the map
+ * to place it; walls, traps and anything else that goes up at once can be
+ * tapped down again and again (walls can be drawn as a line) and are all
+ * built in one go.
+ */
+
+/** Buildings that go up at once can be placed several at a time. */
+const instant = (type) => (levelRow(type, 1)?.build_seconds ?? 1) === 0;
+
+/** The build tabs with anything in them, and the types in one. */
+function typesIn(cat) {
+  return [...state.types.values()].filter((t) => t.type !== 'townhall' && levelRow(t.type, 1) && categoryOf(t.type) === cat);
+}
+
+/** Shows or hides the bar, the toolbar and the tabs for the mode the keep is in. */
+function layoutChrome() {
+  const mode = state.editing ? 'edit' : state.selectMode ? 'select' : state.buildMode ? 'build' : '';
+  if (mode) refs.keep.dataset.chrome = mode; else delete refs.keep.dataset.chrome;
+  refs.build.hidden = !state.buildMode;
+  refs.tool.hidden = !(state.editing || state.selectMode);
+  if (refs.tool.hidden) clear(refs.tool);
+  if (state.editing || state.selectMode || !state.buildMode) closePop();
+}
+
+function enterBuildMode() {
+  if (state.scouting) stopScouting();
+  closeSheet();
+  state.buildMode = true;
+  layoutChrome();
+  renderBuildBar();
+  renderTabs();
+}
+
+function exitBuildMode() {
+  if (!state.buildMode) return;
+  cancelEdit();
+  endSelect();
+  state.buildMode = false;
+  state.ranges = false;
+  scene.setRanges(false);
+  releaseCanvases(refs.build);
+  clear(refs.build);
+  layoutChrome();
+  renderTabs();
+}
+
+let cardDrag = null;     // a card being dragged up onto the map
+
+function renderBuildBar() {
+  if (!state.buildMode || cardDrag?.started) return;
+  const scroll = refs.build.querySelector('.keep-build__row')?.scrollLeft ?? 0;
+  releaseCanvases(refs.build);
+  clear(refs.build);
+  const cats = BUILD_CATEGORIES.filter((c) => typesIn(c.key).length);
+  if (!cats.some((c) => c.key === state.buildCat)) state.buildCat = cats[0]?.key ?? 'defense';
+  const tabs = el('div', { class: 'keep-build__cats', role: 'tablist', 'aria-label': 'Kinds of building' }, cats.map((c) => el('button', {
+    class: 'keep-build__cat',
+    type: 'button',
+    role: 'tab',
+    'aria-selected': String(c.key === state.buildCat),
+    onclick: () => { state.buildCat = c.key; closePop(); renderBuildBar(); refs.build.querySelector('.keep-build__row')?.scrollTo({ left: 0 }); },
+  }, [el('span', { class: 'keep-build__cat-icon', 'aria-hidden': 'true', text: c.icon }), el('span', { text: c.label })])));
+  const tools = el('div', { class: 'keep-build__tools' }, [
+    el('button', {
+      class: 'keep-build__tool', type: 'button', 'aria-pressed': 'false', title: 'Select several buildings (or long-press the map)',
+      onclick: () => startSelect(),
+    }, [el('span', { 'aria-hidden': 'true', text: '⬚' }), el('span', { text: 'Select' })]),
+    el('button', {
+      class: 'keep-build__tool', type: 'button', 'aria-pressed': String(state.ranges), title: 'Show every defence’s range',
+      onclick: () => toggleRanges(),
+    }, [el('span', { 'aria-hidden': 'true', text: '◎' }), el('span', { text: 'Ranges' })]),
+  ]);
+  const row = el('ul', { class: 'keep-build__row', 'aria-label': `${BUILD_CATEGORIES.find((c) => c.key === state.buildCat)?.label ?? ''} buildings` });
+  for (const t of typesIn(state.buildCat)) row.append(buildCard(t));
+  refs.build.append(el('div', { class: 'keep-build__top' }, [tabs, tools]), row);
+  row.scrollLeft = scroll;
+  // the card popover sits just above the bar
+  requestAnimationFrame(() => { if (refs.build.offsetHeight) refs.keep.style.setProperty('--keep-build-h', `${refs.build.offsetHeight}px`); });
+}
+
+function buildCard(t) {
+  const first = levelRow(t.type, 1);
+  const th = townHall();
+  const count = state.buildings.filter((b) => b.type === t.type).length;
+  const max = state.limits.get(`${t.type}:${th}`) ?? 0;
+  const block = buildBlock(t.type);
+  const need = first.town_hall > th || !max ? (unlockAt(t.type) ?? first.town_hall) : null;
+  const btn = el('button', {
+    class: 'build-card__btn',
+    type: 'button',
+    'aria-label': `${t.name}: ${formatNumber(first.cost)} gold${need ? `, needs town hall ${need}` : `, ${count} of ${max} built`}${block && !need ? `. ${block}` : ''}. Opens its details; drag it up onto the map to build.`,
+    'aria-haspopup': 'dialog',
+  }, [
+    el('span', { class: 'build-card__art' }, buildingIcon(t.type, t, 50, P)),
+    el('span', { class: 'build-card__name', text: t.name }),
+    need
+      ? el('span', { class: 'build-card__price is-locked' }, [el('span', { 'aria-hidden': 'true', text: '🔒' }), el('span', { text: ` TH ${need}` })])
+      : el('span', { class: 'build-card__price' }, [coinIcon(), el('span', { class: 'num', text: formatNumber(first.cost) })]),
+    need ? null : el('span', { class: 'build-card__count num', text: `${count}/${max}` }),
+  ]);
+  btn.addEventListener('pointerdown', (e) => {
+    if (e.button > 0) return;
+    cardDrag = { type: t.type, id: e.pointerId, sx: e.clientX, sy: e.clientY, started: false };
+    // Captured from the start, so the finger keeps the card once it's over the map.
+    try { btn.setPointerCapture(e.pointerId); } catch { /* released already */ }
+  });
+  btn.addEventListener('pointermove', (e) => {
+    const d = cardDrag;
+    if (!d || d.id !== e.pointerId) return;
+    if (!d.started) {
+      const dx = e.clientX - d.sx;
+      const dy = e.clientY - d.sy;
+      if (dy > -16 || Math.abs(dy) < Math.abs(dx) * 1.2) return;   // sideways is the row scrolling
+      const why = buildBlock(t.type);
+      if (why) { cardDrag = null; toast(why, { type: 'info', duration: 2400 }); return; }
+      d.started = true;
+      startPlacing(t.type, { at: { x: e.clientX, y: e.clientY } });
+    }
+    scene.dragTo(e.clientX, e.clientY);
+  });
+  const end = (e) => {
+    const d = cardDrag;
+    if (!d || d.id !== e.pointerId) return;
+    cardDrag = null;
+    if (d.started) {
+      scene.dragEnd();
+      d.done = true;
+      btn.dataset.dragged = 'true';
+      renderBuildBar();
+    }
+  };
+  btn.addEventListener('pointerup', end);
+  btn.addEventListener('pointercancel', end);
+  btn.addEventListener('click', () => {
+    if (btn.dataset.dragged) { delete btn.dataset.dragged; return; }
+    openPop(t.type);
+  });
+  return el('li', { class: `build-card${block ? ' is-blocked' : ''}${need ? ' is-locked' : ''}` }, [btn]);
+}
+
+/* --- a card's details --- */
+
+function openPop(type) {
+  state.pop = type;
+  renderPop();
+}
+
+function closePop() {
+  if (!state.pop && refs.pop.hidden) return;
+  state.pop = null;
+  releaseCanvases(refs.pop);
+  clear(refs.pop);
+  refs.pop.hidden = true;
+}
+
+function renderPop() {
+  const t = state.types.get(state.pop);
+  if (!t || !state.buildMode) { closePop(); return; }
+  releaseCanvases(refs.pop);
+  clear(refs.pop);
+  const first = levelRow(t.type, 1);
+  const th = townHall();
+  const count = state.buildings.filter((b) => b.type === t.type).length;
+  const max = state.limits.get(`${t.type}:${th}`) ?? 0;
+  const block = buildBlock(t.type);
+  const range = rangeOf(t.type, 1);
+  const fight = buildingAt(t.type, 1);
+  const facts = [
+    ['Cost', [coinIcon(), el('span', { class: 'num', text: ` ${formatNumber(first.cost)}` })]],
+    ['Builds in', [first.build_seconds ? formatDuration(first.build_seconds) : 'At once']],
+    ['Built', [max ? `${count} of ${max}` : `Needs town hall ${unlockAt(t.type) ?? first.town_hall}`]],
+  ];
+  if (range) {
+    facts.push([range.label, [`${range.tiles} tiles${range.outer ? ` (flyers +${buildingAt(t.type, 1).airRange})` : ''}`]]);
+    if (DEFENSES.has(t.type) || TRAPS.has(t.type)) facts.push(['Damage', [`${formatNumber(fight.damage)}${TRAPS.has(t.type) ? ' to all nearby' : ' a shot'}`]]);
+    facts.push(['Hits', [range.hits]]);
+  }
+  if (t.type === 'goldmine') facts.push(['Makes', [`${formatNumber(first.gold_per_hour)} gold/h`]]);
+  if (t.type === 'vault') facts.push(['Stores', [`${formatNumber(first.capacity)} gold`]]);
+  refs.pop.append(...[
+    el('div', { class: 'keep-pop__head' }, [
+      el('span', { class: 'keep-pop__art' }, buildingIcon(t.type, t, 44, P)),
+      el('h2', { class: 'keep-pop__title', id: 'pop-title', tabindex: '-1', text: t.name }),
+      el('button', { class: 'btn btn--icon keep-pop__close', type: 'button', 'aria-label': 'Close', text: '×', onclick: closePop }),
+    ]),
+    el('p', { class: 'keep-pop__blurb', text: BUILDING_INFO[t.type]?.blurb ?? '' }),
+    el('dl', { class: 'keep-pop__facts' }, facts.map(([k, v]) => el('div', {}, [el('dt', { text: k }), el('dd', {}, v)]))),
+    block ? el('p', { class: 'keep-reason', text: block }) : null,
+    el('div', { class: 'keep-pop__actions' }, [
+      el('button', {
+        class: 'btn btn--primary', type: 'button', disabled: Boolean(block),
+        onclick: () => startPlacing(t.type),
+      }, [instant(t.type) ? 'Place' : 'Build']),
+      el('span', { class: 'faint keep-pop__tip', text: block ? '' : 'or drag its card up onto the map' }),
+    ]),
+  ].filter(Boolean));
+  refs.pop.hidden = false;
+  requestAnimationFrame(() => refs.pop.querySelector('h2')?.focus({ preventScroll: true }));
+}
+
+function toggleRanges() {
+  state.ranges = !state.ranges;
+  scene.setRanges(state.ranges);
+  renderBuildBar();
+  toast(state.ranges ? 'Every defence’s range is showing. Darker ground is covered twice; clear ground isn’t covered at all.' : 'Ranges hidden.', { type: 'info', duration: 2600 });
+}
+
 /* ============================================================= placing == */
 
-function startPlacing(type) {
-  state.placing = type;
-  closeSheet();
-  scene.startPlacing(type);
-  renderPlaceBar();
-
+function startPlacing(type, { at = null } = {}) {
+  const block = buildBlock(type);
+  if (block) { toast(block, { type: 'info' }); return; }
+  closePop();
+  if (state.selectMode) endSelect();
+  if (state.sheet) closeSheet();
+  state.editing = true;
+  scene.beginPlace(type, { multi: instant(type), paint: type === 'wall', at });
+  layoutChrome();
+  renderEditBar();
 }
 
-function renderPlaceBar() {
-  const g = scene.ghost;
-  if (!state.placing || !g) {
-    refs.place.hidden = true;
+/** The building being placed or moved: what, how much, and ✕ / ✓. */
+function renderEditBar() {
+  const e = scene.edit;
+  if (!e || !state.editing) return;
+  const n = e.items.length;
+  const bad = e.items.filter((it) => !it.valid).length;
+  let title;
+  let cost = 0;
+  let hint;
+  if (e.kind === 'place') {
+    const name = typeName(e.type);
+    cost = (levelRow(e.type, 1)?.cost ?? 0) * n;
+    const left = (state.limits.get(`${e.type}:${townHall()}`) ?? 0) - state.buildings.filter((b) => b.type === e.type).length;
+    title = e.multi ? `${name} ×${n}` : name;
+    if (bad) hint = n > 1 ? `${bad} of them ${bad === 1 ? 'is' : 'are'} on a taken spot: drag or tap ${bad === 1 ? 'it' : 'them'} away.` : 'That spot is taken. Drag it somewhere clear.';
+    else if (state.wallet.gold < cost) hint = `You need ${formatNumber(cost - state.wallet.gold)} more gold.`;
+    else if (e.paint) hint = n >= left ? `That’s every wall this town hall allows (${left}).` : 'Drag from a wall to draw a line · tap to add one · tap one to take it away';
+    else if (e.multi) hint = n >= left ? `That’s all this town hall allows (${left}).` : 'Tap to add more · tap one to take it away';
+    else hint = 'Drag it into place, or tap where it should go';
+  } else {
+    const moved = e.items.filter((it) => it.x !== it.fromX || it.y !== it.fromY).length;
+    title = n === 1 ? `Move ${typeName(e.items[0].type).toLowerCase()}` : `Move ${n} buildings`;
+    hint = bad ? 'Something’s in the way. Drag it somewhere clear.' : moved ? 'Let go anywhere green, then ✓' : 'Drag to move';
+  }
+  const ok = !bad && n > 0 && state.wallet.gold >= cost;
+  clear(refs.tool).append(...[
+    el('div', { class: 'keep-tool__text' }, [
+      el('b', { text: title }),
+      cost ? el('span', { class: `keep-tool__cost${state.wallet.gold < cost ? ' is-bad' : ''}` }, [coinIcon(), el('span', { class: 'num', text: formatNumber(cost) })]) : null,
+      el('span', { class: `keep-tool__hint${bad ? ' is-bad' : ''}`, 'aria-live': 'polite', text: hint }),
+    ]),
+    el('button', { class: 'keep-tool__btn keep-tool__btn--no', type: 'button', 'aria-label': 'Cancel', title: 'Cancel', onclick: cancelEdit }, ['✕']),
+    el('button', {
+      class: 'keep-tool__btn keep-tool__btn--yes', type: 'button', disabled: !ok,
+      'aria-label': e.kind === 'place' ? (n > 1 ? `Build all ${n}` : 'Build here') : 'Move here',
+      title: e.kind === 'place' ? 'Build' : 'Move',
+      onclick: (ev) => confirmEdit(ev.currentTarget),
+    }, ['✓']),
+  ].filter(Boolean));
+}
+
+function cancelEdit() {
+  if (!state.editing && !scene?.edit) return;
+  scene.endEdit();
+  state.editing = false;
+  layoutChrome();
+  if (state.selectMode) renderSelectBar();
+}
+
+async function confirmEdit(button) {
+  const e = scene.edit;
+  if (!e || e.items.some((it) => !it.valid)) return;
+  setBusy(button, true, '');
+  if (e.kind === 'place') {
+    const type = e.type;
+    const name = typeName(type);
+    try {
+      let rows;
+      let wallet;
+      if (e.items.length === 1 && !e.multi) {
+        const r = await call('game_build', { p_profile: state.profile.id, p_type: type, p_x: e.items[0].x, p_y: e.items[0].y }, 'Couldn’t build that.');
+        rows = [r.building];
+        wallet = r.wallet;
+      } else {
+        const r = await call('game_build_many', { p_profile: state.profile.id, p_type: type, p_spots: e.items.map((it) => ({ x: it.x, y: it.y })) }, 'Couldn’t build those.');
+        rows = r.buildings;
+        wallet = r.wallet;
+      }
+      state.buildings.push(...rows);
+      scene.endEdit();
+      state.editing = false;
+      layoutChrome();
+      setWallet(wallet);
+      pushScene();
+      renderBuildBar();
+      keepSound.play('build', { volume: 0.5 });
+      const left = rows.length === 1 && isBuilding(rows[0]) ? secondsLeft(rows[0]) : 0;
+      toast(rows.length > 1 ? `${rows.length} ${name.toLowerCase()}s built.` : left ? `${name} under way. Ready in ${formatDuration(left)}.` : `${name} built.`, { type: 'success' });
+    } catch (error) {
+      if (button.isConnected) setBusy(button, false);
+      toast(error.message, { type: 'error' });
+    }
     return;
   }
-  const first = levelRow(state.placing, 1);
-  refs.place.hidden = false;
-  clear(refs.place).append(
-    el('div', { class: 'keep-place__text' }, [
-      el('b', { text: typeName(state.placing) }),
-      el('span', { class: 'keep-place__cost' }, [coinIcon(), el('span', { class: 'num', text: ` ${formatNumber(first.cost)}` })]),
-      el('span', { class: `keep-place__hint${g.valid ? '' : ' is-bad'}`, text: g.valid ? 'Drag it into place' : 'That spot is taken — drag it somewhere clear' }),
-    ]),
-    el('button', { class: 'btn btn--secondary', type: 'button', text: 'Cancel', onclick: cancelPlacing }),
-    el('button', {
-      class: 'btn btn--primary',
-      type: 'button',
-      disabled: !g.valid,
-      onclick: (e) => confirmPlacing(e.currentTarget),
-    }, ['Build here']),
-  );
-}
-
-function cancelPlacing() {
-  if (!state.placing) return;
-  state.placing = null;
-  scene.clearGhost();
-  refs.place.hidden = true;
-}
-
-async function confirmPlacing(button) {
-  const g = scene.ghost;
-  if (!g || !g.valid) return;
-  setBusy(button, true, 'Building…');
+  // A move: shown at once, put back if the server says no.
+  const moves = e.items.filter((it) => it.x !== it.fromX || it.y !== it.fromY);
+  scene.endEdit();
+  state.editing = false;
+  layoutChrome();
+  if (state.selectMode) renderSelectBar();
+  if (!moves.length) return;
+  const before = moves.map((m) => ({ b: state.buildings.find((x) => x.id === m.id), x: m.fromX, y: m.fromY }));
+  for (const m of moves) Object.assign(state.buildings.find((x) => x.id === m.id) ?? {}, { x: m.x, y: m.y });
+  pushScene();
   try {
-    const result = await call('game_build', { p_profile: state.profile.id, p_type: g.type, p_x: g.x, p_y: g.y }, 'Couldn’t build that.');
-    state.buildings.push(result.building);
-    setWallet(result.wallet);
-    const name = typeName(g.type);
-    cancelPlacing();
-    pushScene();
-    select(result.building.id);
-    const left = isBuilding(result.building) ? secondsLeft(result.building) : 0;
-    toast(left ? `${name} under way. Ready in ${formatDuration(left)}.` : `${name} built.`, { type: 'success' });
+    if (moves.length === 1) await call('game_move', { p_profile: state.profile.id, p_building: moves[0].id, p_x: moves[0].x, p_y: moves[0].y }, 'Couldn’t move that.');
+    else await call('game_move_many', { p_profile: state.profile.id, p_moves: moves.map((m) => ({ id: m.id, x: m.x, y: m.y })) }, 'Couldn’t move those.');
   } catch (error) {
-    setBusy(button, false);
+    for (const o of before) if (o.b) Object.assign(o.b, { x: o.x, y: o.y });
+    pushScene();
+    toast(error.message, { type: 'error' });
+  }
+}
+
+/* ============================================================ selecting == */
+
+function startSelect(initial = []) {
+  if (!state.buildMode) enterBuildMode();
+  cancelEdit();
+  closePop();
+  state.selectMode = true;
+  state.selection = new Set(initial);
+  scene.setSelectMode(true);
+  scene.setSelection(state.selection);
+  layoutChrome();
+  renderSelectBar();
+}
+
+function endSelect() {
+  if (!state.selectMode) return;
+  state.selectMode = false;
+  state.selection = new Set();
+  scene?.setSelectMode(false);
+  scene?.setSelection([]);
+  layoutChrome();
+}
+
+function toggleSelected(b) {
+  if (!b) return;
+  if (state.selection.has(b.id)) state.selection.delete(b.id);
+  else state.selection.add(b.id);
+  scene.setSelection(state.selection);
+  keepSound.play('click', { volume: 0.4 });
+  renderSelectBar();
+}
+
+/** What upgrading every selected building at once would cost, or why it can't. */
+function bulkUpgrade() {
+  const list = state.buildings.filter((b) => state.selection.has(b.id));
+  if (!list.length) return null;
+  const th = townHall();
+  let cost = 0;
+  for (const b of list) {
+    const next = levelRow(b.type, levelNow(b) + 1);
+    if (isBuilding(b)) return { why: 'Some of them are being built.' };
+    if (!next) return { why: 'Some of them are at their highest level.' };
+    if (next.build_seconds > 0) return { why: list.length > 1 ? 'Only walls upgrade together. Pick just walls.' : null };
+    if (b.type !== 'townhall' && next.level > th) return { why: `Upgrade the town hall to level ${next.level} first.` };
+    if (next.town_hall > th) return { why: `Needs a level ${next.town_hall} town hall.` };
+    cost += next.cost;
+  }
+  return { cost, why: state.wallet.gold < cost ? `You need ${formatNumber(cost - state.wallet.gold)} more gold.` : null, list };
+}
+
+function renderSelectBar() {
+  if (!state.selectMode || state.editing) return;
+  const n = state.selection.size;
+  const up = n ? bulkUpgrade() : null;
+  clear(refs.tool).append(...[
+    el('div', { class: 'keep-tool__text' }, [
+      el('b', { 'aria-live': 'polite', text: n ? `${n} selected` : 'Select' }),
+      el('span', { class: 'keep-tool__hint', text: n ? 'Drag one to move them all · tap to add or take away' : 'Drag a box round buildings, or tap them' }),
+      up?.why ? el('span', { class: 'keep-tool__hint is-bad', text: up.why }) : null,
+    ]),
+    n && up && up.cost !== undefined
+      ? el('button', {
+        class: 'btn btn-game btn-game--gold btn-game--small keep-tool__up', type: 'button', disabled: Boolean(up.why),
+        'aria-label': `Upgrade all ${n} for ${formatNumber(up.cost)} gold`,
+        onclick: (ev) => upgradeSelected(ev.currentTarget),
+      }, ['Upgrade all · ', coinIcon(), ` ${formatNumber(up.cost)}`])
+      : null,
+    n ? el('button', { class: 'keep-tool__btn keep-tool__btn--plain', type: 'button', title: 'Clear the selection', 'aria-label': 'Clear the selection', onclick: () => { state.selection = new Set(); scene.setSelection(state.selection); renderSelectBar(); } }, ['⌫']) : null,
+    el('button', { class: 'keep-tool__btn keep-tool__btn--yes', type: 'button', title: 'Done', 'aria-label': 'Done selecting', onclick: () => { endSelect(); renderBuildBar(); } }, ['✓']),
+  ].filter(Boolean));
+}
+
+async function upgradeSelected(button) {
+  const up = bulkUpgrade();
+  if (!up || up.why || !up.list) return;
+  setBusy(button, true, 'Upgrading…');
+  try {
+    const r = await call('game_upgrade_many', { p_profile: state.profile.id, p_buildings: up.list.map((b) => b.id) }, 'Couldn’t upgrade those.');
+    for (const row of r.buildings) {
+      const i = state.buildings.findIndex((b) => b.id === row.id);
+      if (i >= 0) state.buildings[i] = row;
+    }
+    setWallet(r.wallet);
+    pushScene();
+    keepSound.play('build', { volume: 0.5 });
+    toast(`${r.buildings.length} upgraded.`, { type: 'success' });
+    renderSelectBar();
+  } catch (error) {
+    if (button.isConnected) setBusy(button, false);
     toast(error.message, { type: 'error' });
   }
 }
@@ -2131,23 +2497,6 @@ async function collect(b, button) {
     renderSheet();
   } catch (error) {
     if (button?.isConnected) setBusy(button, false);
-    toast(error.message, { type: 'error' });
-  }
-}
-
-async function moveBuilding(b, x, y, valid) {
-  if (!valid) {
-    toast('That spot is taken. Drag it somewhere clear.', { type: 'info', duration: 2200 });
-    return;
-  }
-  const before = { x: b.x, y: b.y };
-  Object.assign(b, { x, y });
-  pushScene();
-  try {
-    await call('game_move', { p_profile: state.profile.id, p_building: b.id, p_x: x, p_y: y }, 'Couldn’t move that.');
-  } catch (error) {
-    Object.assign(b, before);
-    pushScene();
     toast(error.message, { type: 'error' });
   }
 }
@@ -2788,7 +3137,7 @@ function tick() {
     }
     renderHud();
     refreshLife();
-    if (state.sheet === 'build') renderSheet();
+    renderBuildBar();
   }
   lastBusy = busy;
   const guardNode = refs.sheet.querySelector('[data-guard-countdown]');
@@ -2848,6 +3197,9 @@ export async function initKeepPage() {
     stage: document.getElementById('keep-stage'),
     canvas: document.getElementById('keep-canvas'),
     place: document.getElementById('keep-place'),
+    tool: document.getElementById('keep-tool'),
+    build: document.getElementById('keep-build'),
+    pop: document.getElementById('keep-pop'),
     sheet: document.getElementById('keep-sheet'),
     tabs: document.getElementById('keep-tabs'),
     heroModal: document.getElementById('hero-modal'),
@@ -2877,23 +3229,63 @@ export async function initKeepPage() {
   if (new URLSearchParams(window.location.search).get('debug') === '1') {
     window.__village = life;
     // For tests: open a building's sheet without tapping the canvas.
-    window.__keep = { select: (id) => select(id), buildings: () => state.buildings.map((b) => ({ id: b.id, type: b.type })) };
+    window.__keep = {
+      select: (id) => select(id),
+      buildings: () => state.buildings.map((b) => ({ id: b.id, type: b.type, x: b.x, y: b.y, level: b.level })),
+      // where a tile is on screen (client pixels), for tests that drag and tap
+      screenOf: (tx, ty) => {
+        const cam = scene.camera;
+        const r = refs.canvas.getBoundingClientRect();
+        return { x: r.left + cam.ox + tx * TILE * cam.s, y: r.top + cam.oy + ty * TILE * TILT * cam.s };
+      },
+      get edit() { return scene.edit; },
+      get selection() { return [...state.selection]; },
+      get camera() { return scene.camera; },
+      lookAt: (tx, ty) => scene.lookAt(tx, ty),
+      state: () => ({ buildMode: state.buildMode, editing: state.editing, selectMode: state.selectMode, ranges: state.ranges, sheet: state.sheet, pop: state.pop, gold: state.wallet.gold }),
+    };
   }
   scene = createBaseScene(refs.canvas, {
     life,
     onTap(b) {
-      cancelPlacing();
       keepSound.wake();
+      closePop();
       if (!b) { closeSheet(); return; }
       life.poke(b);      // the bell rings, the mine wheel races, anything else bounces
       select(b.id);
     },
     onCollect: (b, at) => collectFromBubble(b, at),
-    onMove: moveBuilding,
-    onGhost() { if (state.placing) renderPlaceBar(); },
+    // Something lifted off as a ghost (a building dragged, a card dropped): the toolbar takes over.
+    onEdit(edit) {
+      if (!edit) return;
+      if (!state.editing) {
+        state.editing = true;
+        if (state.sheet) closeSheet();
+        layoutChrome();
+      }
+      renderEditBar();
+    },
+    onEditBlocked: () => toast('That spot is taken.', { type: 'info', duration: 1400 }),
+    onEditFull: () => toast('That’s as many as this town hall allows.', { type: 'info', duration: 2000 }),
+    maxItems: (type) => (state.limits.get(`${type}:${townHall()}`) ?? 0) - state.buildings.filter((b) => b.type === type).length,
+    canSelect: () => state.buildMode && !state.editing && !state.selectMode,
+    onLongPress(target) {
+      startSelect(target ? [target.id] : []);
+      keepSound.play('click', { volume: 0.5 });
+      navigator.vibrate?.(12);
+    },
+    onSelectToggle: toggleSelected,
+    onBox(ids) {
+      for (const id of ids) state.selection.add(id);
+      scene.setSelection(state.selection);
+      renderSelectBar();
+    },
     locked: () => Boolean(state.scouting),
-    // The world runs under the tab bar, and under the sheet when one is open.
-    bottomInset: () => refs.tabs.offsetHeight + 12 + (refs.sheet.hidden ? 0 : refs.sheet.offsetHeight + 8),
+    // The world runs under the tab bar (or the build bar), and under the sheet when one is open.
+    bottomInset: () => (state.buildMode && !state.sheet ? refs.build.offsetHeight : refs.tabs.offsetHeight) + 12 + (refs.sheet.hidden ? 0 : refs.sheet.offsetHeight + 8),
+    // While dragging: the toolbar at the bottom and the HUD at the top are the screen's edges.
+    editInset: () => (refs.tool.hidden ? 0 : refs.tool.offsetHeight + 20),
+    topInset: () => refs.keep.querySelector('.keep-hud')?.offsetHeight ?? 0,
     // A shield is a glass dome over the keep: yours, or the one you're scouting.
     afterDraw(c, { t }) {
       const until = state.scouting ? (state.scouting.revenge ? null : state.scouting.wallet?.shield_until) : state.wallet.shield_until;
@@ -2915,8 +3307,11 @@ export async function initKeepPage() {
 
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape' || refs.heroModal.open || state.raid || state.battleOpen || worldMap) return;
-    if (state.placing) cancelPlacing();
+    if (state.pop) closePop();
+    else if (state.editing) cancelEdit();
+    else if (state.selectMode) { endSelect(); renderBuildBar(); }
     else if (state.sheet) closeSheet();
+    else if (state.buildMode) exitBuildMode();
     else if (state.scouting) { stopScouting(); renderTabs(); }
   });
 
@@ -2942,7 +3337,7 @@ export async function initKeepPage() {
     refreshRaids({ announce: true });
   });
 
-  refs.help.addEventListener('click', () => { cancelPlacing(); if (state.scouting) stopScouting(); openSheet('help'); });
+  refs.help.addEventListener('click', () => { exitBuildMode(); if (state.scouting) stopScouting(); openSheet('help'); });
   initNotifications({ host: refs.bell, profile, toastFn: toast, ui: { el, clear }, variant: 'game' });
 
   // The bell's poll says when a raid landed, a shield moved or a chest is waiting.
@@ -2988,7 +3383,7 @@ export async function initKeepPage() {
 
   // First visit: open the Build list so there's an obvious first move.
   if (state.buildings.length === 1) {
-    openSheet('build', { focus: false });
+    enterBuildMode();
     toast(`Welcome to ${GAME_NAME}. Every habit you tick pays 50 gold; spend it here.`, { type: 'info', duration: 6000 });
   }
 }
