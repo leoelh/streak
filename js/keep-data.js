@@ -13,7 +13,7 @@
  * imports nothing.
  */
 
-import { troopAt, BALANCE } from './keep-balance.js?v=69';
+import { troopAt, BALANCE } from './keep-balance.js?v=70';
 
 export const GAME_NAME = 'Kindlekeep';
 /** The plot, tiles across and down (BALANCE.land.grid). */
@@ -169,6 +169,12 @@ export const BUILDING_INFO = {
   market: { blurb: 'Stalls under striped awnings. Villagers come to shop, and on Fridays the whole village turns out.', icon: '🛒' },
   tavern: { blurb: 'Where the village gathers in the evening: music, songs, warm windows. Makes the village happier.', icon: '🍺' },
   herohall: { blurb: 'Your heroes wait outside it, and the one you keep home lives here. Open it to see and upgrade your heroes.', icon: '🛡️' },
+  flowerbed: { blurb: 'A bed of flowers. Decorations make the village happier.', icon: '🌷' },
+  lantern: { blurb: 'A lantern on a post that lights up at night. Decorations make the village happier.', icon: '🏮' },
+  bench: { blurb: 'Somewhere to sit and watch the keep go by. Decorations make the village happier.', icon: '🪑' },
+  tree: { blurb: 'A young tree for shade. Decorations make the village happier.', icon: '🌳' },
+  banner: { blurb: 'A banner in your own colour. Decorations make the village happier.', icon: '🚩' },
+  fountain: { blurb: 'A stone fountain for the square. It counts for a lot of happiness.', icon: '⛲' },
   path: { blurb: 'A stone path. Villagers go out of their way to walk on paths, and walk quicker on them. Draw a line of them between the places they go.', icon: '🪨' },
   trap: { blurb: 'Hidden spikes that hurt every troop on foot nearby. Raiders and scouts can’t see them until one goes off.', icon: '⚠️' },
 };
@@ -182,7 +188,7 @@ export const BUILD_CATEGORIES = [
   { key: 'resources', label: 'Resources', icon: '⛏️', types: ['goldmine', 'vault'] },
   { key: 'village', label: 'Village', icon: '🏡', types: ['house', 'bakery', 'blacksmith', 'builderhut', 'farm', 'market', 'tavern'] },
   { key: 'army', label: 'Army', icon: '⚔️', types: ['guardpost', 'herohall'] },
-  { key: 'decor', label: 'Decor', icon: '🌷', types: ['path'] },
+  { key: 'decor', label: 'Decor', icon: '🌷', types: ['path', 'flowerbed', 'lantern', 'bench', 'tree', 'banner', 'fountain'] },
 ];
 
 /** Placed in a line: drag from one to draw more along the finger. */

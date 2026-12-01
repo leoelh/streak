@@ -581,9 +581,27 @@ export const BALANCE = {
    * change both together and bump `version`.
    */
   keep: {
-    version: 1,
+    version: 2,
     builders: { start: 2, max: 4, gems: [60, 150] },
     blacksmith: { discount: [5, 6, 7, 8, 10] },
+    /**
+     * How many live in the village: a day with every habit done brings one
+     * more (up to the room: base + perTownHall a town hall level + each
+     * house's), a day with none done sends one away (never below `min`).
+     * Settled by game_village, a finished day at a time.
+     */
+    villagers: { start: 8, min: 4, base: 8, perTownHall: 2 },
+    /**
+     * Happiness, 0–100: the streak (full at `streakFull` days), today's
+     * habits done, a bakery, a tavern, and decorations (`decor` each, up to
+     * `decorMax`; a fountain counts `fountain`). From `happy` the mines pay
+     * `mineBonus`% more when collected; under `unhappy` the sky greys over.
+     */
+    happiness: {
+      streak: 25, streakFull: 14, habits: 30, noHabits: 15, bakery: 10, tavern: 10,
+      decor: 3, fountain: 9, decorMax: 25, decorTypes: ['flowerbed', 'lantern', 'bench', 'tree', 'banner', 'fountain'],
+      happy: 70, unhappy: 30, mineBonus: 10,
+    },
   },
 
   village: {

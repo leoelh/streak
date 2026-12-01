@@ -18,12 +18,12 @@
  * Positions are in tiles (TILE across, TILE×TILT deep), like the buildings.
  */
 
-import { TILE, TILT, drawCharacter } from './keep-art.js?v=69';
-import { BALANCE } from './keep-balance.js?v=69';
+import { TILE, TILT, drawCharacter } from './keep-art.js?v=70';
+import { BALANCE } from './keep-balance.js?v=70';
 import {
   TAU, rgba, mix, shade, rrect, circle, ellipse, paint, texture, blob,
   sprite, drawSprite, seeded, hash2,
-} from './keep-paint.js?v=69';
+} from './keep-paint.js?v=70';
 
 const D = TILE * TILT;           // world pixels per tile, going down
 export const PLOT = BALANCE.land.grid;
@@ -555,7 +555,7 @@ function paintBridge(c, P) {
 
 /* ========================================================= live: trees == */
 
-function paintTree(c, P, kind, size, variant) {
+export function paintTree(c, P, kind, size, variant) {
   const s = size;
   blob(c, 8 * s, 2 * s, 20 * s, 8 * s, P.outline, 0.38);
   if (kind === 'cactus') {

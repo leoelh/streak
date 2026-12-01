@@ -41,6 +41,15 @@
 --
 -- Step 3b: farm field (not in raids), market, tavern, hero hall
 --
+-- Step 7, the habits shape the village:
+--   game_keep_rules    version 2: villagers, happiness
+--   villagers, village_day  on game_profiles: settled a day at a time by
+--                      game_village (replaced: it now also returns the
+--                      headcount and the happiness)
+--   game_collect       replaced: a happy keep's mines pay a bonus
+--   decorations        flower bed, lantern, bench, young tree, banner,
+--                      fountain (not in raids; they raise happiness)
+--
 -- Like every game function: security definer, granted to authenticated
 -- only, the client never sends an amount.
 
@@ -998,6 +1007,234 @@ from (values
 cross join generate_series(1, 5) as th(level)
 on conflict (type, town_hall) do update set max_count = excluded.max_count;
 
+-- ====================================================================
+-- Step 7, the habits shape the village. game_keep_rules version 2 adds
+-- `villagers` and `happiness` (BALANCE.keep). game_village now settles the
+-- days gone by: every habit done brings a villager, none done sends one
+-- away. Happiness comes from the streak, today's habits, a bakery, a
+-- tavern and decorations; a happy keep's mines pay a bonus when collected.
+-- Decorations (flower beds, lanterns, benches, trees, banners, a fountain)
+-- go up at once and take no part in raids.
+-- ====================================================================
+
+insert into public.game_keep_rules (id, rules) values (1, '{
+  "version": 2,
+  "builders": { "start": 2, "max": 4, "gems": [60, 150] },
+  "blacksmith": { "discount": [5, 6, 7, 8, 10] },
+  "villagers": { "start": 8, "min": 4, "base": 8, "perTownHall": 2 },
+  "happiness": {
+    "streak": 25, "streakFull": 14, "habits": 30, "noHabits": 15, "bakery": 10, "tavern": 10,
+    "decor": 3, "fountain": 9, "decorMax": 25,
+    "decorTypes": ["flowerbed", "lantern", "bench", "tree", "banner", "fountain"],
+    "happy": 70, "unhappy": 30, "mineBonus": 10
+  }
+}'::jsonb)
+on conflict (id) do update set rules = excluded.rules, updated_at = now();
+
+alter table public.game_profiles add column if not exists villagers integer;
+alter table public.game_profiles add column if not exists village_day date;
+
+insert into public.game_building_types (type, name, width, height, max_level, sort) values
+  ('flowerbed', 'Flower bed', 1, 1, 1, 31),
+  ('lantern',   'Lantern',    1, 1, 1, 32),
+  ('bench',     'Bench',      1, 1, 1, 33),
+  ('tree',      'Young tree', 1, 1, 1, 34),
+  ('banner',    'Banner',     1, 1, 1, 35),
+  ('fountain',  'Fountain',   2, 2, 1, 36)
+on conflict (type) do update set
+  name = excluded.name, width = excluded.width, height = excluded.height,
+  max_level = excluded.max_level, sort = excluded.sort;
+update public.game_building_types set in_raids = false where type in ('flowerbed', 'lantern', 'bench', 'tree', 'banner', 'fountain');
+
+insert into public.game_building_levels
+  (type, level, cost, build_seconds, town_hall, hitpoints, damage, range, gold_per_hour, capacity)
+values
+  ('flowerbed', 1,  40, 0, 1, 1, 0, 0, 0, 0),
+  ('lantern',   1,  80, 0, 1, 1, 0, 0, 0, 0),
+  ('bench',     1,  60, 0, 1, 1, 0, 0, 0, 0),
+  ('tree',      1,  50, 0, 1, 1, 0, 0, 0, 0),
+  ('banner',    1, 100, 0, 1, 1, 0, 0, 0, 0),
+  ('fountain',  1, 600, 0, 2, 1, 0, 0, 0, 0)
+on conflict (type, level) do update set
+  cost = excluded.cost, build_seconds = excluded.build_seconds, town_hall = excluded.town_hall,
+  hitpoints = excluded.hitpoints, damage = excluded.damage, range = excluded.range,
+  gold_per_hour = excluded.gold_per_hour, capacity = excluded.capacity;
+
+insert into public.game_building_limits (type, town_hall, max_count)
+select l.type, th.level, (l.counts)[th.level]
+from (values
+  ('flowerbed', array[10, 15, 20, 25, 30]),
+  ('lantern',   array[6, 10, 14, 18, 22]),
+  ('bench',     array[4, 6, 8, 10, 12]),
+  ('tree',      array[10, 15, 20, 25, 30]),
+  ('banner',    array[4, 6, 8, 10, 12]),
+  ('fountain',  array[0, 1, 1, 2, 2])
+) as l(type, counts)
+cross join generate_series(1, 5) as th(level)
+on conflict (type, town_hall) do update set max_count = excluded.max_count;
+
+-- How many the village has room for: the base, more a town hall level, and every finished house.
+create or replace function public.game__village_room(p_profile uuid)
+returns integer
+language sql stable security definer set search_path = public, pg_temp
+as $$
+  select (r.rules #>> '{villagers,base}')::integer
+       + (r.rules #>> '{villagers,perTownHall}')::integer * (public.game__town_hall(p_profile) - 1)
+       + coalesce((select sum(l.capacity) from public.game_buildings b
+                   join public.game_building_levels l on l.type = b.type and l.level = b.level
+                   where b.profile_id = p_profile and b.type = 'house' and b.level >= 1), 0)
+  from public.game_keep_rules r where r.id = 1;
+$$;
+
+-- Happiness 0-100, and what it's made of.
+create or replace function public.game__happiness(p_profile uuid)
+returns jsonb
+language plpgsql stable security definer set search_path = public, pg_temp
+as $$
+declare
+  h jsonb := (select rules->'happiness' from public.game_keep_rules where id = 1);
+  v_today date := public.game__today(p_profile);
+  v_total integer;
+  v_done integer;
+  v_streak integer;
+  v_decor integer;
+  p_streak integer;
+  p_habits integer;
+  p_bakery integer;
+  p_tavern integer;
+  p_decor integer;
+begin
+  select count(*) into v_total from public.habits where profile_id = p_profile and active;
+  select count(distinct hb.id) into v_done from public.habits hb
+    join public.habit_entries e on e.habit_id = hb.id
+   where hb.profile_id = p_profile and hb.active and e.date = v_today and e.completed;
+  v_streak := greatest(public.game__streak(p_profile, v_today), public.game__streak(p_profile, v_today - 1));
+  p_streak := round((h->>'streak')::numeric * least(v_streak, (h->>'streakFull')::integer) / (h->>'streakFull')::numeric)::integer;
+  p_habits := case when v_total = 0 then (h->>'noHabits')::integer
+                   else round((h->>'habits')::numeric * v_done / v_total)::integer end;
+  p_bakery := case when exists (select 1 from public.game_buildings where profile_id = p_profile and type = 'bakery' and level >= 1) then (h->>'bakery')::integer else 0 end;
+  p_tavern := case when exists (select 1 from public.game_buildings where profile_id = p_profile and type = 'tavern' and level >= 1) then (h->>'tavern')::integer else 0 end;
+  select coalesce(sum(case when b.type = 'fountain' then (h->>'fountain')::integer else (h->>'decor')::integer end), 0) into v_decor
+    from public.game_buildings b
+   where b.profile_id = p_profile and b.level >= 1
+     and b.type in (select jsonb_array_elements_text(h->'decorTypes'));
+  p_decor := least(v_decor, (h->>'decorMax')::integer);
+  return jsonb_build_object(
+    'score', least(100, p_streak + p_habits + p_bakery + p_tavern + p_decor),
+    'parts', jsonb_build_object('streak', p_streak, 'habits', p_habits, 'bakery', p_bakery, 'tavern', p_tavern, 'decor', p_decor));
+end;
+$$;
+
+-- The village's view of the keep, as before, and now: the days gone by
+-- settled (a villager more for every day with every habit done, one less
+-- for a day with none, within the room), the headcount and the happiness.
+create or replace function public.game_village(p_profile uuid)
+returns jsonb
+language plpgsql security definer set search_path = public, pg_temp
+as $$
+declare
+  v_today date := public.game__today(p_profile);
+  v_minutes integer := coalesce((select (rules->>'attack_minutes')::integer from public.game_battle_rules where id = 1), 10);
+  r jsonb := (select rules->'villagers' from public.game_keep_rules where id = 1);
+  v_room integer := public.game__village_room(p_profile);
+  v_count integer;
+  v_day date;
+  v_total integer;
+  v_done integer;
+  v_joined integer := 0;
+  v_left integer := 0;
+  d date;
+begin
+  select villagers, village_day into v_count, v_day from public.game_profiles where profile_id = p_profile for update;
+  if found and r is not null then
+    if v_count is null then
+      v_count := least(v_room, (r->>'start')::integer);
+      v_day := v_today - 1;
+    end if;
+    -- every finished day since the last one settled (a month at most)
+    for d in select gs::date from generate_series(greatest(v_day + 1, v_today - 30), v_today - 1, interval '1 day') gs loop
+      select count(*) into v_total from public.habits where profile_id = p_profile and active and created_at::date <= d;
+      select count(distinct hb.id) into v_done from public.habits hb
+        join public.habit_entries e on e.habit_id = hb.id
+       where hb.profile_id = p_profile and hb.active and e.date = d and e.completed;
+      if v_total > 0 and v_done >= v_total and v_count < v_room then
+        v_count := v_count + 1; v_joined := v_joined + 1;
+      elsif v_total > 0 and v_done = 0 and v_count > (r->>'min')::integer then
+        v_count := v_count - 1; v_left := v_left + 1;
+      end if;
+    end loop;
+    v_count := least(v_count, greatest(v_room, (r->>'min')::integer));
+    update public.game_profiles set villagers = v_count, village_day = v_today - 1 where profile_id = p_profile;
+  end if;
+
+  return jsonb_build_object(
+    'habits', (select count(*) from public.habits where profile_id = p_profile and active),
+    'done', (select count(distinct h.id) from public.habits h
+              join public.habit_entries e on e.habit_id = h.id
+             where h.profile_id = p_profile and h.active and e.date = v_today and e.completed),
+    'streak', greatest(public.game__streak(p_profile, v_today), public.game__streak(p_profile, v_today - 1)),
+    'under_attack', exists (select 1 from public.game_attacks
+                             where defender = p_profile and status = 'active'
+                               and created_at > now() - make_interval(mins => v_minutes)),
+    'visits', (select coalesce(jsonb_agg(jsonb_build_object('by', payload->>'by', 'at', created_at) order by created_at), '[]'::jsonb)
+                 from public.game_notifications
+                where profile_id = p_profile and type = 'visit' and created_at > now() - interval '12 hours'),
+    'villagers', v_count,
+    'room', v_room,
+    'joined', v_joined,
+    'left', v_left,
+    'happiness', public.game__happiness(p_profile));
+end;
+$$;
+
+-- Empties a gold mine (as before); a happy keep gets a bonus on top,
+-- as far as the storage allows.
+create or replace function public.game_collect(p_profile uuid, p_building uuid)
+returns jsonb
+language plpgsql security definer set search_path = public, pg_temp
+as $$
+declare
+  v_b public.game_buildings%rowtype;
+  v_lvl public.game_building_levels%rowtype;
+  v_gold integer;
+  v_made integer;
+  v_room integer;
+  v_take integer;
+  v_bonus integer := 0;
+  h jsonb := (select rules->'happiness' from public.game_keep_rules where id = 1);
+begin
+  perform public.game__settle(p_profile);
+  select gold into v_gold from public.game_profiles where profile_id = p_profile for update;
+  select * into v_b from public.game_buildings
+   where id = p_building and profile_id = p_profile and type = 'goldmine' for update;
+  if v_b.id is null or v_b.level < 1 then
+    raise exception 'There''s no finished gold mine there to collect from.';
+  end if;
+
+  select * into v_lvl from public.game_building_levels where type = 'goldmine' and level = v_b.level;
+  v_made := least(v_lvl.capacity,
+    floor(v_lvl.gold_per_hour * extract(epoch from (now() - v_b.collected_at)) / 3600.0)::integer);
+  v_room := greatest(public.game__capacity(p_profile) - v_gold, 0);
+  v_take := least(v_made, v_room);
+
+  if v_made > 0 and v_take = 0 then
+    raise exception 'Your storage is full. Build or upgrade a vault to keep more gold.';
+  end if;
+
+  if v_take > 0 then
+    if h is not null and (public.game__happiness(p_profile)->>'score')::integer >= (h->>'happy')::integer then
+      v_bonus := least(floor(v_take * (h->>'mineBonus')::numeric / 100)::integer, v_room - v_take);
+    end if;
+    update public.game_profiles set gold = gold + v_take + v_bonus, updated_at = now() where profile_id = p_profile;
+    update public.game_buildings
+       set collected_at = now() - make_interval(secs => ((v_made - v_take) * 3600.0 / v_lvl.gold_per_hour))
+     where id = v_b.id;
+  end if;
+
+  return jsonb_build_object('collected', v_take + v_bonus, 'bonus', v_bonus, 'wallet', public.game__wallet(p_profile));
+end;
+$$;
+
 -- --------------------------------------------------------------------
 -- Who may call what.
 -- --------------------------------------------------------------------
@@ -1015,6 +1252,12 @@ revoke execute on function public.game_hire_builder(uuid) from public, anon;
 grant execute on function public.game_build(uuid, text, integer, integer) to authenticated;
 grant execute on function public.game_upgrade(uuid, uuid) to authenticated;
 grant execute on function public.game_hire_builder(uuid) to authenticated;
+revoke execute on function public.game__village_room(uuid) from public, anon, authenticated;
+revoke execute on function public.game__happiness(uuid) from public, anon, authenticated;
+revoke execute on function public.game_village(uuid) from public, anon;
+revoke execute on function public.game_collect(uuid, uuid) from public, anon;
+grant execute on function public.game_village(uuid) to authenticated;
+grant execute on function public.game_collect(uuid, uuid) to authenticated;
 grant execute on function public.game_clear_obstacle(uuid, integer) to authenticated;
 revoke execute on function public.game__fits(uuid, text, integer, integer, uuid) from public, anon, authenticated;
 revoke execute on function public.game_build_many(uuid, text, jsonb) from public, anon;

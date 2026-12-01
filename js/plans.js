@@ -7,14 +7,14 @@
  * you read.
  */
 
-import { supabase, describeError } from './supabase.js?v=69';
-import { requireSession, signOut, goTo, PICKER_PAGE } from './auth.js?v=69';
-import { requireActiveProfile } from './profiles.js?v=69';
+import { supabase, describeError } from './supabase.js?v=70';
+import { requireSession, signOut, goTo, PICKER_PAGE } from './auth.js?v=70';
+import { requireActiveProfile } from './profiles.js?v=70';
 import {
   el, clear, toast, topbar, emptyState, skeletonList, setBusy, showBanner,
   statRing, formatDate, todayISO, applyProfileTheme, beat,
-} from './ui.js?v=69';
-import { mountGreeting } from './greetings.js?v=69';
+} from './ui.js?v=70';
+import { mountGreeting } from './greetings.js?v=70';
 
 export const PLAN_STATUSES = [
   { value: 'active', label: 'Active' },

@@ -9172,6 +9172,11 @@ button.keep-chip:active { transform: scale(0.94); }
   .keep-build__cat:not([aria-selected='true']) .keep-build__cat-icon { font-size: 18px; }
 }
 
+/* The village's happiness in the HUD: a face and a number; green when happy, grey when glum. */
+.keep-chip--mood { padding-left: 6px; }
+.keep-chip--mood.is-happy { border-color: color-mix(in srgb, var(--keep-btn-green) 70%, transparent); box-shadow: 0 0 12px color-mix(in srgb, var(--keep-btn-green) 40%, transparent); }
+.keep-chip--mood.is-sad { filter: saturate(0.4); }
+
 /* ==========================================================================
    Form fields on touch screens — keep this last in the file
    iPhone Safari zooms the whole page in on any field under 16px and leaves it

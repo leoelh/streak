@@ -30,12 +30,12 @@
  * always happen. Reduced motion holds everything still.
  */
 
-import { TILE, TILT, drawCharacter } from './keep-art.js?v=69';
-import { footprint, heightOf } from './keep-art-buildings.js?v=69';
-import { rgba, mix, circle, ellipse, line, blob, rrect, paint, hash2, TAU } from './keep-paint.js?v=69';
-import { BALANCE } from './keep-balance.js?v=69';
-import { VILLAGER_LINES, VILLAGERS, GUARD_NAMES, PERSONALITY_LINES, TIME_LINES, CAT_LINES } from './keep-data.js?v=69';
-import { keepSound } from './keep-sound.js?v=69';
+import { TILE, TILT, drawCharacter } from './keep-art.js?v=70';
+import { footprint, heightOf } from './keep-art-buildings.js?v=70';
+import { rgba, mix, circle, ellipse, line, blob, rrect, paint, hash2, TAU } from './keep-paint.js?v=70';
+import { BALANCE } from './keep-balance.js?v=70';
+import { VILLAGER_LINES, VILLAGERS, GUARD_NAMES, PERSONALITY_LINES, TIME_LINES, CAT_LINES } from './keep-data.js?v=70';
+import { keepSound } from './keep-sound.js?v=70';
 
 const V = BALANCE.village;
 const D = TILE * TILT;
@@ -559,6 +559,8 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
   }
   // Rio and Leah: only in the owner's keep (setCats)
   let catsOn = false;
+  let population = null;   // how many live here (game_village), or null to count by the buildings
+  let happiness = 50;      // 0–100 (game_village): glum and grey below `unhappy`, a spring in their step from `happy`
   const cats = V.cats.list.map((d, i) => ({
     ...d, i, size: V.cats.size, x: cx(PLOT / 2 + i), y: cy(PLOT / 2 + 3), tx: 0, ty: 0, facing: 1, lift: 0, liftTo: 0,
     pose: 'sit', doing: 'sit', timer: 1 + i * 1.5, hidden: false, roof: null, y0: 0, draw: null, bubbleUntil: 0, line: '',
@@ -853,7 +855,8 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
   function headcount() {
     const th = townHall?.level ?? 1;
     const room = houses.reduce((sum, h) => sum + (h.room ?? 0), 0);
-    const n = Math.min(V.villagers.max, V.villagers.base + (th - 1) * V.villagers.perTownHall + room);
+    // the server's headcount when there is one (habits bring villagers and send them away)
+    const n = Math.min(V.villagers.max, population ?? (V.villagers.base + (th - 1) * V.villagers.perTownHall + room));
     if (raid) return Math.min(n, low ? V.villagers.lowMin + 2 : 10);
     return low ? Math.max(V.villagers.lowMin, Math.round(n * V.villagers.lowShare)) : n;
   }
@@ -947,6 +950,8 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
     if (staysHome(v)) { goHome(v); return; }
     if (v.role === 'villager' || v.role === 'kid') v.item = null;   // a broom from the repairs goes back
     if (sleepy()) v.speedK = V.villagers.sleepySpeed;
+    else if (mode === 'own' && happiness < BALANCE.keep.happiness.unhappy) v.speedK = V.villagers.sleepySpeed;
+    else if (mode === 'own' && happiness >= BALANCE.keep.happiness.happy) v.speedK = 1.15;
     if (guard) v.item = null;
     if (reacting('celebrate') && !guard) { goTile(v, props.square.i, 'cheer'); return; }
     if (reacting('repair') && !guard && v.role !== 'kid' && buildings.length) {
@@ -1328,6 +1333,11 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
       if (p.kind === SPARK || p.kind === CONF) p.vy += 90 * dt;
       if (p.kind === CONF) p.vx *= 0.98;
     }
+    // a happy village: a heart over someone now and then
+    if (mode === 'own' && !raid && !night && happiness >= BALANCE.keep.happiness.happy && hash2(Math.floor(now * 2), 61) > 0.985) {
+      const out = pool.filter((v) => v.active && !v.hidden && onScreen(v));
+      if (out.length) { const v = out[Math.floor(hash2(now, 62) * out.length) % out.length]; spawn(HEART, v.x, v.y - v.size, 0, -12, 1.4); }
+    }
     // a chatty villager says something now and then, to nobody in particular
     if (!raid && !night && now >= nextChat) {
       nextChat = now + V.personality.chattyEvery * (0.6 + hash2(now, 51) * 0.8);
@@ -1469,6 +1479,9 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
   /** Weather over the screen (identity transform, device pixels). */
   function drawSky(c, P, t, w, h, dpr, light) {
     if (raid) return;
+    if (mode === 'own' && happiness < BALANCE.keep.happiness.unhappy) {
+      c.save(); c.globalCompositeOperation = 'multiply'; c.fillStyle = rgba(mix(P.stoneLight, P.stone, 0.4), 0.3); c.fillRect(0, 0, w, h); c.restore();
+    }
     if (weather.kind === 'rain') {
       c.save(); c.globalCompositeOperation = 'multiply'; c.fillStyle = rgba(mix(P.stoneLight, P.waterLight, 0.4), 0.22); c.fillRect(0, 0, w, h); c.restore();
       if (!low && !cur.calm) {
@@ -1531,6 +1544,8 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
       else day.push(`${greet ? `${greet} ` : ''}Every habit done. Party in the square!`);
     } else if (greet) day.push(greet);
     if (v.doing === 'nap') return 'Zzz… huh? I wasn’t asleep!';
+    if (mode === 'own' && happiness < BALANCE.keep.happiness.unhappy) day.push('Everyone’s a bit glum lately.', 'Could do with some cheering up.', 'A bakery would be nice…');
+    if (mode === 'own' && happiness >= BALANCE.keep.happiness.happy) day.push('Best village in the valley!', 'Never been happier.');
     day.push(...(PERSONALITY_LINES[v.personality] ?? []));
     if (mode === 'own' && mood.streak >= 2) day.push(`${mood.streak} days in a row! Don’t stop now.`);
     if (reacting('repair')) day.push(...L.repair);
@@ -1656,6 +1671,10 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
     setGuards(list) { guardList = list ?? []; populate(); },
     /** Rio and Leah live in this keep (the owner's: setCats(true)), and come along when it's scouted. */
     setCats(on) { catsOn = Boolean(on) && !raid; },
+    /** How many live here (the server decides, by the habits). */
+    setPopulation(n) { const next = Number.isFinite(n) ? n : null; if (next !== population) { population = next; populate(); } },
+    /** The village's happiness, 0–100. */
+    setHappiness(n) { happiness = Number.isFinite(n) ? n : 50; },
     /** For tests: where the cats are and what they're doing. */
     get cats() { return cats.map((c) => ({ name: c.name, x: Math.round(c.x), y: Math.round(c.y), doing: c.doing, pose: c.pose, hidden: c.hidden, roof: Boolean(c.roof) })); },
     /** Heroes to show outside the hero hall: [{ key, level, home }]. */
@@ -1701,7 +1720,7 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
         out: pool.filter((v) => v.active && !v.hidden).length, inside: pool.filter((v) => v.active && v.hidden && v.where === 'hall').length,
         home: pool.filter((v) => v.active && v.hidden && v.where === 'home').length, active: pool.filter((v) => v.active).length,
         reaction: reaction && now < reaction.until ? reaction.kind : null, particles: parts.filter((p) => p.alive).length,
-        statue: statueTier(), flame: flameScale(), evening, friday, dayPart,
+        statue: statueTier(), flame: flameScale(), evening, friday, dayPart, happiness, population,
         at: Object.fromEntries(['tavern', 'shop', 'sell', 'farm', 'bake', 'home', 'lunch', 'stretch'].map((k) => [k, pool.filter((v) => v.active && v.doing === k).length])),
       };
     },

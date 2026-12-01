@@ -17,11 +17,12 @@
  * bigger and grander than the one before.
  */
 
-import { TILE, TILT, drawCharacter, coin } from './keep-art.js?v=69';
+import { TILE, TILT, drawCharacter, coin } from './keep-art.js?v=70';
+import { paintTree } from './keep-world.js?v=70';
 import {
   TAU, rgba, mix, shade, rrect, circle, ellipse, poly, pathOf, line, paint, litGrad, texture,
   blob, sprite, drawSprite, bucketFor, seeded, gameText, canvasScale,
-} from './keep-paint.js?v=69';
+} from './keep-paint.js?v=70';
 
 const LW = 1.4;   // outline width in world pixels
 
@@ -996,7 +997,7 @@ ART.guardpost = {
   },
   smoke: () => [],
   live(c, f, P, level, o) {
-    flag(c, P, f.x + 11, f.y - 24 - level * 5, o.flag ? rgba(o.flag) : rgba(P.roofAlt), o.t, 0.75);
+    flag(c, P, f.x + 11, f.y - 24 - level * 5, o.flag ?? rgba(P.roofAlt), o.t, 0.75);
   },
 };
 
@@ -1497,6 +1498,118 @@ ART.herohall = {
   smoke: () => [],
 };
 
+/* ========================================================== decorations == */
+
+/* Little things that make a village a home: they raise its happiness. */
+
+ART.flowerbed = {
+  height: () => 8,
+  draw(c, f, P) {
+    const { x, y, w, d } = f;
+    c.beginPath(); rrect(c, x + 3, y + 3, w - 6, d - 6, 4); paint(c, rgba(P.dirtDark), P, 1);
+    const cols = [P.flower1, P.flower2, P.flower3, P.btnGold];
+    for (let k = 0; k < 7; k += 1) {
+      const fx = x + 7 + (k % 4) * ((w - 14) / 3);
+      const fy = y + 7 + Math.floor(k / 4) * ((d - 12) / 1.5);
+      line(c, fx, fy + 3, fx, fy, rgba(P.leaf), 1.2);
+      circle(c, fx, fy - 1, 2.4, rgba(cols[k % cols.length]));
+      circle(c, fx, fy - 1, 0.9, rgba(P.btnGold));
+    }
+  },
+  lights: () => [],
+  smoke: () => [],
+};
+
+ART.lantern = {
+  height: () => 34,
+  draw(c, f, P) {
+    const cx = f.x + f.w / 2;
+    const by = f.y + f.d - 6;
+    ellipse(c, cx + 2, by + 1, 6, 2, rgba(P.outline, 0.25));
+    line(c, cx, by, cx, by - 26, rgba(P.outline), 3);
+    line(c, cx, by, cx, by - 26, rgba(P.woodDark), 1.6);
+    line(c, cx, by - 26, cx + 6, by - 26, rgba(P.woodDark), 1.6);
+    c.beginPath(); rrect(c, cx + 3, by - 25, 6, 8, 1.6); paint(c, rgba(P.fireCore), P, 1);
+  },
+  lights: (f) => [{ x: f.x + f.w / 2 + 6, y: f.y + f.d - 27, r: 7 }],
+  smoke: () => [],
+};
+
+ART.bench = {
+  height: () => 12,
+  draw(c, f, P) {
+    const { x, y, w, d } = f;
+    const by = y + d - 7;
+    ellipse(c, x + w / 2 + 2, by + 2, w * 0.4, 2.4, rgba(P.outline, 0.22));
+    for (const lx of [x + 6, x + w - 6]) line(c, lx, by + 1, lx, by - 5, rgba(P.woodDark), 2);
+    c.beginPath(); rrect(c, x + 3, by - 7, w - 6, 3.4, 1.2); paint(c, rgba(P.wood), P, 1);
+    c.beginPath(); rrect(c, x + 3, by - 13, w - 6, 3, 1.2); paint(c, rgba(P.woodLight), P, 1);
+  },
+  lights: () => [],
+  smoke: () => [],
+};
+
+ART.tree = {
+  height: () => 50,
+  draw(c, f, P) {
+    c.save();
+    c.translate(f.x + f.w / 2, f.y + f.d - 4);
+    paintTree(c, P, (f.x + f.y) % 3 ? 'oak' : 'autumn', 0.72, Math.round(f.x) % 3);
+    c.restore();
+  },
+  lights: () => [],
+  smoke: () => [],
+};
+
+ART.banner = {
+  height: () => 44,
+  draw(c, f, P) {
+    const cx = f.x + f.w / 2;
+    const by = f.y + f.d - 6;
+    ellipse(c, cx + 2, by + 1, 6, 2, rgba(P.outline, 0.25));
+    c.beginPath(); rrect(c, cx - 4, by - 4, 8, 5, 1.4); paint(c, rgba(P.stone), P, 1);
+    line(c, cx, by - 2, cx, by - 38, rgba(P.outline), 3);
+    line(c, cx, by - 2, cx, by - 38, rgba(P.woodDark), 1.6);
+    circle(c, cx, by - 39, 1.8, rgba(P.gold));
+  },
+  /** The cloth, in the owner's colour, moving in the wind. */
+  live(c, f, P, level, o) {
+    flag(c, P, f.x + f.w / 2, f.y + f.d - 36, o.flag ?? rgba(P.roofAlt), o.t, 0.9);
+  },
+  lights: () => [],
+  smoke: () => [],
+};
+
+ART.fountain = {
+  height: () => 30,
+  draw(c, f, P) {
+    const cx = f.x + f.w / 2;
+    const cy = f.y + f.d * 0.6;
+    ellipse(c, cx + 3, cy + 8, 26, 8, rgba(P.outline, 0.22));
+    cylinder(c, P, cx, cy + 6, 24, 11, 7, P.stoneLight, { face: 'stone', seed: 301 });
+    c.beginPath(); c.ellipse(cx, cy - 1, 20, 8, 0, 0, TAU); c.fillStyle = rgba(P.water); c.fill();
+    cylinder(c, P, cx, cy - 1, 4, 2, 16, P.stone, { seed: 302 });
+    c.beginPath(); c.ellipse(cx, cy - 17, 9, 3.6, 0, 0, TAU); paint(c, rgba(P.stoneLight), P, 1);
+  },
+  live(c, f, P, level, o) {
+    const cx = f.x + f.w / 2;
+    const cy = f.y + f.d * 0.6;
+    // water arcing out of the top bowl, and rings on the pool
+    for (let k = 0; k < 4; k += 1) {
+      const a = (k / 4) * TAU + 0.4;
+      c.beginPath();
+      c.moveTo(cx, cy - 19);
+      c.quadraticCurveTo(cx + Math.cos(a) * 10, cy - 26, cx + Math.cos(a) * 15, cy - 1 + Math.sin(a) * 5);
+      c.strokeStyle = rgba(P.waterLight, 0.85); c.lineWidth = 1.4; c.stroke();
+    }
+    const r = (o.t * 0.8) % 1;
+    c.beginPath(); c.ellipse(cx, cy - 1, 6 + r * 13, (6 + r * 13) * 0.4, 0, 0, TAU);
+    c.strokeStyle = rgba(P.foam ?? P.white, 0.6 * (1 - r)); c.lineWidth = 1; c.stroke();
+  },
+  lights: () => [],
+  smoke: () => [],
+};
+
 /* --- a stone path: flat flagstones that run on into the next tile ------- */
 
 ART.path = {
@@ -1547,6 +1660,7 @@ export const HEIGHTS = {
   townhall: 120, goldmine: 50, vault: 46, archer: 84, cannon: 42, magetower: 110, wall: 22, trap: 4, site: 26, barracks: 64,
   guardpost: 74, watchtower: 118, crossbow: 65, bombtrap: 8, tarpit: 6, path: 2,
   house: 67, bakery: 70, blacksmith: 68, builderhut: 64, farm: 18, market: 46, tavern: 72, herohall: 106,
+  flowerbed: 8, lantern: 34, bench: 12, tree: 50, banner: 44, fountain: 30,
 };
 
 export function heightOf(type, level) {

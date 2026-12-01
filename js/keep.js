@@ -25,38 +25,38 @@
  * hero's raid special, and a tip in the defence log on where raids came from.
  */
 
-import './keep-debug.js?v=69';   // ?debug=1 only: the memory overlay; first, to see every canvas
-import { supabase, describeError } from './supabase.js?v=69';
-import { requireSession } from './auth.js?v=69';
-import { requireActiveProfile, listProfiles } from './profiles.js?v=69';
-import { el, clear, toast, setBusy, applyProfileTheme, emptyState, initials, skeletonList, fireConfetti } from './ui.js?v=69';
-import { announceWallet, COIN_SVG } from './gold.js?v=69';
-import { deviceTimezone, openChest } from './rewards.js?v=69';
-import { initNotifications, refreshNotifications, notify } from './notifications.js?v=69';
-import { createVillage } from './keep-life.js?v=69';
-import { leagueBadge, leagueOf, nextLeague, spanText, shieldLeft, seasonName, LEAGUES } from './keep-league.js?v=69';
-import { drawShieldDome } from './keep-world.js?v=69';
+import './keep-debug.js?v=70';   // ?debug=1 only: the memory overlay; first, to see every canvas
+import { supabase, describeError } from './supabase.js?v=70';
+import { requireSession } from './auth.js?v=70';
+import { requireActiveProfile, listProfiles } from './profiles.js?v=70';
+import { el, clear, toast, setBusy, applyProfileTheme, emptyState, initials, skeletonList, fireConfetti } from './ui.js?v=70';
+import { announceWallet, COIN_SVG } from './gold.js?v=70';
+import { deviceTimezone, openChest } from './rewards.js?v=70';
+import { initNotifications, refreshNotifications, notify } from './notifications.js?v=70';
+import { createVillage } from './keep-life.js?v=70';
+import { leagueBadge, leagueOf, nextLeague, spanText, shieldLeft, seasonName, LEAGUES } from './keep-league.js?v=70';
+import { drawShieldDome } from './keep-world.js?v=70';
 import {
   GAME_NAME, CHARACTERS, RARITIES, BUILDING_INFO, BUILDERS, MAX_CHARACTER_LEVEL, GRID, GUARDS, BUILD_CATEGORIES, categoryOf, PAINTABLE,
   characterInfo, statsAt, levelNow, isBuilding, secondsLeft, formatDuration, gemsToFinish,
   mineStock, formatNumber,
-} from './keep-data.js?v=69';
-import { readKeepPalette, characterCanvas, paintPortrait, TILE, TILT } from './keep-art.js?v=69';
-import { buildingIcon } from './keep-art-buildings.js?v=69';
-import { createBaseScene } from './keep-scene.js?v=69';
+} from './keep-data.js?v=70';
+import { readKeepPalette, characterCanvas, paintPortrait, TILE, TILT } from './keep-art.js?v=70';
+import { buildingIcon } from './keep-art-buildings.js?v=70';
+import { createBaseScene } from './keep-scene.js?v=70';
 import {
   BALANCE, buildingAt, troopAt, rulesMatch, rulesBehind, DEFENSES, TRAPS, wallMaterial, clearCost, landRulesMatch,
   upgradeCost, smithDiscount,
   campaignRulesMatch, rivalryRulesMatch, trophyPreview, achievementInfo,
-} from './keep-balance.js?v=69';
-import { openRaid, shortName } from './keep-battle.js?v=69';
-import { openCampaign, mapThumbnail } from './keep-campaign.js?v=69';
-import { openWorldMap } from './keep-worldmap.js?v=69';
-import { WORLDS, levelSpec, dailySpec, endlessSpec, weeklySpec, fromIndex, indexOf } from './keep-levels.js?v=69';
-import { heroStats, heroLevelFor } from './keep-td.js?v=69';
-import { keepSound } from './keep-sound.js?v=69';
-import { releaseCanvases, graphics, setGraphics } from './keep-paint.js?v=69';
-import { rangeOf, heroReach } from './keep-ranges.js?v=69';
+} from './keep-balance.js?v=70';
+import { openRaid, shortName } from './keep-battle.js?v=70';
+import { openCampaign, mapThumbnail } from './keep-campaign.js?v=70';
+import { openWorldMap } from './keep-worldmap.js?v=70';
+import { WORLDS, levelSpec, dailySpec, endlessSpec, weeklySpec, fromIndex, indexOf } from './keep-levels.js?v=70';
+import { heroStats, heroLevelFor } from './keep-td.js?v=70';
+import { keepSound } from './keep-sound.js?v=70';
+import { releaseCanvases, graphics, setGraphics } from './keep-paint.js?v=70';
+import { rangeOf, heroReach } from './keep-ranges.js?v=70';
 
 const NOT_SET_UP = new Set(['PGRST202', '42883', '42P01', 'PGRST205']);
 
@@ -101,6 +101,9 @@ const state = {
   // and the server's copy of BALANCE.land (game_land_rules).
   obstacles: [],
   land: { missing: false, rules: null },
+  // The village's mood and headcount (game_village): { score, parts }, and how many live there.
+  happiness: null,
+  villagers: null,
 };
 
 let refs = {};
@@ -1562,6 +1565,18 @@ function renderChips() {
   const rewards = state.league.unclaimed.length + achievementsToClaim();
   if (!s && rewards) chip.append(el('span', { class: 'keep-chip__dot', 'aria-hidden': 'true' }));
   refs.chips.append(chip);
+  if (!s && state.happiness) {
+    const H = BALANCE.keep.happiness;
+    const score = state.happiness.score;
+    const face = score >= H.happy ? '😊' : score < H.unhappy ? '☹️' : '🙂';
+    refs.chips.append(el('button', {
+      class: `keep-chip keep-chip--mood${score >= H.happy ? ' is-happy' : score < H.unhappy ? ' is-sad' : ''}`,
+      type: 'button',
+      'aria-label': `Village happiness ${score} of 100${state.villagers ? `, ${state.villagers} villagers` : ''}. What it's made of.`,
+      title: 'How happy the village is',
+      onclick: () => explainHappiness(),
+    }, [el('span', { class: 'keep-chip__icon', 'aria-hidden': 'true', text: face }), el('b', { class: 'num', text: String(score) })]));
+  }
   const left = shieldLeft(s ? s.wallet?.shield_until : state.wallet.shield_until);
   if (left) {
     refs.chips.append(el('span', {
@@ -2079,6 +2094,7 @@ function renderHelpSheet() {
       'A hundred levels against the Gloom over five worlds, plus Today’s map, Endless and the Weekly boss. It pays a little gold, cards and hero XP; real life pays more.'),
     section('🏡', 'The village',
       'Villagers live round your keep: miners cart gold to the vault, builders climb the scaffolding, and your guards keep watch by their post. When a raid comes they run into the town hall, and afterwards they repair, or celebrate if the keep held.',
+      `A day with every habit done brings a new villager (if the houses have room); a day with none sends one away. The face in the top bar is the village’s happiness: your streak, today’s habits, a bakery, a tavern and decorations. From ${BALANCE.keep.happiness.happy} the mines pay ${BALANCE.keep.happiness.mineBonus}% more; under ${BALANCE.keep.happiness.unhappy} the sky turns grey.`,
       'Every villager has a name and a personality: tap one to hear what they think. Rio and Leah, the two cats, live in the keep too; tap them for a hello.',
       'They keep Morocco time: out of the houses with a stretch at sunrise, lunch together in the square at noon, the tavern in the evening, home at sunset, asleep at night with torches on the walls.',
       'Finish every habit for a festival in the square; with none done yet, the village is sleepy. Your streak raises a statue and feeds a flame on the town hall. Tap a villager to hear what’s on their mind, and tap a mine’s coin bubble to collect.'),
@@ -2341,6 +2357,37 @@ function toggleRanges() {
   scene.setRanges(state.ranges);
   renderBuildBar();
   toast(state.ranges ? 'Every defence’s range is showing. Darker ground is covered twice; clear ground isn’t covered at all.' : 'Ranges hidden.', { type: 'info', duration: 2600 });
+}
+
+/* ========================================================== happiness == */
+
+/** The happiness chip's popover: the score, what it's made of, and what it does. */
+function explainHappiness() {
+  const H = BALANCE.keep.happiness;
+  const h = state.happiness;
+  if (!h) return;
+  exitBuildMode();
+  closeSheet();
+  state.pop = 'happiness';
+  releaseCanvases(refs.pop);
+  clear(refs.pop);
+  const P2 = h.parts ?? {};
+  const rows = [
+    ['Your streak', P2.streak, H.streak], ['Today’s habits', P2.habits, H.habits], ['A bakery', P2.bakery, H.bakery],
+    ['A tavern', P2.tavern, H.tavern], ['Decorations', P2.decor, H.decorMax],
+  ];
+  const mood = h.score >= H.happy ? `Happy: the mines pay ${H.mineBonus}% more when you collect.`
+    : h.score < H.unhappy ? 'Unhappy: grey skies, and glum faces round the square.' : `Content. From ${H.happy} the mines pay ${H.mineBonus}% more.`;
+  refs.pop.append(
+    el('div', { class: 'keep-pop__head' }, [
+      el('span', { class: 'keep-pop__art keep-pop__emoji', 'aria-hidden': 'true', text: h.score >= H.happy ? '😊' : h.score < H.unhappy ? '☹️' : '🙂' }),
+      el('h2', { class: 'keep-pop__title', id: 'pop-title', tabindex: '-1', text: `Happiness ${h.score}/100` }),
+      el('button', { class: 'btn btn--icon keep-pop__close', type: 'button', 'aria-label': 'Close', text: '×', onclick: closePop }),
+    ]),
+    el('p', { class: 'keep-pop__blurb', text: `${mood}${state.villagers ? ` ${state.villagers} villagers live here: a day with every habit done brings one more, a day with none sends one away.` : ''}` }),
+    el('dl', { class: 'keep-pop__facts' }, rows.map(([k, v, max]) => el('div', {}, [el('dt', { text: k }), el('dd', { class: 'num', text: `${v ?? 0} / ${max}` })]))),
+  );
+  refs.pop.hidden = false;
 }
 
 /* =========================================================== the land == */
@@ -2658,7 +2705,7 @@ async function collect(b, button) {
     const [row] = await read(supabase.from('game_buildings').select('*').eq('id', b.id), 'Couldn’t refresh the mine.');
     if (row) replaceBuilding(row);
     setWallet(result.wallet);
-    toast(result.collected ? `+${formatNumber(result.collected)} gold collected.` : 'Nothing to collect yet.', { type: result.collected ? 'success' : 'info', duration: 2200 });
+    toast(result.collected ? `+${formatNumber(result.collected)} gold collected${result.bonus ? ` (${formatNumber(result.bonus)} of it from a happy village)` : ''}.` : 'Nothing to collect yet.', { type: result.collected ? 'success' : 'info', duration: 2400 });
     renderSheet();
   } catch (error) {
     if (button?.isConnected) setBusy(button, false);
@@ -3219,6 +3266,19 @@ async function loadVillage() {
   try {
     const v = await call('game_village', { p_profile: state.profile.id }, 'Couldn’t check on the village.', T);
     life.setMood({ total: v.habits ?? 0, done: v.done ?? 0, streak: v.streak ?? 0, color: rgbOf(state.profile.avatar_color) });
+    // the headcount and the mood, both the server's
+    if (v.villagers !== undefined && v.villagers !== null) {
+      state.villagers = v.villagers;
+      life.setPopulation(v.villagers);
+      if (v.joined > 0) toast(v.joined === 1 ? 'A new villager moved in: every habit was done!' : `${v.joined} new villagers moved in: every habit done, day after day.`, { type: 'success', duration: 5000 });
+      if (v.left > 0) toast(v.left === 1 ? 'A villager packed up and left: no habit done that day.' : `${v.left} villagers left: days with no habit done.`, { type: 'info', duration: 5000 });
+    }
+    if (v.happiness) {
+      const before = state.happiness?.score;
+      state.happiness = v.happiness;
+      life.setHappiness(v.happiness.score);
+      if (before !== v.happiness.score) renderChips();
+    }
     if (v.under_attack && !villageAlarm) {
       villageAlarm = true;
       life.setAlarm(true);
