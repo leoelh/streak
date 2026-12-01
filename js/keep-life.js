@@ -1891,6 +1891,8 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
     get cats() { return cats.map((c) => ({ name: c.name, x: Math.round(c.x), y: Math.round(c.y), doing: c.doing, pose: c.pose, hidden: c.hidden, roof: Boolean(c.roof) })); },
     /** 0..1: the mosque's glow at the prayer times. */
     prayer: () => (mosque && !raid ? prayerGlow() : 0),
+    /** 'clear' | 'rain' | 'snow': the sky the 3D keep draws. */
+    weatherKind: () => (raid ? 'clear' : weather.kind),
     /** Heroes to show outside the hero hall: [{ key, level, home }]. */
     setHeroes(list) { heroes = list ?? []; buildPropItems(); },
     setMood(m) { mood = { ...mood, ...m }; },

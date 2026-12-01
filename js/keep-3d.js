@@ -1,0 +1,289 @@
+/**
+ * Kindlekeep's 3D stage: one Three.js renderer, scene, camera and set of
+ * lights, made to be reused by every 3D screen (the keep now; raids and the
+ * campaign later). It knows nothing about buildings or villagers: those are
+ * keep-world3d.js and keep-actors.js.
+ *
+ * Three.js (and its add-ons) come from jsDelivr's ESM builds of one pinned
+ * version. Every add-on imports the core from the same URL, so there's one
+ * copy of Three.js and no import map. It's only ever loaded by the game
+ * pages (keep.html), and only when a 3D screen opens.
+ *
+ * The camera is orthographic and looks down at asin(TILT) ≈ 51°: exactly
+ * the squash the painted 2D keep used (a tile TILE wide, TILE × TILT deep),
+ * so the 2D scene's camera state (ox, oy, s) drives it 1:1, and every
+ * gesture, tap and drag works out tiles the same way as before.
+ *
+ * World units: one unit is one tile. X runs east, Z runs south (down the
+ * screen), Y is up. A point on the ground in 2D world pixels (x, y) is at
+ * X = x / TILE, Z = y / (TILE × TILT).
+ *
+ * Memory (iPhone): pixel ratio at most 2 (Low: 1), the shadow map at most
+ * 2048 (1024 on a phone, none on Low), and dispose() gives back every
+ * geometry, material, texture and the GL context when the page goes.
+ */
+
+import { TILE, TILT } from './keep-art.js?v=74';
+
+export const THREE_VERSION = '0.170.0';
+const CDN = `https://cdn.jsdelivr.net/npm/three@${THREE_VERSION}`;
+const PHONE = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+
+/** Where the packed models live (tools/pack-3d.mjs builds them). */
+export const ASSETS = new URL('assets/3d/game/', document.baseURI).href;
+// the page's version (bump-version.ps1 stamps it on this module's import): a new one fetches the models afresh
+export const ASSET_VERSION = new URL(import.meta.url).searchParams.get('v') ?? '0';
+
+let libPromise = null;
+/** Three.js and the add-ons the game uses, loaded once. */
+export function loadThree() {
+  if (!libPromise) {
+    libPromise = Promise.all([
+      import(`${CDN}/+esm`),
+      import(`${CDN}/examples/jsm/loaders/GLTFLoader.js/+esm`),
+      import(`${CDN}/examples/jsm/utils/SkeletonUtils.js/+esm`),
+      import(`${CDN}/examples/jsm/utils/BufferGeometryUtils.js/+esm`),
+    ]).then(([THREE, G, SU, BGU]) => ({ THREE, GLTFLoader: G.GLTFLoader, SkeletonUtils: SU, BufferGeometryUtils: BGU }))
+      .catch((error) => { libPromise = null; throw error; });
+  }
+  return libPromise;
+}
+
+/** A glTF/GLB file from the game's assets, loaded once and shared. */
+const gltfCache = new Map();
+export async function loadModel(file) {
+  if (!gltfCache.has(file)) {
+    gltfCache.set(file, loadThree().then(({ GLTFLoader }) => new Promise((resolve, reject) => {
+      new GLTFLoader().load(`${ASSETS}${file}?v=${ASSET_VERSION}`, resolve, undefined, reject);
+    })).catch((error) => { gltfCache.delete(file); throw error; }));
+  }
+  return gltfCache.get(file);
+}
+
+/** Ground (2D world pixels) to 3D units. */
+export const toX = (px) => px / TILE;
+export const toZ = (py) => py / (TILE * TILT);
+export const ELEVATION = Math.asin(TILT);   // the camera's look down from the horizontal
+
+/* ============================================================== colours == */
+
+function lerpColor(THREE, out, a, b, t) { return out.copy(a).lerp(b, t); }
+
+/**
+ * The sky by the hour (Morocco time, 0–24): sun height and colour, the
+ * light's strength, the sky and fog colours.
+ */
+const KEYS = [
+  // hour, sun colour, sun strength, sky (hemisphere top), ground bounce, fog/background
+  [0, 0x6f86c9, 0.35, 0x1c2a52, 0x10151f, 0x141c33],
+  [5, 0x7f8fd0, 0.4, 0x2a3866, 0x161b26, 0x1d2744],
+  [6.3, 0xffa36b, 1.2, 0xf2b08f, 0x4a3b2c, 0xe8b39a],
+  [8, 0xffe1b0, 2.4, 0xbfd8f2, 0x5a5136, 0xcfe0ee],
+  [12, 0xfff1d8, 2.8, 0xc6e0fb, 0x5f5a3c, 0xd6e6f3],
+  [17, 0xffdca8, 2.5, 0xc0d6ee, 0x5a5036, 0xd2dfea],
+  [19, 0xff9a5c, 1.6, 0xf0a880, 0x4b3828, 0xe9ad8d],
+  [20.3, 0x8a7fd0, 0.6, 0x3b3f72, 0x1a1a28, 0x2b2f52],
+  [21.5, 0x6f86c9, 0.38, 0x1c2a52, 0x10151f, 0x141c33],
+  [24, 0x6f86c9, 0.35, 0x1c2a52, 0x10151f, 0x141c33],
+];
+
+/* =============================================================== stage == */
+
+/**
+ * The renderer, scene, camera and lights on a canvas.
+ *   lib        loadThree()'s result
+ *   quality    'high' | 'low'
+ */
+export function createStage(canvas, lib, { quality = 'high' } = {}) {
+  const { THREE } = lib;
+  const high = quality !== 'low';
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: high, alpha: false, powerPreference: 'high-performance', stencil: false });
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, high ? 2 : 1));
+  renderer.shadowMap.enabled = high;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.autoUpdate = true;
+
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0xcfe0ee);
+  scene.fog = new THREE.Fog(0xcfe0ee, 60, 140);
+
+  const camera = new THREE.OrthographicCamera(-10, 10, 10, -10, 1, 400);
+  const DIST = 90;          // how far back the camera stands (orthographic: only depth and fog care)
+
+  const hemi = new THREE.HemisphereLight(0xc6e0fb, 0x5f5a3c, 1.1);
+  scene.add(hemi);
+  const sun = new THREE.DirectionalLight(0xfff1d8, 2.6);
+  sun.castShadow = high;
+  const map = PHONE ? 1024 : 2048;
+  sun.shadow.mapSize.set(map, map);
+  sun.shadow.bias = -0.0006;
+  sun.shadow.normalBias = 0.02;
+  sun.shadow.radius = 3;
+  scene.add(sun);
+  scene.add(sun.target);
+
+  const target = new THREE.Vector3();
+  const view = { w: 1, h: 1, x0: 0, x1: 0, z0: 0, z1: 0, cx: 0, cz: 0, s: 1 };
+  const tmpA = new THREE.Color();
+  const tmpB = new THREE.Color();
+  const sunOff = new THREE.Vector3(-22, 34, -16);   // where the sun stands from the middle of the view
+  let night = 0;
+
+  /**
+   * Follows the 2D scene's camera: cam.ox, cam.oy (CSS px where world 0,0
+   * sits), cam.s (CSS px per world pixel), css.w × css.h the canvas.
+   * shake: { x, y } in CSS px.
+   */
+  function sync(cam, css, shake = null) {
+    if (canvas.width !== Math.round(css.w * renderer.getPixelRatio()) || canvas.height !== Math.round(css.h * renderer.getPixelRatio())) {
+      renderer.setSize(css.w, css.h, false);
+    }
+    const unit = TILE * cam.s;                 // CSS px per tile, across
+    const sx = shake ? shake.x : 0;
+    const sy = shake ? shake.y : 0;
+    const cx = (css.w / 2 - cam.ox - sx) / unit;
+    const cz = (css.h / 2 - cam.oy - sy) / (unit * TILT);
+    const hw = css.w / 2 / unit;
+    const hh = css.h / 2 / unit;
+    camera.left = -hw; camera.right = hw; camera.top = hh; camera.bottom = -hh;
+    camera.near = 1; camera.far = DIST * 2.5;
+    target.set(cx, 0, cz);
+    camera.position.set(cx, Math.sin(ELEVATION) * DIST, cz + Math.cos(ELEVATION) * DIST);
+    camera.up.set(0, 1, 0);
+    camera.lookAt(target);
+    camera.updateProjectionMatrix();
+    Object.assign(view, {
+      w: css.w, h: css.h, s: cam.s, cx, cz,
+      x0: cx - hw, x1: cx + hw, z0: cz - hh / TILT, z1: cz + hh / TILT,
+    });
+    // the sun's shadow covers what's in view (and a little round it), no more
+    const reach = Math.max(hw, hh / TILT) * 1.25 + 3;
+    sun.target.position.set(cx, 0, cz);
+    sun.position.set(cx + sunOff.x, sunOff.y, cz + sunOff.z);
+    const sc = sun.shadow.camera;
+    sc.left = -reach; sc.right = reach; sc.top = reach; sc.bottom = -reach;
+    sc.near = 1; sc.far = 110;
+    sc.updateProjectionMatrix();
+    // fog: the far (top) side of the view fades a little toward the sky
+    scene.fog.near = DIST - hh * 0.2;
+    scene.fog.far = DIST + hh * 1.9 + 30;
+  }
+
+  /** The time of day (hour 0–24) and how overcast it is (0–1). */
+  function setTime(hour, overcast = 0) {
+    let i = 0;
+    while (i < KEYS.length - 2 && hour >= KEYS[i + 1][0]) i += 1;
+    const a = KEYS[i];
+    const b = KEYS[i + 1];
+    const t = Math.min(1, Math.max(0, (hour - a[0]) / (b[0] - a[0])));
+    lerpColor(THREE, sun.color, tmpA.set(a[1]), tmpB.set(b[1]), t);
+    sun.intensity = (a[2] + (b[2] - a[2]) * t) * (1 - overcast * 0.45);
+    lerpColor(THREE, hemi.color, tmpA.set(a[3]), tmpB.set(b[3]), t);
+    lerpColor(THREE, hemi.groundColor, tmpA.set(a[4]), tmpB.set(b[4]), t);
+    hemi.intensity = 1.15 - overcast * 0.2;
+    lerpColor(THREE, scene.background, tmpA.set(a[5]), tmpB.set(b[5]), t);
+    if (overcast) scene.background.lerp(tmpA.set(0x8a929c), overcast * 0.5);
+    scene.fog.color.copy(scene.background);
+    // the sun swings from east to west through the day, the moon is cooler and higher
+    const day = hour >= 6 && hour <= 20;
+    const k = day ? (hour - 6) / 14 : 0.5;
+    const az = -0.9 + k * 1.2;
+    sunOff.set(-22 * Math.cos(az) - 6, day ? 18 + Math.sin(k * Math.PI) * 22 : 40, -16 + 10 * Math.sin(az));
+    sun.position.set(view.cx + sunOff.x, sunOff.y, view.cz + sunOff.z);
+    night = day ? Math.max(0, Math.min(1, hour < 7 ? (7 - hour) : hour > 19 ? (hour - 19) : 0)) : 1;
+  }
+
+  /* --- weather: rain streaks or snowflakes round the view --- */
+
+  let weather = null;
+  function setWeather(kind) {
+    if (weather?.kind === kind) return;
+    if (weather) { scene.remove(weather.mesh); weather.mesh.geometry.dispose(); weather.mesh.material.dispose(); weather = null; }
+    if (kind !== 'rain' && kind !== 'snow') return;
+    const n = kind === 'rain' ? (high ? 700 : 220) : (high ? 600 : 200);
+    const geo = new THREE.BufferGeometry();
+    const pos = new Float32Array(n * (kind === 'rain' ? 6 : 3));
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    const seeds = new Float32Array(n * 4);
+    for (let i = 0; i < n * 4; i += 1) seeds[i] = Math.random();
+    let mesh;
+    if (kind === 'rain') {
+      mesh = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: 0xc9dcf0, transparent: true, opacity: 0.55, fog: false }));
+    } else {
+      mesh = new THREE.Points(geo, new THREE.PointsMaterial({ color: 0xffffff, size: high ? 3.2 : 2.6, sizeAttenuation: false, transparent: true, opacity: 0.9, fog: false }));
+    }
+    mesh.frustumCulled = false;
+    mesh.renderOrder = 10;
+    scene.add(mesh);
+    weather = { kind, mesh, n, seeds, pos };
+  }
+
+  function stepWeather(t) {
+    if (!weather) return;
+    const { kind, n, seeds, pos } = weather;
+    const w = view.x1 - view.x0 + 4;
+    const d = view.z1 - view.z0 + 8;
+    const H = 14;
+    for (let i = 0; i < n; i += 1) {
+      const s = i * 4;
+      const fall = kind === 'rain' ? 16 + seeds[s + 3] * 6 : 1.2 + seeds[s + 3] * 0.8;
+      const y = H - (((t * fall) / H + seeds[s + 2]) % 1) * H;
+      const drift = kind === 'snow' ? Math.sin(t * 0.8 + seeds[s] * 20) * 0.6 : (H - y) * 0.12;
+      const x = view.x0 - 2 + seeds[s] * w + drift;
+      const z = view.z0 - 4 + seeds[s + 1] * d;
+      if (kind === 'rain') {
+        const o = i * 6;
+        pos[o] = x; pos[o + 1] = y; pos[o + 2] = z;
+        pos[o + 3] = x + 0.08; pos[o + 4] = y + 0.7; pos[o + 5] = z;
+      } else {
+        const o = i * 3;
+        pos[o] = x; pos[o + 1] = y; pos[o + 2] = z;
+      }
+    }
+    weather.mesh.geometry.attributes.position.needsUpdate = true;
+  }
+
+  function render(t = 0) {
+    stepWeather(t);
+    renderer.render(scene, camera);
+  }
+
+  /** Numbers for the debug overlay. */
+  function stats() {
+    const i = renderer.info;
+    return { calls: i.render.calls, triangles: i.render.triangles, geometries: i.memory.geometries, textures: i.memory.textures, programs: i.programs?.length ?? 0 };
+  }
+
+  /** Gives back everything: every geometry, material and texture in the scene, then the GL context. */
+  function dispose() {
+    setWeather(null);
+    disposeTree(scene);
+    renderer.dispose();
+    renderer.forceContextLoss?.();
+    canvas.width = 0;
+    canvas.height = 0;
+  }
+
+  return {
+    THREE, lib, renderer, scene, camera, sun, hemi, view, high,
+    get night() { return night; },
+    sync, setTime, setWeather, render, stats, dispose,
+  };
+}
+
+/** Disposes every geometry, material and texture under an object (shared ones once). */
+export function disposeTree(root) {
+  const seen = new Set();
+  root.traverse((o) => {
+    if (o.geometry && !seen.has(o.geometry)) { seen.add(o.geometry); o.geometry.dispose(); }
+    const mats = Array.isArray(o.material) ? o.material : o.material ? [o.material] : [];
+    for (const m of mats) {
+      if (seen.has(m)) continue;
+      seen.add(m);
+      for (const v of Object.values(m)) if (v && v.isTexture && !seen.has(v)) { seen.add(v); v.dispose(); }
+      m.dispose();
+    }
+    if (o.isSkinnedMesh) o.skeleton?.dispose?.();
+  });
+}

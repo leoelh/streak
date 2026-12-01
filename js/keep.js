@@ -3732,6 +3732,8 @@ export async function initKeepPage() {
   }
   scene = createBaseScene(refs.canvas, {
     life,
+    // the keep in 3D (keep-3d.js): opt-in with ?3d=1 while it's being built
+    three: new URLSearchParams(window.location.search).get('3d') === '1',
     onTap(b) {
       keepSound.wake();
       closePop();

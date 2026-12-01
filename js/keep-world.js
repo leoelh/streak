@@ -186,6 +186,15 @@ const TUFTS = [];
   TREES.sort((a, b) => a.y - b.y);
 })();
 
+/**
+ * The valley's layout, for the 3D keep (keep-world3d.js), so it stands where
+ * this painted one does: polylines and scenery in world pixels (x, y on the
+ * ground; a tile is TILE across and D deep), the cliff's foot in tiles.
+ */
+export function worldLayout() {
+  return { TREES, ROCKS, FLOWERS, TUFTS, RIVER_PTS, RIVER_W, ROAD_PTS, BRIDGE, WORLD, cliffBase, CLIFF_H, D, PLOT };
+}
+
 /** Butterflies live near the flowers closest to the keep. */
 const BUTTERFLY_HOMES = FLOWERS.filter((f, i) => i % 5 === 0)
   .sort((a, b) => Math.hypot(a.x - (PLOT * TILE) / 2, a.y - (PLOT * D) / 2) - Math.hypot(b.x - (PLOT * TILE) / 2, b.y - (PLOT * D) / 2))

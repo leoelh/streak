@@ -6411,6 +6411,8 @@ button.game-chip:active { transform: scale(0.92); }
 .keep-canvas { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; touch-action: none; cursor: grab; }
 .keep-canvas:active { cursor: grabbing; }
 .keep-canvas:focus-visible { outline: 3px solid var(--focus); outline-offset: -3px; border-radius: 0; }
+/* The 3D keep's WebGL canvas, under the 2D one (which takes the touches and draws the overlays). */
+.keep-gl { pointer-events: none; cursor: default; }
 .keep-empty { position: absolute; inset: 0; display: grid; place-items: center; padding: var(--space-5); background: var(--bg); }
 .keep.is-empty .keep-hud__res { display: none; }
 

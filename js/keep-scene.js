@@ -90,6 +90,21 @@ export function createBaseScene(canvas, hooks = {}) {
   const params = new URLSearchParams(window.location.search);
   const hourOverride = params.has('hour') && Number.isFinite(Number(params.get('hour'))) ? Number(params.get('hour')) : null;
   const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+  // In 3D (hooks.three: the keep page), a WebGL canvas under this one draws
+  // the world (keep-3d.js, keep-world3d.js); this canvas stays on top for
+  // what reads as UI: timers, coin bubbles, speech bubbles, the selection
+  // box. Until Three.js and the models have loaded (or if they can't), the
+  // painted 2D keep is drawn as before.
+  const glCanvas = hooks.three ? (() => {
+    const g = document.createElement('canvas');
+    g.className = 'keep-canvas keep-gl';
+    g.setAttribute('aria-hidden', 'true');
+    canvas.parentNode.insertBefore(g, canvas);
+    return g;
+  })() : null;
+  let three = null;          // { stage, keep } once loaded
+  let threeLoading = null;
+  const scratch = [];        // the village's draw list, unused in 3D (it still steps the village)
   const still = () => document.documentElement.dataset.motion === 'system' && motionQuery.matches;
 
   /* --- geometry --- */
@@ -352,6 +367,7 @@ export function createBaseScene(canvas, hooks = {}) {
   }
 
   function draw(t) {
+    if (three) { draw3d(t); return; }
     const c = ctx;
     beginFrame(6);
     c.setTransform(1, 0, 0, 1, 0, 0);
@@ -550,6 +566,108 @@ export function createBaseScene(canvas, hooks = {}) {
     hooks.afterDraw?.(c, { t, cam, view: v, P });
   }
 
+  /* --- 3D --- */
+
+  function startThree() {
+    if (!glCanvas || three || threeLoading || suspended) return;
+    threeLoading = (async () => {
+      const { loadThree, createStage } = await import('./keep-3d.js?v=74');
+      const { createKeep3d } = await import('./keep-world3d.js?v=74');
+      const lib = await loadThree();
+      if (suspended || destroyed) return;
+      const stage = createStage(glCanvas, lib, { quality: graphics() });
+      try {
+        const keep = await createKeep3d(stage, P, { life });
+        if (suspended || destroyed) { keep.dispose(); stage.dispose(); return; }
+        three = { stage, keep };
+        if (new URLSearchParams(window.location.search).get('debug') === '1') window.__three = three;
+        lastInput = performance.now();
+      } catch (error) {
+        stage.dispose();
+        throw error;
+      }
+    })().catch((error) => {
+      // no 3D on this device (or the models didn't load): the painted keep carries on
+      console.warn('Kindlekeep 3D unavailable', error);
+    }).finally(() => { threeLoading = null; });
+  }
+
+  function stopThree() {
+    if (!three) return;
+    three.keep.dispose();
+    three.stage.dispose();
+    three = null;
+    if (window.__three) delete window.__three;
+  }
+
+  function draw3d(t) {
+    const { stage, keep } = three;
+    const calm = still();
+    const tt = calm ? 0.6 : t;
+    const now = Date.now();
+    if (now - hourAt > 30000) { hourAt = now; hourNow = villageClock().hour; }
+    let sx = 0;
+    let sy = 0;
+    if (shake > 0.05) {
+      sx = (Math.random() - 0.5) * shake * cam.s;
+      sy = (Math.random() - 0.5) * shake * cam.s;
+      shake *= 0.86;
+    } else shake = 0;
+    const weather = life?.weatherKind?.() ?? 'clear';
+    stage.sync(cam, css, { x: sx, y: sy });
+    stage.setTime(hourOverride ?? hourNow, weather === 'clear' ? 0 : 0.7);
+    stage.setWeather(calm ? null : weather);
+    // the village still runs (its routine, its taps), though its people are drawn in 3D
+    const v = view();
+    scratch.length = 0;
+    if (life) life.collect(scratch, P, t, v, { calm, scale: cam.s, low: graphics() === 'low' });
+    scratch.length = 0;
+    keep.update({
+      t: tt, now, data, selectedId, selection, edit, rangesAll, moved,
+      building: Boolean(edit) || selectMode || moveMode || Boolean(hooks.showLandEdge?.()),
+      visible, life, view: stage.view, night: stage.night,
+    });
+    stage.render(tt);
+
+    // the overlay: what reads as UI, over the 3D world
+    const c = ctx;
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.clearRect(0, 0, canvas.width, canvas.height);
+    const k = css.dpr * cam.s;
+    c.setTransform(k, 0, 0, k, css.dpr * (cam.ox + sx), css.dpr * (cam.oy + sy));
+    if (life) life.drawAir(c, P, tt);
+    drawPuffs(c, t);
+    if (data.mode !== 'attack') {
+      for (const b of data.buildings) {
+        if (!def(b.type) || !visible(b) || moved(b.id)) continue;
+        drawBuildingOverlay(c, b, def(b.type), P, overlayOptions(b, now, tt));
+      }
+    }
+    if (life) life.drawLabels(c, P);
+    c.save();
+    c.setTransform(css.dpr, 0, 0, css.dpr, 0, 0);
+    if (box) drawBox(c, P);
+    c.restore();
+    hooks.afterDraw?.(c, { t, cam, view: v, P });
+  }
+
+  /** What a building's overlay (timer, coin bubble) needs. */
+  function overlayOptions(b, now, tt) {
+    const level = levelNow(b, now);
+    let building = null;
+    if (isBuilding(b, now)) {
+      const total = data.levels.get(`${b.type}:${b.upgrading_to}`)?.build_seconds ?? 0;
+      building = { progress: buildProgress(b, total, now) ?? 0, label: formatDuration(secondsLeft(b, now)) };
+    }
+    let stock = null;
+    if (b.type === 'goldmine' && data.mode === 'own' && level >= 1) {
+      const row = data.levels.get(`goldmine:${level}`);
+      const amount = mineStock(b, row, now);
+      stock = { amount, full: row && amount >= row.capacity };
+    }
+    return { t: tt, level, building, stock, scale: cam.s, dpr: css.dpr, selected: b.id === selectedId, three: true };
+  }
+
   /**
    * On the ground, under everything that stands: every range (Show all
    * ranges) or the selected building's, the ranges of defences being placed
@@ -726,17 +844,23 @@ export function createBaseScene(canvas, hooks = {}) {
   document.addEventListener('visibilitychange', onVisibility);
   // Leaving the page: give the canvas's memory back (Safari may keep the page
   // in its back-forward cache), and take it again if the page comes back.
-  const onHide = () => { stop(); canvas.width = 0; canvas.height = 0; };
+  const onHide = () => { stop(); stopThree(); canvas.width = 0; canvas.height = 0; };
   const onShow = (e) => {
     if (!e.persisted || suspended) return;
     canvas.width = Math.round(css.w * css.dpr);
     canvas.height = Math.round(css.h * css.dpr);
+    startThree();
     start();
   };
+  let destroyed = false;
   addEventListener('pagehide', onHide);
   addEventListener('pageshow', onShow);
   // High/Low graphics changed: a new canvas size (and sprite budget).
-  const onGraphics = () => resize();
+  const onGraphics = () => {
+    resize();
+    // High/Low changes the 3D renderer itself (shadows, resolution): build it again
+    if (three) { stopThree(); startThree(); }
+  };
   addEventListener('kindlekeep:graphics', onGraphics);
 
   /* --- input --- */
@@ -1114,6 +1238,7 @@ export function createBaseScene(canvas, hooks = {}) {
   observer.observe(canvas);
   resize();
   start();
+  startThree();
 
   /* --- API --- */
 
@@ -1241,11 +1366,13 @@ export function createBaseScene(canvas, hooks = {}) {
       suspended = on;
       if (on) {
         stop();
+        stopThree();
         canvas.width = 0;
         canvas.height = 0;
         clearSprites();
       } else {
         resize();
+        startThree();
         start();
       }
     },
@@ -1263,6 +1390,9 @@ export function createBaseScene(canvas, hooks = {}) {
     resize,
     destroy() {
       stop();
+      destroyed = true;
+      stopThree();
+      glCanvas?.remove();
       removeEventListener('kindlekeep:graphics', onGraphics);
       canvas.width = 0;
       canvas.height = 0;

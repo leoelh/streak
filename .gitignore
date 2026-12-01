@@ -1,2 +1,5 @@
 .mcp.json
 .playwright-mcp/
+
+# Raw art packs (KayKit, CC0): only the models we use are copied into assets/3d/game by tools/pack-3d.mjs
+art-packs/
