@@ -25,21 +25,21 @@
  * buildings, and taps add or remove them.
  */
 
-import { TILE, TILT, readKeepPalette } from './keep-art.js?v=70';
+import { TILE, TILT, readKeepPalette } from './keep-art.js?v=71';
 import {
   drawBuilding, drawBuildingOverlay, drawRubble, footprint, heightOf, lightsOf, smokeOf, FLAT,
-} from './keep-art-buildings.js?v=70';
+} from './keep-art-buildings.js?v=71';
 import {
   WORLD_PX, drawGround, drawWater, treesInView, drawTree, villagers, drawCritters, drawSmoke, drawFireflies,
   drawFog, daylight, drawDaylight, drawGlows, drawHaze, obstacleItem, drawLandEdge,
-} from './keep-world.js?v=70';
-import { beginFrame, bucketFor, clearSprites, canvasScale, fitScale, graphics, rgba, rrect } from './keep-paint.js?v=70';
-import { villageClock } from './keep-life.js?v=70';
-import { rangeOf, drawRange } from './keep-ranges.js?v=70';
-import { BALANCE } from './keep-balance.js?v=70';
+} from './keep-world.js?v=71';
+import { beginFrame, bucketFor, clearSprites, canvasScale, fitScale, graphics, rgba, rrect } from './keep-paint.js?v=71';
+import { villageClock } from './keep-life.js?v=71';
+import { rangeOf, drawRange } from './keep-ranges.js?v=71';
+import { BALANCE } from './keep-balance.js?v=71';
 import {
   GRID, HIDDEN_FROM_SCOUTS, levelNow, isBuilding, buildProgress, secondsLeft, formatDuration, mineStock,
-} from './keep-data.js?v=70';
+} from './keep-data.js?v=71';
 
 const PLOT_W = GRID * TILE;
 const PLOT_D = GRID * TILE * TILT;
@@ -413,6 +413,8 @@ export function createBaseScene(canvas, hooks = {}) {
         t: tt + (life?.spin(b.id) ?? 0), level, building, stock, walls, paths, flag: life?.flag() ?? data.flag,
         // a farm's crops grow a stage a day, from the day it was sown
         growth: b.type === 'farm' && b.created_at ? (now - Date.parse(b.created_at)) / 86400000 : 0,
+        // the mosque glows at the prayer times (the village's clock)
+        prayer: b.type === 'mosque' ? (life?.prayer?.() ?? 0) : 0,
         scale: cam.s, dpr: css.dpr, selected: b.id === selectedId,
       };
     };

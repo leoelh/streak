@@ -17,12 +17,12 @@
  * bigger and grander than the one before.
  */
 
-import { TILE, TILT, drawCharacter, coin } from './keep-art.js?v=70';
-import { paintTree } from './keep-world.js?v=70';
+import { TILE, TILT, drawCharacter, coin } from './keep-art.js?v=71';
+import { paintTree } from './keep-world.js?v=71';
 import {
   TAU, rgba, mix, shade, rrect, circle, ellipse, poly, pathOf, line, paint, litGrad, texture,
   blob, sprite, drawSprite, bucketFor, seeded, gameText, canvasScale,
-} from './keep-paint.js?v=70';
+} from './keep-paint.js?v=71';
 
 const LW = 1.4;   // outline width in world pixels
 
@@ -1610,6 +1610,147 @@ ART.fountain = {
   smoke: () => [],
 };
 
+/* ===================================================== habit buildings == */
+
+/* --- library: stone, tall windows full of books, a book on the sign ------- */
+
+ART.library = {
+  height: () => 66,
+  draw(c, f, P) {
+    const { x, y, w, d } = f;
+    castShadow(c, P, f, 60);
+    groundPatch(c, P, f, { tone: P.stoneLight, seed: 401 });
+    const hx = x + 7; const hw = w - 14; const hy = y + 7; const hd = d - 14; const H = 32;
+    box(c, P, hx, hy, hw, hd, H, P.stoneLight, { face: 'brick', seed: 402 });
+    const front = hy + hd;
+    // two tall windows: shelves of coloured spines behind them
+    for (const wx of [hx + 5, hx + hw - 16]) {
+      c.beginPath(); rrect(c, wx, front - H + 5, 11, 18, 4); paint(c, rgba(P.woodDark), P, 1.1);
+      const cols = [P.btnRed, P.btnBlue, P.leaf, P.btnGold, P.magic];
+      for (let r = 0; r < 3; r += 1) for (let k = 0; k < 4; k += 1) {
+        c.fillStyle = rgba(cols[(r + k) % cols.length]);
+        c.fillRect(wx + 1.6 + k * 2, front - H + 7 + r * 5.4, 1.6, 4.2);
+      }
+    }
+    door(c, P, hx + hw / 2, front, 10, 15);
+    hipRoof(c, P, hx - 2, hy - H, hw + 4, hd, 20, P.roofAlt, { o: 4, trim: P.gold });
+    // an open book over the door
+    const bx = hx + hw / 2; const by = front - H - 1;
+    c.beginPath(); c.moveTo(bx, by + 4); c.quadraticCurveTo(bx - 4, by, bx - 8, by + 1); c.lineTo(bx - 8, by + 6); c.quadraticCurveTo(bx - 4, by + 5, bx, by + 8); c.closePath(); paint(c, rgba(P.white), P, 0.9);
+    c.beginPath(); c.moveTo(bx, by + 4); c.quadraticCurveTo(bx + 4, by, bx + 8, by + 1); c.lineTo(bx + 8, by + 6); c.quadraticCurveTo(bx + 4, by + 5, bx, by + 8); c.closePath(); paint(c, rgba(P.white), P, 0.9);
+  },
+  lights: (f) => [{ x: f.x + 12.5, y: f.y + f.d - 7 - 32 + 14, r: 6 }, { x: f.x + f.w - 15.5, y: f.y + f.d - 7 - 32 + 14, r: 6 }],
+  smoke: () => [],
+};
+
+/* --- training ground: a sand yard, a fence, a dummy and a weights rack ----- */
+
+ART.training = {
+  height: () => 28,
+  draw(c, f, P) {
+    const { x, y, w, d } = f;
+    c.beginPath(); rrect(c, x + 2, y + 2, w - 4, d - 4, 6); paint(c, rgba(P.dirtLight), P, 1.1);
+    for (let k = 0; k <= 6; k += 1) {
+      const px = x + 3 + k * ((w - 6) / 6);
+      for (const py of [y + 4, y + d - 3]) { line(c, px, py, px, py - 7, rgba(P.outline), 2.4); line(c, px, py, px, py - 7, rgba(P.wood), 1.3); }
+    }
+    line(c, x + 3, y + d - 7, x + w - 3, y + d - 7, rgba(P.woodLight), 1.3);
+    // a straw dummy on a post
+    const dx = x + w * 0.72; const dy = y + d * 0.55;
+    line(c, dx, dy + 4, dx, dy - 16, rgba(P.woodDark), 1.8);
+    line(c, dx - 7, dy - 10, dx + 7, dy - 10, rgba(P.woodDark), 1.6);
+    c.beginPath(); c.ellipse(dx, dy - 9, 4.5, 6, 0, 0, TAU); paint(c, rgba(P.dirtLight), P, 1);
+    c.beginPath(); c.arc(dx, dy - 18, 3.2, 0, TAU); paint(c, rgba(P.dirtLight), P, 1);
+    // a rack of weights
+    const rx = x + 10; const ry = y + d * 0.45;
+    line(c, rx - 4, ry, rx - 4, ry - 10, rgba(P.woodDark), 1.6); line(c, rx + 6, ry, rx + 6, ry - 10, rgba(P.woodDark), 1.6);
+    line(c, rx - 7, ry - 8, rx + 9, ry - 8, rgba(P.steel ?? P.stone), 1.6);
+    for (const wx of [rx - 6, rx + 8]) { c.beginPath(); c.ellipse(wx, ry - 8, 1.8, 3.6, 0, 0, TAU); paint(c, rgba(P.outline), P, 0.6); }
+  },
+  lights: () => [],
+  smoke: () => [],
+};
+
+/* --- mosque: white walls, a green-tiled dome, a square minaret ------------ */
+
+ART.mosque = {
+  height: () => 84,
+  geom(f) {
+    return { hx: f.x + 6, hw: f.w - 24, hy: f.y + 9, hd: f.d - 14, H: 24, mx: f.x + f.w - 14 };
+  },
+  draw(c, f, P) {
+    const g = this.geom(f);
+    const white = mix(P.white, P.stoneLight, 0.25);
+    const green = mix(P.leaf, P.water, 0.35);
+    castShadow(c, P, f, 70);
+    groundPatch(c, P, f, { tone: P.stoneLight, seed: 411 });
+    box(c, P, g.hx, g.hy, g.hw, g.hd, g.H, white, { seed: 412 });
+    const front = g.hy + g.hd;
+    // a horseshoe arch door and two small arched windows
+    c.beginPath(); c.moveTo(g.hx + g.hw / 2 - 5, front); c.lineTo(g.hx + g.hw / 2 - 5, front - 9);
+    c.arc(g.hx + g.hw / 2, front - 10, 5.2, Math.PI * 0.85, Math.PI * 2.15); c.lineTo(g.hx + g.hw / 2 + 5, front); c.closePath();
+    paint(c, rgba(green), P, 1.1);
+    for (const wx of [g.hx + 5, g.hx + g.hw - 10]) archWindow(c, P, wx, front - g.H + 7, 5, 8, { frame: green });
+    // the dome
+    const dcx = g.hx + g.hw / 2; const dcy = g.hy - g.H + g.hd * 0.45;
+    c.beginPath(); c.ellipse(dcx, dcy, 12, 12, 0, Math.PI, 0); c.closePath();
+    const dg = c.createRadialGradient(dcx - 4, dcy - 8, 1, dcx, dcy - 4, 14);
+    dg.addColorStop(0, rgba(shade(P, green, -0.35))); dg.addColorStop(1, rgba(green));
+    paint(c, dg, P, LW);
+    line(c, dcx, dcy - 12, dcx, dcy - 16, rgba(P.gold), 1.4);
+    circle(c, dcx, dcy - 17, 1.4, rgba(P.gold));
+    // the minaret: a square tower, a green band, a lantern at the top
+    box(c, P, g.mx - 6, f.y + f.d - 18, 12, 10, 52, white, { seed: 413 });
+    const top = f.y + f.d - 18 - 52;
+    c.fillStyle = rgba(green); c.fillRect(g.mx - 6, top + 6, 12, 3);
+    box(c, P, g.mx - 4, top + 1, 8, 6, 8, white, { seed: 414 });
+    // the crescent on its spire
+    line(c, g.mx, top - 7, g.mx, top - 13, rgba(P.gold), 1.2);
+    c.beginPath(); c.arc(g.mx, top - 16, 3.2, Math.PI * 0.3, Math.PI * 1.7, false);
+    c.arc(g.mx + 1.5, top - 16, 2.5, Math.PI * 1.62, Math.PI * 0.38, true); c.closePath();
+    c.fillStyle = rgba(P.gold); c.fill();
+  },
+  /** At a prayer time (o.prayer 0..1) the windows and the minaret glow. */
+  live(c, f, P, level, o) {
+    const k = o.prayer ?? 0;
+    if (k <= 0) return;
+    const g = this.geom(f);
+    const front = g.hy + g.hd;
+    const top = f.y + f.d - 18 - 52;
+    const pulse = 0.8 + Math.sin(o.t * 2) * 0.2;
+    blob(c, g.mx, top + 4, 16, 16, P.glow, 0.7 * k * pulse);
+    for (const wx of [g.hx + 7.5, g.hx + g.hw - 7.5]) blob(c, wx, front - g.H + 11, 8, 8, P.glow, 0.6 * k);
+    blob(c, g.hx + g.hw / 2, front - 6, 10, 9, P.glow, 0.5 * k);
+  },
+  lights(f) {
+    const g = this.geom(f);
+    return [{ x: g.mx, y: f.y + f.d - 18 - 52 + 4, r: 6 }];
+  },
+  smoke: () => [],
+};
+
+/* --- scribe's desk: a writing desk under a little awning, scroll and quill */
+
+ART.scribe = {
+  height: () => 30,
+  draw(c, f, P) {
+    const { x, y, w, d } = f;
+    const cx = x + w / 2; const by = y + d - 5;
+    ellipse(c, cx + 2, by + 1, 13, 3, rgba(P.outline, 0.22));
+    for (const lx of [cx - 9, cx + 9]) line(c, lx, by, lx, by - 24, rgba(P.woodDark), 1.6);
+    c.beginPath(); c.moveTo(cx - 12, by - 22); c.lineTo(cx + 12, by - 25); c.lineTo(cx + 12, by - 20); c.lineTo(cx - 12, by - 17); c.closePath();
+    paint(c, rgba(P.roofAlt), P, 1);
+    c.beginPath(); rrect(c, cx - 8, by - 9, 16, 4, 1.2); paint(c, rgba(P.wood), P, 1);
+    line(c, cx - 6, by - 5, cx - 6, by, rgba(P.woodDark), 1.4); line(c, cx + 6, by - 5, cx + 6, by, rgba(P.woodDark), 1.4);
+    // a scroll and an ink pot with a quill
+    c.beginPath(); rrect(c, cx - 6, by - 11.5, 8, 2.6, 1.2); paint(c, rgba(P.white), P, 0.7);
+    circle(c, cx + 4, by - 10.5, 1.6, rgba(P.outline));
+    line(c, cx + 4, by - 11, cx + 7, by - 17, rgba(P.white), 1.1);
+  },
+  lights: (f) => [{ x: f.x + f.w / 2, y: f.y + f.d - 14, r: 4 }],
+  smoke: () => [],
+};
+
 /* --- a stone path: flat flagstones that run on into the next tile ------- */
 
 ART.path = {
@@ -1661,6 +1802,7 @@ export const HEIGHTS = {
   guardpost: 74, watchtower: 118, crossbow: 65, bombtrap: 8, tarpit: 6, path: 2,
   house: 67, bakery: 70, blacksmith: 68, builderhut: 64, farm: 18, market: 46, tavern: 72, herohall: 106,
   flowerbed: 8, lantern: 34, bench: 12, tree: 50, banner: 44, fountain: 30,
+  library: 66, training: 28, mosque: 84, scribe: 30,
 };
 
 export function heightOf(type, level) {

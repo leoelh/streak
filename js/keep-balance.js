@@ -581,7 +581,7 @@ export const BALANCE = {
    * change both together and bump `version`.
    */
   keep: {
-    version: 2,
+    version: 3,
     builders: { start: 2, max: 4, gems: [60, 150] },
     blacksmith: { discount: [5, 6, 7, 8, 10] },
     /**
@@ -602,6 +602,8 @@ export const BALANCE = {
       decor: 3, fountain: 9, decorMax: 25, decorTypes: ['flowerbed', 'lantern', 'bench', 'tree', 'banner', 'fountain'],
       happy: 70, unhappy: 30, mineBonus: 10,
     },
+    /** Built free, once, when the habit linked to it reaches a `streak`-day streak of its own. */
+    habitBuildings: { streak: 7, kinds: ['library', 'training', 'mosque', 'scribe'] },
   },
 
   village: {
@@ -632,6 +634,12 @@ export const BALANCE = {
     routine: { sunrise: [6, 7.5], lunch: [12, 13.25], sunset: 20, stretch: 2.4, zzzEvery: 1.1 },  // from then until night, this share of the village heads to the tavern (if there is one)
     market: { share: 0.3, friday: 0.75 }, // of a wander, the chance it's to the market; on Fridays (market day) far more
     heroes: { shown: 3, size: 26 },       // heroes waiting outside the hero hall (the home defender as well)
+    /**
+     * The mosque lights up for `glowMinutes` from each prayer time (Morocco
+     * time, 'HH:MM'). Prayer times move through the year: edit these to
+     * match the season. Villagers walk over for a moment then too.
+     */
+    prayer: { times: ['06:50', '13:25', '16:00', '18:20', '19:45'], glowMinutes: 25 },
     /** Personalities that change what a villager does: a lazy one naps now and then, a chatty one talks to itself. */
     personality: { napChance: 0.25, napSeconds: [6, 12], chattyEvery: 14 },
     /**

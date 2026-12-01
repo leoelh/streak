@@ -9177,6 +9177,11 @@ button.keep-chip:active { transform: scale(0.94); }
 .keep-chip--mood.is-happy { border-color: color-mix(in srgb, var(--keep-btn-green) 70%, transparent); box-shadow: 0 0 12px color-mix(in srgb, var(--keep-btn-green) 40%, transparent); }
 .keep-chip--mood.is-sad { filter: saturate(0.4); }
 
+/* A habit building's popover: the habit it listens to, and the streak toward it. */
+.keep-pop__field { display: flex; flex-direction: column; gap: 4px; margin: 0 0 var(--space-2); font-size: var(--text-sm); color: var(--text-muted); }
+.keep-pop__select { width: 100%; min-height: 44px; }
+.keep-pop .keep-progress { margin: var(--space-1) 0 var(--space-2); }
+
 /* ==========================================================================
    Form fields on touch screens — keep this last in the file
    iPhone Safari zooms the whole page in on any field under 16px and leaves it

@@ -25,38 +25,38 @@
  * hero's raid special, and a tip in the defence log on where raids came from.
  */
 
-import './keep-debug.js?v=70';   // ?debug=1 only: the memory overlay; first, to see every canvas
-import { supabase, describeError } from './supabase.js?v=70';
-import { requireSession } from './auth.js?v=70';
-import { requireActiveProfile, listProfiles } from './profiles.js?v=70';
-import { el, clear, toast, setBusy, applyProfileTheme, emptyState, initials, skeletonList, fireConfetti } from './ui.js?v=70';
-import { announceWallet, COIN_SVG } from './gold.js?v=70';
-import { deviceTimezone, openChest } from './rewards.js?v=70';
-import { initNotifications, refreshNotifications, notify } from './notifications.js?v=70';
-import { createVillage } from './keep-life.js?v=70';
-import { leagueBadge, leagueOf, nextLeague, spanText, shieldLeft, seasonName, LEAGUES } from './keep-league.js?v=70';
-import { drawShieldDome } from './keep-world.js?v=70';
+import './keep-debug.js?v=71';   // ?debug=1 only: the memory overlay; first, to see every canvas
+import { supabase, describeError } from './supabase.js?v=71';
+import { requireSession } from './auth.js?v=71';
+import { requireActiveProfile, listProfiles } from './profiles.js?v=71';
+import { el, clear, toast, setBusy, applyProfileTheme, emptyState, initials, skeletonList, fireConfetti } from './ui.js?v=71';
+import { announceWallet, COIN_SVG } from './gold.js?v=71';
+import { deviceTimezone, openChest } from './rewards.js?v=71';
+import { initNotifications, refreshNotifications, notify } from './notifications.js?v=71';
+import { createVillage } from './keep-life.js?v=71';
+import { leagueBadge, leagueOf, nextLeague, spanText, shieldLeft, seasonName, LEAGUES } from './keep-league.js?v=71';
+import { drawShieldDome } from './keep-world.js?v=71';
 import {
   GAME_NAME, CHARACTERS, RARITIES, BUILDING_INFO, BUILDERS, MAX_CHARACTER_LEVEL, GRID, GUARDS, BUILD_CATEGORIES, categoryOf, PAINTABLE,
   characterInfo, statsAt, levelNow, isBuilding, secondsLeft, formatDuration, gemsToFinish,
   mineStock, formatNumber,
-} from './keep-data.js?v=70';
-import { readKeepPalette, characterCanvas, paintPortrait, TILE, TILT } from './keep-art.js?v=70';
-import { buildingIcon } from './keep-art-buildings.js?v=70';
-import { createBaseScene } from './keep-scene.js?v=70';
+} from './keep-data.js?v=71';
+import { readKeepPalette, characterCanvas, paintPortrait, TILE, TILT } from './keep-art.js?v=71';
+import { buildingIcon } from './keep-art-buildings.js?v=71';
+import { createBaseScene } from './keep-scene.js?v=71';
 import {
   BALANCE, buildingAt, troopAt, rulesMatch, rulesBehind, DEFENSES, TRAPS, wallMaterial, clearCost, landRulesMatch,
   upgradeCost, smithDiscount,
   campaignRulesMatch, rivalryRulesMatch, trophyPreview, achievementInfo,
-} from './keep-balance.js?v=70';
-import { openRaid, shortName } from './keep-battle.js?v=70';
-import { openCampaign, mapThumbnail } from './keep-campaign.js?v=70';
-import { openWorldMap } from './keep-worldmap.js?v=70';
-import { WORLDS, levelSpec, dailySpec, endlessSpec, weeklySpec, fromIndex, indexOf } from './keep-levels.js?v=70';
-import { heroStats, heroLevelFor } from './keep-td.js?v=70';
-import { keepSound } from './keep-sound.js?v=70';
-import { releaseCanvases, graphics, setGraphics } from './keep-paint.js?v=70';
-import { rangeOf, heroReach } from './keep-ranges.js?v=70';
+} from './keep-balance.js?v=71';
+import { openRaid, shortName } from './keep-battle.js?v=71';
+import { openCampaign, mapThumbnail } from './keep-campaign.js?v=71';
+import { openWorldMap } from './keep-worldmap.js?v=71';
+import { WORLDS, levelSpec, dailySpec, endlessSpec, weeklySpec, fromIndex, indexOf } from './keep-levels.js?v=71';
+import { heroStats, heroLevelFor } from './keep-td.js?v=71';
+import { keepSound } from './keep-sound.js?v=71';
+import { releaseCanvases, graphics, setGraphics } from './keep-paint.js?v=71';
+import { rangeOf, heroReach } from './keep-ranges.js?v=71';
 
 const NOT_SET_UP = new Set(['PGRST202', '42883', '42P01', 'PGRST205']);
 
@@ -104,6 +104,9 @@ const state = {
   // The village's mood and headcount (game_village): { score, parts }, and how many live there.
   happiness: null,
   villagers: null,
+  // Habit buildings (game_habit_buildings): { needed, kinds: [{ kind, habit, streak, built }] }, and the habits to link.
+  habitBuildings: null,
+  habits: [],
 };
 
 let refs = {};
@@ -302,8 +305,24 @@ function upgradeBlock(b) {
   return null;
 }
 
+/** Habit buildings: not bought, built free at a streak of their habit. */
+const HABIT_KINDS = new Set(BALANCE.keep.habitBuildings.kinds);
+const habitInfo = (kind) => state.habitBuildings?.kinds?.find((k) => k.kind === kind) ?? null;
+
+/** Why a habit building can't be placed yet, or null. */
+function habitBlock(kind) {
+  const h = habitInfo(kind);
+  const need = state.habitBuildings?.needed ?? BALANCE.keep.habitBuildings.streak;
+  if (!h) return 'Open the Habits tab to see it.';
+  if (h.built) return 'Already built.';
+  if (!h.habit) return 'Link a habit to it first.';
+  if (h.streak < need) return `Opens at a ${need}-day streak of its habit: ${h.streak} so far.`;
+  return null;
+}
+
 /** Why a new building of this type can't be placed, or null. */
 function buildBlock(type) {
+  if (HABIT_KINDS.has(type)) return habitBlock(type);
   const first = levelRow(type, 1);
   const th = townHall();
   if (!first) return 'Not available.';
@@ -2095,6 +2114,7 @@ function renderHelpSheet() {
     section('🏡', 'The village',
       'Villagers live round your keep: miners cart gold to the vault, builders climb the scaffolding, and your guards keep watch by their post. When a raid comes they run into the town hall, and afterwards they repair, or celebrate if the keep held.',
       `A day with every habit done brings a new villager (if the houses have room); a day with none sends one away. The face in the top bar is the village’s happiness: your streak, today’s habits, a bakery, a tavern and decorations. From ${BALANCE.keep.happiness.happy} the mines pay ${BALANCE.keep.happiness.mineBonus}% more; under ${BALANCE.keep.happiness.unhappy} the sky turns grey.`,
+      `The Habits tab has four buildings you can’t buy: a library, a training ground, a mosque and a scribe’s desk. Link one of your habits to each; a ${BALANCE.keep.habitBuildings.streak}-day streak of it builds it for free. The mosque lights up at the five prayer times.`,
       'Every villager has a name and a personality: tap one to hear what they think. Rio and Leah, the two cats, live in the keep too; tap them for a hello.',
       'They keep Morocco time: out of the houses with a stretch at sunrise, lunch together in the square at noon, the tavern in the evening, home at sunset, asleep at night with torches on the walls.',
       'Finish every habit for a festival in the square; with none done yet, the village is sleepy. Your streak raises a statue and feeds a flame on the town hall. Tap a villager to hear what’s on their mind, and tap a mine’s coin bubble to collect.'),
@@ -2170,6 +2190,7 @@ function enterBuildMode() {
   if (state.scouting) stopScouting();
   closeSheet();
   state.buildMode = true;
+  if (!state.habitBuildings) loadHabitBuildings();
   layoutChrome();
   renderBuildBar();
   renderTabs();
@@ -2203,7 +2224,7 @@ function renderBuildBar() {
     type: 'button',
     role: 'tab',
     'aria-selected': String(c.key === state.buildCat),
-    onclick: () => { state.buildCat = c.key; closePop(); renderBuildBar(); refs.build.querySelector('.keep-build__row')?.scrollTo({ left: 0 }); },
+    onclick: () => { state.buildCat = c.key; closePop(); renderBuildBar(); refs.build.querySelector('.keep-build__row')?.scrollTo({ left: 0 }); if (c.key === 'habits') loadHabitBuildings(); },
   }, [el('span', { class: 'keep-build__cat-icon', 'aria-hidden': 'true', text: c.icon }), el('span', { text: c.label })])));
   const tools = el('div', { class: 'keep-build__tools' }, [
     el('button', {
@@ -2228,6 +2249,7 @@ function renderBuildBar() {
 }
 
 function buildCard(t) {
+  if (HABIT_KINDS.has(t.type)) return habitCard(t);
   const first = levelRow(t.type, 1);
   const th = townHall();
   const count = state.buildings.filter((b) => b.type === t.type).length;
@@ -2285,6 +2307,115 @@ function buildCard(t) {
     openPop(t.type);
   });
   return el('li', { class: `build-card${block ? ' is-blocked' : ''}${need ? ' is-locked' : ''}` }, [btn]);
+}
+
+/** A habit building's card: its habit's streak toward it, Free when ready, or Built. */
+function habitCard(t) {
+  const h = habitInfo(t.type);
+  const need = state.habitBuildings?.needed ?? BALANCE.keep.habitBuildings.streak;
+  const ready = h && h.habit && !h.built && h.streak >= need;
+  const label = !h ? '…' : h.built ? 'Built' : !h.habit ? 'Link a habit' : ready ? 'Free!' : `🔥 ${h.streak}/${need}`;
+  const btn = el('button', {
+    class: 'build-card__btn', type: 'button', 'aria-haspopup': 'dialog',
+    'aria-label': `${t.name}: ${label}. Opens its details.`,
+    onclick: () => openHabitPop(t.type),
+  }, [
+    el('span', { class: 'build-card__art' }, buildingIcon(t.type, t, 50, P)),
+    el('span', { class: 'build-card__name', text: t.name }),
+    el('span', { class: `build-card__price${ready ? '' : ' is-locked'}` }, [label]),
+  ]);
+  btn.addEventListener('pointerdown', (e) => {
+    if (e.button > 0 || !ready) return;
+    cardDrag = { type: t.type, id: e.pointerId, sx: e.clientX, sy: e.clientY, started: false };
+    try { btn.setPointerCapture(e.pointerId); } catch { /* released already */ }
+  });
+  btn.addEventListener('pointermove', (e) => {
+    const d = cardDrag;
+    if (!d || d.id !== e.pointerId) return;
+    if (!d.started) {
+      if (e.clientY - d.sy > -16 || Math.abs(e.clientY - d.sy) < Math.abs(e.clientX - d.sx) * 1.2) return;
+      d.started = true;
+      startPlacing(t.type, { at: { x: e.clientX, y: e.clientY } });
+    }
+    scene.dragTo(e.clientX, e.clientY);
+  });
+  const end = (e) => { if (cardDrag?.id === e.pointerId) { if (cardDrag.started) { scene.dragEnd(); btn.dataset.dragged = 'true'; } cardDrag = null; } };
+  btn.addEventListener('pointerup', end);
+  btn.addEventListener('pointercancel', end);
+  btn.addEventListener('click', (e) => { if (btn.dataset.dragged) { delete btn.dataset.dragged; e.stopImmediatePropagation(); } }, true);
+  return el('li', { class: `build-card${ready ? '' : ' is-blocked'}` }, [btn]);
+}
+
+/** Which of the profile's habits fits a habit building best, by its name. */
+const HABIT_WORDS = {
+  library: /read|book|lire|livre|study|قراء|كتاب/i,
+  training: /gym|sport|run|walk|workout|exercise|train|muscu|رياض/i,
+  mosque: /pray|prayer|salat|salah|quran|coran|صلا|قرآن/i,
+  scribe: /journal|write|diary|écri|ecri|note|كتاب/i,
+};
+
+async function loadHabitBuildings() {
+  try {
+    const [hb, habits] = await Promise.all([
+      call('game_habit_buildings', { p_profile: state.profile.id }, 'Couldn’t load the habit buildings.', T),
+      read(supabase.from('habits').select('id, name, icon').eq('profile_id', state.profile.id).eq('active', true).order('created_at'), 'Couldn’t load your habits.'),
+    ]);
+    state.habitBuildings = hb;
+    state.habits = habits;
+  } catch (error) {
+    if (!NOT_SET_UP.has(error.code)) toast(error.message, { type: 'error' });
+  }
+  if (state.buildMode && state.buildCat === 'habits') renderBuildBar();
+}
+
+/** A habit building's popover: which habit it listens to, the streak so far, and Place when it's ready. */
+function openHabitPop(kind) {
+  const t = state.types.get(kind);
+  if (!t) return;
+  state.pop = `habit:${kind}`;
+  releaseCanvases(refs.pop);
+  clear(refs.pop);
+  const h = habitInfo(kind);
+  const need = state.habitBuildings?.needed ?? BALANCE.keep.habitBuildings.streak;
+  const block = habitBlock(kind);
+  const words = HABIT_WORDS[kind];
+  const habits = [...state.habits].sort((a, b) => Number(words?.test(b.name) ?? 0) - Number(words?.test(a.name) ?? 0));
+  const select = el('select', { class: 'select keep-pop__select', 'aria-label': `The habit that builds the ${t.name.toLowerCase()}` }, [
+    el('option', { value: '', text: habits.length ? 'Pick a habit…' : 'No habits yet: add one on the Habits page' }),
+    ...habits.map((x) => el('option', { value: x.id, text: `${x.icon ?? ''} ${x.name}`.trim(), selected: h?.habit === x.id })),
+  ]);
+  select.addEventListener('change', () => linkHabit(kind, select.value, select));
+  refs.pop.append(...[
+    el('div', { class: 'keep-pop__head' }, [
+      el('span', { class: 'keep-pop__art' }, buildingIcon(kind, t, 44, P)),
+      el('h2', { class: 'keep-pop__title', id: 'pop-title', tabindex: '-1', text: t.name }),
+      el('button', { class: 'btn btn--icon keep-pop__close', type: 'button', 'aria-label': 'Close', text: '×', onclick: closePop }),
+    ]),
+    el('p', { class: 'keep-pop__blurb', text: `${BUILDING_INFO[kind]?.blurb ?? ''} Link a habit: a ${need}-day streak of it builds this for free.` }),
+    h?.built ? null : el('label', { class: 'keep-pop__field' }, [el('span', { text: 'The habit' }), select]),
+    h?.habit && !h.built ? el('div', { class: 'keep-progress', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': String(need), 'aria-valuenow': String(Math.min(need, h.streak)), 'aria-label': 'Streak toward it' }, [
+      el('span', { style: `transform: scaleX(${Math.min(1, h.streak / need).toFixed(3)})` }),
+    ]) : null,
+    el('p', { class: block ? 'keep-reason' : 'faint', text: block ?? 'Ready: place it anywhere, free.' }),
+    el('div', { class: 'keep-pop__actions' }, [
+      el('button', { class: 'btn btn--primary', type: 'button', disabled: Boolean(block), onclick: () => startPlacing(kind) }, ['Place it free']),
+    ]),
+  ].filter(Boolean));
+  refs.pop.hidden = false;
+}
+
+async function linkHabit(kind, habit, select) {
+  if (!habit) return;
+  select.disabled = true;
+  try {
+    state.habitBuildings = await call('game_link_habit', { p_profile: state.profile.id, p_kind: kind, p_habit: habit }, 'Couldn’t link that habit.');
+    toast(`Linked. Keep its streak going to ${state.habitBuildings.needed} days.`, { type: 'success', duration: 2400 });
+    renderBuildBar();
+    openHabitPop(kind);
+  } catch (error) {
+    select.disabled = false;
+    toast(error.message, { type: 'error' });
+  }
 }
 
 /* --- a card's details --- */
@@ -2452,7 +2583,7 @@ function startPlacing(type, { at = null } = {}) {
   if (state.selectMode) endSelect();
   if (state.sheet) closeSheet();
   state.editing = true;
-  scene.beginPlace(type, { multi: instant(type), paint: PAINTABLE.has(type), at });
+  scene.beginPlace(type, { multi: instant(type) && !HABIT_KINDS.has(type), paint: PAINTABLE.has(type), at });
   layoutChrome();
   renderEditBar();
 }
@@ -2468,7 +2599,7 @@ function renderEditBar() {
   let hint;
   if (e.kind === 'place') {
     const name = typeName(e.type);
-    cost = (levelRow(e.type, 1)?.cost ?? 0) * n;
+    cost = HABIT_KINDS.has(e.type) ? 0 : (levelRow(e.type, 1)?.cost ?? 0) * n;
     const left = (state.limits.get(`${e.type}:${townHall()}`) ?? 0) - state.buildings.filter((b) => b.type === e.type).length;
     title = e.multi ? `${name} ×${n}` : name;
     if (bad) hint = n > 1 ? `${bad} of them ${bad === 1 ? 'is' : 'are'} on a taken spot: drag or tap ${bad === 1 ? 'it' : 'them'} away.` : 'That spot is taken. Drag it somewhere clear.';
@@ -2516,7 +2647,12 @@ async function confirmEdit(button) {
     try {
       let rows;
       let wallet;
-      if (e.items.length === 1 && !e.multi) {
+      if (HABIT_KINDS.has(type)) {
+        const r = await call('game_build_habit', { p_profile: state.profile.id, p_kind: type, p_x: e.items[0].x, p_y: e.items[0].y }, 'Couldn’t build that.');
+        rows = [r.building];
+        wallet = state.wallet;
+        loadHabitBuildings();
+      } else if (e.items.length === 1 && !e.multi) {
         const r = await call('game_build', { p_profile: state.profile.id, p_type: type, p_x: e.items[0].x, p_y: e.items[0].y }, 'Couldn’t build that.');
         rows = [r.building];
         wallet = r.wallet;

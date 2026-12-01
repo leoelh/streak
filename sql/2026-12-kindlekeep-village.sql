@@ -50,6 +50,12 @@
 --   decorations        flower bed, lantern, bench, young tree, banner,
 --                      fountain (not in raids; they raise happiness)
 --
+-- Step 8, habit buildings:
+--   library, training ground, mosque, scribe's desk: free, once a linked
+--   habit's own streak reaches 7 days (game_keep_rules version 3)
+--   game_habit_links   which habit each listens to
+--   game_habit_buildings, game_link_habit, game_build_habit
+--
 -- Like every game function: security definer, granted to authenticated
 -- only, the client never sends an amount.
 
@@ -1235,6 +1241,161 @@ begin
 end;
 $$;
 
+-- ====================================================================
+-- Step 8, habit buildings: a library, a training ground, a small mosque
+-- and a scribe's desk. Each is linked to one of the profile's habits and
+-- built free, once, when that habit's own streak reaches
+-- habitBuildings.streak days (game_keep_rules version 3). They can't be
+-- bought (no limit rows allow them) and take no part in raids.
+-- ====================================================================
+
+insert into public.game_keep_rules (id, rules) values (1, '{
+  "version": 3,
+  "builders": { "start": 2, "max": 4, "gems": [60, 150] },
+  "blacksmith": { "discount": [5, 6, 7, 8, 10] },
+  "villagers": { "start": 8, "min": 4, "base": 8, "perTownHall": 2 },
+  "happiness": {
+    "streak": 25, "streakFull": 14, "habits": 30, "noHabits": 15, "bakery": 10, "tavern": 10,
+    "decor": 3, "fountain": 9, "decorMax": 25,
+    "decorTypes": ["flowerbed", "lantern", "bench", "tree", "banner", "fountain"],
+    "happy": 70, "unhappy": 30, "mineBonus": 10
+  },
+  "habitBuildings": { "streak": 7, "kinds": ["library", "training", "mosque", "scribe"] }
+}'::jsonb)
+on conflict (id) do update set rules = excluded.rules, updated_at = now();
+
+insert into public.game_building_types (type, name, width, height, max_level, sort) values
+  ('library',  'Library',         2, 2, 1, 41),
+  ('training', 'Training ground', 2, 2, 1, 42),
+  ('mosque',   'Mosque',          2, 2, 1, 43),
+  ('scribe',   'Scribe''s desk',  1, 1, 1, 44)
+on conflict (type) do update set
+  name = excluded.name, width = excluded.width, height = excluded.height,
+  max_level = excluded.max_level, sort = excluded.sort;
+update public.game_building_types set in_raids = false where type in ('library', 'training', 'mosque', 'scribe');
+
+insert into public.game_building_levels
+  (type, level, cost, build_seconds, town_hall, hitpoints, damage, range, gold_per_hour, capacity)
+values
+  ('library',  1, 0, 0, 1, 1, 0, 0, 0, 0),
+  ('training', 1, 0, 0, 1, 1, 0, 0, 0, 0),
+  ('mosque',   1, 0, 0, 1, 1, 0, 0, 0, 0),
+  ('scribe',   1, 0, 0, 1, 1, 0, 0, 0, 0)
+on conflict (type, level) do update set
+  cost = excluded.cost, build_seconds = excluded.build_seconds, town_hall = excluded.town_hall,
+  hitpoints = excluded.hitpoints, damage = excluded.damage, range = excluded.range,
+  gold_per_hour = excluded.gold_per_hour, capacity = excluded.capacity;
+
+-- Which habit each habit building listens to.
+create table if not exists public.game_habit_links (
+  profile_id  uuid not null references public.profiles(id) on delete cascade,
+  kind        text not null,
+  habit_id    uuid not null references public.habits(id) on delete cascade,
+  linked_at   timestamptz not null default now(),
+  primary key (profile_id, kind)
+);
+alter table public.game_habit_links enable row level security;
+drop policy if exists game_habit_links_read on public.game_habit_links;
+create policy game_habit_links_read on public.game_habit_links for select to authenticated using (true);
+
+-- One habit's own streak: days in a row ticked, ending on p_day.
+create or replace function public.game__habit_streak(p_habit uuid, p_day date)
+returns integer
+language plpgsql stable security definer set search_path = public, pg_temp
+as $$
+declare
+  n integer := 0;
+begin
+  while n < 400 and exists (select 1 from public.habit_entries where habit_id = p_habit and date = p_day - n and completed) loop
+    n := n + 1;
+  end loop;
+  return n;
+end;
+$$;
+
+-- The habit buildings, what each is linked to, its habit's streak, and whether it's built.
+create or replace function public.game_habit_buildings(p_profile uuid)
+returns jsonb
+language plpgsql stable security definer set search_path = public, pg_temp
+as $$
+declare
+  v_today date := public.game__today(p_profile);
+  r jsonb := (select rules->'habitBuildings' from public.game_keep_rules where id = 1);
+begin
+  return jsonb_build_object(
+    'needed', (r->>'streak')::integer,
+    'kinds', (select coalesce(jsonb_agg(jsonb_build_object(
+        'kind', k.kind,
+        'habit', l.habit_id,
+        'streak', case when l.habit_id is null then 0
+                       else greatest(public.game__habit_streak(l.habit_id, v_today), public.game__habit_streak(l.habit_id, v_today - 1)) end,
+        'built', exists (select 1 from public.game_buildings b where b.profile_id = p_profile and b.type = k.kind)
+      ) order by k.ord), '[]'::jsonb)
+      from jsonb_array_elements_text(r->'kinds') with ordinality as k(kind, ord)
+      left join public.game_habit_links l on l.profile_id = p_profile and l.kind = k.kind));
+end;
+$$;
+
+-- Links one of the profile's own habits to a habit building.
+create or replace function public.game_link_habit(p_profile uuid, p_kind text, p_habit uuid)
+returns jsonb
+language plpgsql security definer set search_path = public, pg_temp
+as $$
+declare
+  r jsonb := (select rules->'habitBuildings' from public.game_keep_rules where id = 1);
+begin
+  perform public.game__ensure(p_profile, null);
+  if not (r->'kinds') ? p_kind then
+    raise exception 'There is no habit building called "%".', p_kind;
+  end if;
+  if not exists (select 1 from public.habits where id = p_habit and profile_id = p_profile and active) then
+    raise exception 'Pick one of your own habits.';
+  end if;
+  insert into public.game_habit_links (profile_id, kind, habit_id) values (p_profile, p_kind, p_habit)
+  on conflict (profile_id, kind) do update set habit_id = excluded.habit_id, linked_at = now();
+  return public.game_habit_buildings(p_profile);
+end;
+$$;
+
+-- Builds a habit building, free, once its habit's streak is long enough.
+create or replace function public.game_build_habit(p_profile uuid, p_kind text, p_x integer, p_y integer)
+returns jsonb
+language plpgsql security definer set search_path = public, pg_temp
+as $$
+declare
+  r jsonb := (select rules->'habitBuildings' from public.game_keep_rules where id = 1);
+  v_habit uuid;
+  v_today date;
+  v_streak integer;
+  v_name text;
+  v_row public.game_buildings%rowtype;
+begin
+  perform public.game__ensure(p_profile, null);
+  v_today := public.game__today(p_profile);
+  if not (r->'kinds') ? p_kind then
+    raise exception 'There is no habit building called "%".', p_kind;
+  end if;
+  select name into v_name from public.game_building_types where type = p_kind;
+  select habit_id into v_habit from public.game_habit_links where profile_id = p_profile and kind = p_kind;
+  if v_habit is null then
+    raise exception 'Link a habit to the % first.', lower(v_name);
+  end if;
+  if exists (select 1 from public.game_buildings where profile_id = p_profile and type = p_kind) then
+    raise exception 'You already have the %.', lower(v_name);
+  end if;
+  v_streak := greatest(public.game__habit_streak(v_habit, v_today), public.game__habit_streak(v_habit, v_today - 1));
+  if v_streak < (r->>'streak')::integer then
+    raise exception 'The % opens at a % day streak of its habit: % so far.', lower(v_name), r->>'streak', v_streak;
+  end if;
+  if not coalesce(public.game__fits(p_profile, p_kind, p_x, p_y, null), false) then
+    raise exception 'That spot is taken. Drag it somewhere clear.';
+  end if;
+  insert into public.game_buildings (profile_id, type, level, x, y) values (p_profile, p_kind, 1, p_x, p_y)
+  returning * into v_row;
+  return jsonb_build_object('building', to_jsonb(v_row));
+end;
+$$;
+
 -- --------------------------------------------------------------------
 -- Who may call what.
 -- --------------------------------------------------------------------
@@ -1258,6 +1419,13 @@ revoke execute on function public.game_village(uuid) from public, anon;
 revoke execute on function public.game_collect(uuid, uuid) from public, anon;
 grant execute on function public.game_village(uuid) to authenticated;
 grant execute on function public.game_collect(uuid, uuid) to authenticated;
+revoke execute on function public.game__habit_streak(uuid, date) from public, anon, authenticated;
+revoke execute on function public.game_habit_buildings(uuid) from public, anon;
+revoke execute on function public.game_link_habit(uuid, text, uuid) from public, anon;
+revoke execute on function public.game_build_habit(uuid, text, integer, integer) from public, anon;
+grant execute on function public.game_habit_buildings(uuid) to authenticated;
+grant execute on function public.game_link_habit(uuid, text, uuid) to authenticated;
+grant execute on function public.game_build_habit(uuid, text, integer, integer) to authenticated;
 grant execute on function public.game_clear_obstacle(uuid, integer) to authenticated;
 revoke execute on function public.game__fits(uuid, text, integer, integer, uuid) from public, anon, authenticated;
 revoke execute on function public.game_build_many(uuid, text, jsonb) from public, anon;

@@ -30,12 +30,12 @@
  * always happen. Reduced motion holds everything still.
  */
 
-import { TILE, TILT, drawCharacter } from './keep-art.js?v=70';
-import { footprint, heightOf } from './keep-art-buildings.js?v=70';
-import { rgba, mix, circle, ellipse, line, blob, rrect, paint, hash2, TAU } from './keep-paint.js?v=70';
-import { BALANCE } from './keep-balance.js?v=70';
-import { VILLAGER_LINES, VILLAGERS, GUARD_NAMES, PERSONALITY_LINES, TIME_LINES, CAT_LINES } from './keep-data.js?v=70';
-import { keepSound } from './keep-sound.js?v=70';
+import { TILE, TILT, drawCharacter } from './keep-art.js?v=71';
+import { footprint, heightOf } from './keep-art-buildings.js?v=71';
+import { rgba, mix, circle, ellipse, line, blob, rrect, paint, hash2, TAU } from './keep-paint.js?v=71';
+import { BALANCE } from './keep-balance.js?v=71';
+import { VILLAGER_LINES, VILLAGERS, GUARD_NAMES, PERSONALITY_LINES, TIME_LINES, CAT_LINES } from './keep-data.js?v=71';
+import { keepSound } from './keep-sound.js?v=71';
 
 const V = BALANCE.village;
 const D = TILE * TILT;
@@ -157,6 +157,16 @@ function drawTool(c, v, P, t) {
     const f = 1 + Math.sin(t * 17 + v.i) * 0.12;
     blob(c, 0, -12, 6 * f, 7 * f, P.fire, 0.8);
     blob(c, 0, -11.5, 3 * f, 3.6 * f, P.fireCore, 0.95);
+  } else if (v.item === 'book') {
+    c.rotate(-v.facing * (-0.5 + swing));
+    c.beginPath(); rrect(c, -4, -6, 8, 6, 1); paint(c, rgba(P.btnRed), P, 0.8);
+    line(c, 0, -6, 0, 0, rgba(P.white), 0.9);
+  } else if (v.item === 'weights') {
+    c.rotate(-v.facing * (-0.5 + swing));
+    const up = v.anim === 'attack' ? Math.sin(v.phase * Math.PI) * 9 : 0;
+    line(c, -8, -4 - up, 8, -4 - up, rgba(P.outline), 1.6);
+    c.beginPath(); c.ellipse(-8, -4 - up, 1.8, 3.4, 0, 0, TAU); paint(c, rgba(P.outline), P, 0.6);
+    c.beginPath(); c.ellipse(8, -4 - up, 1.8, 3.4, 0, 0, TAU); paint(c, rgba(P.outline), P, 0.6);
   } else if (v.item === 'bread') {
     c.rotate(v.facing * 0.5);
     c.beginPath(); c.ellipse(0, -4, 5, 2.6, 0, 0, TAU); paint(c, rgba(P.dirtLight), P, 0.9);
@@ -498,6 +508,10 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
   let market = null;
   let tavern = null;      // the village gathers here in the evening
   let hall = null;        // the hero hall: the heroes wait outside it
+  let library = null;     // habit buildings: reading, lifting, writing, praying
+  let training = null;
+  let mosque = null;
+  let scribe = null;
   let heroes = [];        // [{ key, level, home }] to show there
   let evening = false;
   let friday = false;
@@ -746,6 +760,10 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
     market = list.find((b) => b.type === 'market' && b.level >= 1) ?? null;
     tavern = list.find((b) => b.type === 'tavern' && b.level >= 1) ?? null;
     hall = list.find((b) => b.type === 'herohall' && b.level >= 1) ?? null;
+    library = list.find((b) => b.type === 'library') ?? null;
+    training = list.find((b) => b.type === 'training') ?? null;
+    mosque = list.find((b) => b.type === 'mosque') ?? null;
+    scribe = list.find((b) => b.type === 'scribe') ?? null;
     mines = list.filter((b) => b.type === 'goldmine' && b.level >= 1);
     stores = list.filter((b) => b.type === 'vault' && b.level >= 1);
     if (!stores.length && townHall) stores = [townHall];
@@ -960,6 +978,8 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
       goBuilding(v, b, v.i % 2 ? 'sweep' : 'repair', true);
       return;
     }
+    if (mosque && !guard && v.role !== 'kid' && prayerGlow() > 0 && hash2(v.i, 71) < 0.5) { v.item = null; goBuilding(v, mosque, 'pray', true); return; }
+    if (scribe && v.personality === 'dreamy' && v.role === 'villager' && hash2(Math.floor(now / 25), v.i) < 0.7) { v.item = null; goBuilding(v, scribe, 'write', true); return; }
     if (dayPart === 'lunch' && !guard && props.square) {
       // lunch together: round the table in the square
       const sq = props.square.i;
@@ -1026,6 +1046,20 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
     }
   }
 
+  /** 0..1: how brightly the mosque glows now (from each prayer time for glowMinutes, fading at the end). */
+  function prayerGlow() {
+    const hour = testHour ?? (params.has('hour') && Number.isFinite(Number(params.get('hour'))) ? Number(params.get('hour')) : clock.hour);
+    const minutes = hour * 60;
+    const G = V.prayer.glowMinutes;
+    let k = 0;
+    for (const time of V.prayer.times) {
+      const [h, m] = time.split(':').map(Number);
+      const since = minutes - (h * 60 + m);
+      if (since >= 0 && since < G) k = Math.max(k, Math.min(1, (G - since) / 5));
+    }
+    return k;
+  }
+
   /** Of a list of tile indexes, the one nearest a building. */
   function nearestOf(list, b) {
     let best = list[0];
@@ -1046,6 +1080,10 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
 
   function wander(v) {
     const r = hash2(v.i * 3, Math.floor(now / 4));
+    // the habit buildings: a book at the library, weights at the training ground
+    const r2 = hash2(v.i * 5, Math.floor(now / 8) + 1);
+    if (library && r2 < 0.18) { v.item = 'book'; goBuilding(v, library, 'read', true); return; }
+    if (training && r2 > 0.82 && v.role !== 'kid') { v.item = 'weights'; goBuilding(v, training, 'lift'); return; }
     // shopping: now and then, and on Fridays (market day) most of the time
     if (market && hash2(v.i, Math.floor(now / 6) + 3) < (friday ? V.market.friday : V.market.share)) { goBuilding(v, market, 'shop', true); return; }
     if (r < 0.3 && buildings.length) { goBuilding(v, pick(buildings.filter((b) => b.type !== 'wall'), v.i + 5) ?? townHall, 'idle', true); return; }
@@ -1073,6 +1111,10 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
       case 'sell': v.timer = span(W.bake, v.i + 2); if (hash2(v.i, now) < 0.4) say(v, pick(VILLAGER_LINES.merchant ?? VILLAGER_LINES.any, v.i)); break;
       case 'shop': v.timer = span(W.idle, v.i) + 1; break;
       case 'tavern': v.timer = 5 + hash2(v.i, 7) * 6; break;
+      case 'read': v.timer = span(W.idle, v.i) + 3; break;
+      case 'lift': v.anim = 'attack'; v.rate = 0.9; v.timer = span(W.bake, v.i); break;
+      case 'write': v.anim = 'attack'; v.rate = 0.5; v.timer = span(W.forge, v.i); if (scribe) v.facing = cx(scribe.x) < v.x ? -1 : 1; break;
+      case 'pray': v.timer = 8 + hash2(v.i, 72) * 6; break;
       case 'lunch': v.timer = 6 + hash2(v.i, 8) * 6; v.facing = props.square && props.square.x < v.x ? -1 : 1; v.item = v.i % 3 ? null : 'bread'; break;
       case 'stretch': v.anim = 'attack'; v.rate = 0.55; v.phase = 0; v.timer = V.routine.stretch; break;
       case 'farm': v.anim = 'attack'; v.rate = 1; v.timer = span(W.farm, v.i); break;
@@ -1677,6 +1719,8 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
     setHappiness(n) { happiness = Number.isFinite(n) ? n : 50; },
     /** For tests: where the cats are and what they're doing. */
     get cats() { return cats.map((c) => ({ name: c.name, x: Math.round(c.x), y: Math.round(c.y), doing: c.doing, pose: c.pose, hidden: c.hidden, roof: Boolean(c.roof) })); },
+    /** 0..1: the mosque's glow at the prayer times. */
+    prayer: () => (mosque && !raid ? prayerGlow() : 0),
     /** Heroes to show outside the hero hall: [{ key, level, home }]. */
     setHeroes(list) { heroes = list ?? []; buildPropItems(); },
     setMood(m) { mood = { ...mood, ...m }; },
@@ -1721,7 +1765,7 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
         home: pool.filter((v) => v.active && v.hidden && v.where === 'home').length, active: pool.filter((v) => v.active).length,
         reaction: reaction && now < reaction.until ? reaction.kind : null, particles: parts.filter((p) => p.alive).length,
         statue: statueTier(), flame: flameScale(), evening, friday, dayPart, happiness, population,
-        at: Object.fromEntries(['tavern', 'shop', 'sell', 'farm', 'bake', 'home', 'lunch', 'stretch'].map((k) => [k, pool.filter((v) => v.active && v.doing === k).length])),
+        at: Object.fromEntries(['tavern', 'shop', 'sell', 'farm', 'bake', 'home', 'lunch', 'stretch', 'read', 'lift', 'write', 'pray'].map((k) => [k, pool.filter((v) => v.active && v.doing === k).length])),
       };
     },
   };

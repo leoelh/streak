@@ -13,7 +13,7 @@
  * imports nothing.
  */
 
-import { troopAt, BALANCE } from './keep-balance.js?v=70';
+import { troopAt, BALANCE } from './keep-balance.js?v=71';
 
 export const GAME_NAME = 'Kindlekeep';
 /** The plot, tiles across and down (BALANCE.land.grid). */
@@ -175,6 +175,10 @@ export const BUILDING_INFO = {
   tree: { blurb: 'A young tree for shade. Decorations make the village happier.', icon: '🌳' },
   banner: { blurb: 'A banner in your own colour. Decorations make the village happier.', icon: '🚩' },
   fountain: { blurb: 'A stone fountain for the square. It counts for a lot of happiness.', icon: '⛲' },
+  library: { blurb: 'Shelves of books behind tall windows; villagers come here to read.', icon: '📚' },
+  training: { blurb: 'A sand yard with a straw dummy and a rack of weights; villagers come to lift.', icon: '🏋️' },
+  mosque: { blurb: 'A small white mosque with a green dome and a minaret; it lights up at the five prayer times.', icon: '🕌' },
+  scribe: { blurb: 'A writing desk under a little awning, a scroll and a quill; a dreamy villager writes here.', icon: '🪶' },
   path: { blurb: 'A stone path. Villagers go out of their way to walk on paths, and walk quicker on them. Draw a line of them between the places they go.', icon: '🪨' },
   trap: { blurb: 'Hidden spikes that hurt every troop on foot nearby. Raiders and scouts can’t see them until one goes off.', icon: '⚠️' },
 };
@@ -189,6 +193,7 @@ export const BUILD_CATEGORIES = [
   { key: 'village', label: 'Village', icon: '🏡', types: ['house', 'bakery', 'blacksmith', 'builderhut', 'farm', 'market', 'tavern'] },
   { key: 'army', label: 'Army', icon: '⚔️', types: ['guardpost', 'herohall'] },
   { key: 'decor', label: 'Decor', icon: '🌷', types: ['path', 'flowerbed', 'lantern', 'bench', 'tree', 'banner', 'fountain'] },
+  { key: 'habits', label: 'Habits', icon: '🔥', types: ['library', 'training', 'mosque', 'scribe'] },
 ];
 
 /** Placed in a line: drag from one to draw more along the finger. */
