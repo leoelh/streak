@@ -13,7 +13,7 @@
  * imports nothing.
  */
 
-import { troopAt, BALANCE } from './keep-balance.js?v=68';
+import { troopAt, BALANCE } from './keep-balance.js?v=69';
 
 export const GAME_NAME = 'Kindlekeep';
 /** The plot, tiles across and down (BALANCE.land.grid). */
@@ -257,6 +257,55 @@ export const formatNumber = (n) => Math.round(Number(n) || 0).toLocaleString();
  * What villagers say when tapped (keep-life.js adds lines about your day:
  * habits left, the streak, a full vault). Short enough for a bubble.
  */
+/**
+ * The villagers, by their place in the village (the first is the smith, and
+ * so on: BALANCE.village.roles), each with a name and a personality. The
+ * personality decides what they say and a habit or two (a lazy one naps).
+ */
+export const VILLAGERS = [
+  { name: 'Hamza', personality: 'grumpy' }, { name: 'Zineb', personality: 'cheerful' }, { name: 'Youssef', personality: 'proud' },
+  { name: 'Idris', personality: 'lazy' }, { name: 'Amina', personality: 'chatty' }, { name: 'Nour', personality: 'brave' },
+  { name: 'Ilyas', personality: 'cheerful' }, { name: 'Salma', personality: 'dreamy' }, { name: 'Karim', personality: 'lazy' },
+  { name: 'Layla', personality: 'chatty' }, { name: 'Omar', personality: 'proud' }, { name: 'Hiba', personality: 'shy' },
+  { name: 'Tarik', personality: 'grumpy' }, { name: 'Imane', personality: 'cheerful' }, { name: 'Anas', personality: 'dreamy' },
+  { name: 'Sara', personality: 'chatty' }, { name: 'Mehdi', personality: 'proud' }, { name: 'Malak', personality: 'brave' },
+  { name: 'Reda', personality: 'lazy' }, { name: 'Kenza', personality: 'shy' }, { name: 'Bilal', personality: 'cheerful' },
+  { name: 'Rania', personality: 'chatty' }, { name: 'Ayoub', personality: 'dreamy' }, { name: 'Yasmine', personality: 'grumpy' },
+  { name: 'Walid', personality: 'cheerful' },
+];
+
+/** The keep's guards, by their place at their posts. */
+export const GUARD_NAMES = [
+  { name: 'Brahim', personality: 'lazy' }, { name: 'Soufiane', personality: 'proud' }, { name: 'Hassan', personality: 'brave' },
+  { name: 'Nadia', personality: 'proud' }, { name: 'Jamal', personality: 'lazy' }, { name: 'Khadija', personality: 'brave' }, { name: 'Said', personality: 'grumpy' },
+];
+
+/** What each personality says, whatever the job. */
+export const PERSONALITY_LINES = {
+  lazy: ['Five more minutes…', 'Is it lunch yet?', 'I’m resting my eyes, not sleeping.', 'Work? Today?'],
+  chatty: ['Did you hear about the miller’s goat?', 'Lovely weather! Well, mostly.', 'Have I told you about my cousin?', 'Guess what I saw at the market!'],
+  brave: ['I’m not scared of raiders!', 'One day I’ll guard the walls.', 'Let them come!'],
+  grumpy: ['Hmph.', 'Too noisy round here.', 'Back in my day, walls were walls.', 'What now?'],
+  cheerful: ['What a day!', 'Everything’s coming up roses.', 'Hello hello!'],
+  proud: ['Finest keep in the valley.', 'Built that myself. Mostly.', 'Our walls are the talk of the road.'],
+  dreamy: ['I wonder what’s past the river.', 'Clouds look like dragons today.', 'One day I’ll see the sea.'],
+  shy: ['Oh! Um… hello.', '…', 'Nice day. Sorry.'],
+};
+
+/** What the villagers say about the time of day. */
+export const TIME_LINES = {
+  morning: ['Morning, boss!', 'Up with the sun!'],
+  noon: ['Lunch is on the table!', 'Smells like fresh bread.'],
+  evening: ['See you at the tavern?', 'Long day. Good day.'],
+  night: ['Shh, it’s late.', 'Sleep well, boss.'],
+};
+
+/** The two cats that live in the owner's keep (BALANCE.village.cats). */
+export const CAT_LINES = {
+  rio: ['Rio is guarding the vault. Very seriously.', 'Rio blinks slowly at you. That’s love.', 'Rio is plotting something.', 'Rio would like you to know the roof is his.'],
+  leah: ['Leah wants a snack.', 'Leah is chasing a butterfly. Again.', 'Leah purrs so loudly the guards look round.', 'Leah has found the warmest spot in the keep.'],
+};
+
 export const VILLAGER_LINES = {
   any: ['Is it payday?', 'Lovely day for a walk.', 'Have you seen my chicken?', 'I could do with a nap.', 'Nice keep you’ve got.', 'Mind the puddles!', 'Who left this cart here?'],
   miner: ['Gold doesn’t dig itself.', 'Another cartful, boss!', 'My back, my poor back.'],

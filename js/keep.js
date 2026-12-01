@@ -25,38 +25,38 @@
  * hero's raid special, and a tip in the defence log on where raids came from.
  */
 
-import './keep-debug.js?v=68';   // ?debug=1 only: the memory overlay; first, to see every canvas
-import { supabase, describeError } from './supabase.js?v=68';
-import { requireSession } from './auth.js?v=68';
-import { requireActiveProfile, listProfiles } from './profiles.js?v=68';
-import { el, clear, toast, setBusy, applyProfileTheme, emptyState, initials, skeletonList, fireConfetti } from './ui.js?v=68';
-import { announceWallet, COIN_SVG } from './gold.js?v=68';
-import { deviceTimezone, openChest } from './rewards.js?v=68';
-import { initNotifications, refreshNotifications, notify } from './notifications.js?v=68';
-import { createVillage } from './keep-life.js?v=68';
-import { leagueBadge, leagueOf, nextLeague, spanText, shieldLeft, seasonName, LEAGUES } from './keep-league.js?v=68';
-import { drawShieldDome } from './keep-world.js?v=68';
+import './keep-debug.js?v=69';   // ?debug=1 only: the memory overlay; first, to see every canvas
+import { supabase, describeError } from './supabase.js?v=69';
+import { requireSession } from './auth.js?v=69';
+import { requireActiveProfile, listProfiles } from './profiles.js?v=69';
+import { el, clear, toast, setBusy, applyProfileTheme, emptyState, initials, skeletonList, fireConfetti } from './ui.js?v=69';
+import { announceWallet, COIN_SVG } from './gold.js?v=69';
+import { deviceTimezone, openChest } from './rewards.js?v=69';
+import { initNotifications, refreshNotifications, notify } from './notifications.js?v=69';
+import { createVillage } from './keep-life.js?v=69';
+import { leagueBadge, leagueOf, nextLeague, spanText, shieldLeft, seasonName, LEAGUES } from './keep-league.js?v=69';
+import { drawShieldDome } from './keep-world.js?v=69';
 import {
   GAME_NAME, CHARACTERS, RARITIES, BUILDING_INFO, BUILDERS, MAX_CHARACTER_LEVEL, GRID, GUARDS, BUILD_CATEGORIES, categoryOf, PAINTABLE,
   characterInfo, statsAt, levelNow, isBuilding, secondsLeft, formatDuration, gemsToFinish,
   mineStock, formatNumber,
-} from './keep-data.js?v=68';
-import { readKeepPalette, characterCanvas, paintPortrait, TILE, TILT } from './keep-art.js?v=68';
-import { buildingIcon } from './keep-art-buildings.js?v=68';
-import { createBaseScene } from './keep-scene.js?v=68';
+} from './keep-data.js?v=69';
+import { readKeepPalette, characterCanvas, paintPortrait, TILE, TILT } from './keep-art.js?v=69';
+import { buildingIcon } from './keep-art-buildings.js?v=69';
+import { createBaseScene } from './keep-scene.js?v=69';
 import {
   BALANCE, buildingAt, troopAt, rulesMatch, rulesBehind, DEFENSES, TRAPS, wallMaterial, clearCost, landRulesMatch,
   upgradeCost, smithDiscount,
   campaignRulesMatch, rivalryRulesMatch, trophyPreview, achievementInfo,
-} from './keep-balance.js?v=68';
-import { openRaid, shortName } from './keep-battle.js?v=68';
-import { openCampaign, mapThumbnail } from './keep-campaign.js?v=68';
-import { openWorldMap } from './keep-worldmap.js?v=68';
-import { WORLDS, levelSpec, dailySpec, endlessSpec, weeklySpec, fromIndex, indexOf } from './keep-levels.js?v=68';
-import { heroStats, heroLevelFor } from './keep-td.js?v=68';
-import { keepSound } from './keep-sound.js?v=68';
-import { releaseCanvases, graphics, setGraphics } from './keep-paint.js?v=68';
-import { rangeOf, heroReach } from './keep-ranges.js?v=68';
+} from './keep-balance.js?v=69';
+import { openRaid, shortName } from './keep-battle.js?v=69';
+import { openCampaign, mapThumbnail } from './keep-campaign.js?v=69';
+import { openWorldMap } from './keep-worldmap.js?v=69';
+import { WORLDS, levelSpec, dailySpec, endlessSpec, weeklySpec, fromIndex, indexOf } from './keep-levels.js?v=69';
+import { heroStats, heroLevelFor } from './keep-td.js?v=69';
+import { keepSound } from './keep-sound.js?v=69';
+import { releaseCanvases, graphics, setGraphics } from './keep-paint.js?v=69';
+import { rangeOf, heroReach } from './keep-ranges.js?v=69';
 
 const NOT_SET_UP = new Set(['PGRST202', '42883', '42P01', 'PGRST205']);
 
@@ -2079,6 +2079,7 @@ function renderHelpSheet() {
       'A hundred levels against the Gloom over five worlds, plus Today’s map, Endless and the Weekly boss. It pays a little gold, cards and hero XP; real life pays more.'),
     section('🏡', 'The village',
       'Villagers live round your keep: miners cart gold to the vault, builders climb the scaffolding, and your guards keep watch by their post. When a raid comes they run into the town hall, and afterwards they repair, or celebrate if the keep held.',
+      'Every villager has a name and a personality: tap one to hear what they think. Rio and Leah, the two cats, live in the keep too; tap them for a hello.',
       'They keep Morocco time: out of the houses with a stretch at sunrise, lunch together in the square at noon, the tavern in the evening, home at sunset, asleep at night with torches on the walls.',
       'Finish every habit for a festival in the square; with none done yet, the village is sleepy. Your streak raises a statue and feeds a flame on the town hall. Tap a villager to hear what’s on their mind, and tap a mine’s coin bubble to collect.'),
     section('🎁', 'Achievements',
@@ -3175,6 +3176,9 @@ function refreshLife() {
   if (!life) return;
   const list = state.scouting ? state.scouting.buildings : state.buildings;
   life.setMode(state.scouting ? 'scout' : 'own');
+  // Rio and Leah live in the owner's keep, and are there when it's scouted
+  const keeper = state.scouting ? state.scouting.profile : state.profile;
+  life.setCats(String(keeper?.name ?? '').trim().toLowerCase() === BALANCE.village.cats.owner);
   const obstacles = (state.scouting ? state.scouting.obstacles : state.obstacles) ?? [];
   life.setLayout(list.filter((b) => state.types.get(b.type)).map((b) => ({
     id: b.id, type: b.type, x: b.x, y: b.y, w: state.types.get(b.type).width, h: state.types.get(b.type).height,

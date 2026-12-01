@@ -155,4 +155,10 @@ const SFX = {
     for (let i = 0; i < 3; i += 1) tone({ type: 'sine', from: 2600 + i * 180, to: 3600, dur: 0.07, gain: 0.04, delay: i * 0.11, volume: v });
   },
   wind: (v) => noise({ dur: 2.2, gain: 0.05, filter: 'lowpass', from: 300, to: 700, volume: v }),
+  // a small cat's meow: a rising then falling triangle, a breath of noise
+  meow: (v) => {
+    tone({ type: 'triangle', from: 620, to: 980, dur: 0.16, gain: 0.09, volume: v });
+    tone({ type: 'triangle', from: 980, to: 520, dur: 0.28, gain: 0.08, delay: 0.15, volume: v });
+    noise({ dur: 0.3, gain: 0.02, filter: 'bandpass', from: 1800, q: 4, volume: v });
+  },
 };

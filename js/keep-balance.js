@@ -614,6 +614,20 @@ export const BALANCE = {
     routine: { sunrise: [6, 7.5], lunch: [12, 13.25], sunset: 20, stretch: 2.4, zzzEvery: 1.1 },  // from then until night, this share of the village heads to the tavern (if there is one)
     market: { share: 0.3, friday: 0.75 }, // of a wander, the chance it's to the market; on Fridays (market day) far more
     heroes: { shown: 3, size: 26 },       // heroes waiting outside the hero hall (the home defender as well)
+    /** Personalities that change what a villager does: a lazy one naps now and then, a chatty one talks to itself. */
+    personality: { napChance: 0.25, napSeconds: [6, 12], chattyEvery: 14 },
+    /**
+     * Rio and Leah, the two cats in the owner's keep (the profile with this
+     * name; they're there when anyone scouts it too). Speeds in px a second.
+     */
+    cats: {
+      owner: 'mohamed',
+      list: [
+        { key: 'rio', name: 'Rio', coat: 'black', eyes: 'green' },
+        { key: 'leah', name: 'Leah', coat: 'calico', eyes: 'amber' },
+      ],
+      walk: 20, run: 70, size: 1.35, nap: [8, 16], sit: [4, 9], chase: [5, 9],
+    },
     sleepy: { homeShare: 0.4, yawnEvery: 8 },   // no habit done yet today
     reactions: {
       bellEvery: 1.6,                    // the warning bell while a raid is on

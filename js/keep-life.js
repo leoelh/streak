@@ -30,12 +30,12 @@
  * always happen. Reduced motion holds everything still.
  */
 
-import { TILE, TILT, drawCharacter } from './keep-art.js?v=68';
-import { footprint, heightOf } from './keep-art-buildings.js?v=68';
-import { rgba, mix, circle, ellipse, line, blob, rrect, paint, hash2, TAU } from './keep-paint.js?v=68';
-import { BALANCE } from './keep-balance.js?v=68';
-import { VILLAGER_LINES } from './keep-data.js?v=68';
-import { keepSound } from './keep-sound.js?v=68';
+import { TILE, TILT, drawCharacter } from './keep-art.js?v=69';
+import { footprint, heightOf } from './keep-art-buildings.js?v=69';
+import { rgba, mix, circle, ellipse, line, blob, rrect, paint, hash2, TAU } from './keep-paint.js?v=69';
+import { BALANCE } from './keep-balance.js?v=69';
+import { VILLAGER_LINES, VILLAGERS, GUARD_NAMES, PERSONALITY_LINES, TIME_LINES, CAT_LINES } from './keep-data.js?v=69';
+import { keepSound } from './keep-sound.js?v=69';
 
 const V = BALANCE.village;
 const D = TILE * TILT;
@@ -364,11 +364,12 @@ function drawCrescent(c, x, y, P) {
   circle(c, x + 5.5, y - 1, 1.5, rgba(P.btnGold));
 }
 
-function drawBubble(c, x, y, text, P, k) {
+function drawBubble(c, x, y, text, P, k, title = '') {
   const size = 10.5 * k;
   c.font = `${size}px ${P.font}`;
-  const w = c.measureText(text).width + 12 * k;
-  const h = size + 9 * k;
+  let w = c.measureText(text).width + 12 * k;
+  if (title) { c.font = `${size * 0.95}px ${P.game}`; w = Math.max(w, c.measureText(title).width + 12 * k); c.font = `${size}px ${P.font}`; }
+  const h = size + 9 * k + (title ? size * 1.05 : 0);
   const bx = x - w / 2;
   const by = y - h - 6 * k;
   c.beginPath(); rrect(c, bx, by, w, h, 6 * k);
@@ -379,7 +380,101 @@ function drawBubble(c, x, y, text, P, k) {
   c.fillStyle = rgba(P.outline);
   c.textAlign = 'center';
   c.textBaseline = 'middle';
+  if (title) {
+    c.font = `${size * 0.95}px ${P.game}`;
+    c.fillStyle = rgba(P.btnRed);
+    c.fillText(title, x, by + 4.5 * k + size * 0.5);
+    c.font = `${size}px ${P.font}`;
+    c.fillStyle = rgba(P.outline);
+    c.fillText(text, x, by + h - 4.5 * k - size * 0.5);
+    return;
+  }
   c.fillText(text, x, by + h / 2 + 0.5);
+}
+
+/* ------------------------------------------------------------- the cats -- */
+
+/*
+ * Rio (black, a white chest and white paw tips, green eyes) and Leah (white,
+ * orange ears, an orange patch on her back and an orange tail, amber eyes).
+ * Paths only, on the scene's canvas; poses: walking, sitting, napping or
+ * curled up.
+ */
+function drawPetCat(c, cat, P, t) {
+  const rio = cat.coat === 'black';
+  const body = rio ? mix(P.outline, P.ink ?? P.outline, 0.35) : P.white;
+  const orange = mix(P.fire, P.btnGold, 0.35);
+  const eye = cat.eyes === 'green' ? P.leafLight : P.btnGold;
+  const x = cat.x;
+  const y = cat.y - cat.lift;
+  const f = cat.facing;
+  ellipse(c, x + 1, cat.y + 1, 7, 2, rgba(P.outline, cat.lift > 2 ? 0 : 0.25));
+  c.save();
+  c.translate(x, y);
+  c.scale(cat.size ?? 1, cat.size ?? 1);
+  if (f < 0) c.scale(-1, 1);
+  const pose = cat.pose;
+  if (pose === 'curl') {
+    // a round loaf with the tail wrapped round the front
+    c.beginPath(); c.ellipse(0, -3.6, 7.5, 4.6, 0, 0, TAU); paint(c, rgba(body), P, 1);
+    if (!rio) { c.beginPath(); c.ellipse(-1.5, -5.6, 3.8, 2, 0, 0, TAU); c.fillStyle = rgba(orange); c.fill(); }
+    c.beginPath(); c.arc(4.6, -4.6, 3.2, 0, TAU); paint(c, rgba(body), P, 1);
+    for (const s of [-1, 1]) { c.beginPath(); c.moveTo(4.6 + s * 1.2, -7); c.lineTo(4.6 + s * 2.8, -9.6); c.lineTo(4.6 + s * 3.2, -6.4); c.closePath(); paint(c, rgba(rio ? body : orange), P, 0.7); }
+    c.beginPath(); c.moveTo(-7, -2); c.quadraticCurveTo(-2, 2.4, 6, 0); c.lineWidth = 2.4; c.strokeStyle = rgba(P.outline); c.stroke();
+    c.lineWidth = 1.4; c.strokeStyle = rgba(rio ? body : orange); c.stroke();
+    line(c, 3.4, -4.6, 4.4, -4.4, rgba(P.outline), 0.8); line(c, 5.2, -4.4, 6.2, -4.6, rgba(P.outline), 0.8);   // eyes shut
+    c.restore();
+    return;
+  }
+  const walking = pose === 'walk' || pose === 'run';
+  const step = walking ? Math.sin(t * (pose === 'run' ? 22 : 12) + cat.i) : 0;
+  const sit = pose === 'sit' || pose === 'nap';
+  // tail
+  const sway = Math.sin(t * 2.4 + cat.i * 2) * 2.4;
+  c.beginPath();
+  if (sit) { c.moveTo(-4, -1.5); c.quadraticCurveTo(-10, -1, -8 + sway * 0.4, 1.6); }
+  else { c.moveTo(-6, -6); c.quadraticCurveTo(-12, -9 + sway * 0.4, -11 + sway * 0.6, -15); }
+  c.lineWidth = 2.6; c.strokeStyle = rgba(P.outline); c.stroke();
+  c.lineWidth = 1.5; c.strokeStyle = rgba(rio ? body : orange); c.stroke();
+  // legs, then the body
+  if (!sit) {
+    for (const [lx, k] of [[-4, 1], [3.6, -1]]) {
+      line(c, lx, -3, lx + step * k * 1.6, 0, rgba(P.outline), 2.4);
+      line(c, lx, -3, lx + step * k * 1.6, 0, rgba(body), 1.3);
+      if (rio) circle(c, lx + step * k * 1.6, 0, 0.9, rgba(P.white));
+    }
+  }
+  if (sit) { c.beginPath(); c.ellipse(-0.5, -5, 4.6, 5.4, 0, 0, TAU); paint(c, rgba(body), P, 1); }
+  else { c.beginPath(); c.ellipse(0, -5.6, 7, 3.8, 0, 0, TAU); paint(c, rgba(body), P, 1); }
+  if (!rio) { c.beginPath(); c.ellipse(sit ? -1.6 : -1.5, sit ? -7.4 : -7.6, sit ? 2.6 : 3.6, 1.8, 0, 0, TAU); c.fillStyle = rgba(orange); c.fill(); }
+  if (rio) { c.beginPath(); c.ellipse(sit ? 2 : 4.4, sit ? -4.6 : -4.8, 1.8, 2.4, 0, 0, TAU); c.fillStyle = rgba(P.white); c.fill(); }
+  if (sit && rio) { circle(c, 1.4, -0.4, 0.9, rgba(P.white)); circle(c, 3.2, -0.4, 0.9, rgba(P.white)); }
+  // head and ears
+  const hx = sit ? 2.4 : 6;
+  const hy = sit ? -11 : -8.6;
+  c.beginPath(); c.arc(hx, hy, 3.6, 0, TAU); paint(c, rgba(body), P, 1);
+  for (const s of [-1, 1]) {
+    c.beginPath(); c.moveTo(hx + s * 1.3, hy - 2.4); c.lineTo(hx + s * 3.2, hy - 6); c.lineTo(hx + s * 3.6, hy - 1.8); c.closePath();
+    paint(c, rgba(rio ? body : orange), P, 0.8);
+  }
+  if (pose === 'nap') {
+    line(c, hx - 1.8, hy, hx - 0.6, hy + 0.3, rgba(P.outline), 0.8);
+    line(c, hx + 0.8, hy + 0.3, hx + 2, hy, rgba(P.outline), 0.8);
+  } else if (Math.sin(t * 0.9 + cat.i * 3) > -0.92) {
+    circle(c, hx - 1.2, hy - 0.2, 0.95, rgba(eye));
+    circle(c, hx + 1.4, hy - 0.2, 0.95, rgba(eye));
+    circle(c, hx - 1.2, hy - 0.2, 0.4, rgba(P.outline));
+    circle(c, hx + 1.4, hy - 0.2, 0.4, rgba(P.outline));
+  }
+  c.restore();
+  // a butterfly just ahead while she's chasing one
+  if (cat.doing === 'chase') {
+    const bx = x + f * 12 + Math.sin(t * 5) * 4;
+    const by = y - 14 + Math.cos(t * 7) * 4;
+    const flap = Math.abs(Math.sin(t * 18)) * 2.6 + 0.6;
+    c.beginPath(); c.ellipse(bx - 1.6, by, flap, 2.2, 0.4, 0, TAU); c.ellipse(bx + 1.6, by, flap, 2.2, -0.4, 0, TAU);
+    c.fillStyle = rgba(P.flower2); c.fill();
+  }
 }
 
 /* ------------------------------------------------------------ the village -- */
@@ -409,6 +504,7 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
   let dayPart = 'day';     // 'sunrise' | 'day' | 'lunch' | 'sunset' | 'night'
   let testHour = null;     // tests move the clock (?debug=1)
   let nextZzz = 0;
+  let nextChat = 6;
   let nextTavernNote = 0;
   let mines = [];
   let stores = [];
@@ -453,10 +549,21 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
       doing: null, target: null, timer: 0, anim: 'idle', phase: 0, rate: 1.4, item: null, full: false,
       bubble: '', bubbleUntil: 0, leg: 0, free: false, emergeAt: 0, speedK: 1, y0: 0,
       draw: null, messenger: false,
+      name: '', personality: 'cheerful',
     };
+    const who = i < GUARD_FROM ? VILLAGERS[i % VILLAGERS.length] : GUARD_NAMES[(i - GUARD_FROM) % GUARD_NAMES.length];
+    v.name = who.name;
+    v.personality = who.personality;
     v.draw = (c) => drawVillager(c, v);
     pool.push(v);
   }
+  // Rio and Leah: only in the owner's keep (setCats)
+  let catsOn = false;
+  const cats = V.cats.list.map((d, i) => ({
+    ...d, i, size: V.cats.size, x: cx(PLOT / 2 + i), y: cy(PLOT / 2 + 3), tx: 0, ty: 0, facing: 1, lift: 0, liftTo: 0,
+    pose: 'sit', doing: 'sit', timer: 1 + i * 1.5, hidden: false, roof: null, y0: 0, draw: null, bubbleUntil: 0, line: '',
+  }));
+  for (const cat of cats) cat.draw = (c) => drawPetCat(c, cat, cur.P, cur.t);
   const chickens = Array.from({ length: V.chickens }, (_, i) => ({ i, x: cx(S(4) + i), y: cy(PLOT + 1.6), tx: 0, ty: 0, facing: 1, peck: 0, wait: i, y0: 0, draw: null }));
   for (const h of chickens) h.draw = (c) => drawChicken(c, h, cur.P, cur.t);
 
@@ -709,7 +816,7 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
           if (!raid) {
             const s = flameScale();
             if (s > 0) drawFlame(c, f.x + f.w * 0.5, top + 6, s, PP, cur.t);
-            drawCat(c, f.x + f.w * 0.78, top + 22, PP, cur.t);
+            if (!catsOn) drawCat(c, f.x + f.w * 0.78, top + 22, PP, cur.t);
             if (event === 'ramadan') drawCrescent(c, f.x + f.w * 0.22, top + 4, PP);
           }
           const ring = alarm || now < bellUntil;
@@ -861,6 +968,9 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
     if (tavernGoer) { v.item = null; goBuilding(v, tavern, 'tavern', true); return; }
     // sunset: the rest walk home as the lamps come on
     if (dayPart === 'sunset' && !guard) { goHome(v); return; }
+    if (v.personality === 'lazy' && !night && hash2(v.i, Math.floor(now / 30)) < V.personality.napChance) {
+      v.item = null; v.doing = 'nap'; v.anim = 'idle'; v.timer = span(V.personality.napSeconds, v.i); return;
+    }
     switch (v.role) {
       case 'kid': v.free = true; v.doing = 'tag'; v.timer = 10; return;
       case 'smith':
@@ -1015,6 +1125,7 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
       if (v.doing === 'cheer') v.lift = Math.abs(Math.sin(now * 8 + v.i)) * 6;
       if (v.doing === 'dance') { v.lift = Math.abs(Math.sin(now * 6 + v.i)) * 4; if (Math.sin(now * 2 + v.i) > 0.95) v.facing = -v.facing; }
       if (v.doing === 'stretch') v.lift = Math.sin(v.phase * Math.PI) * 3;
+      if (v.doing === 'nap' && Math.floor(now * 10) % 18 === v.i % 18) spawn(ZZZ, v.x + 4, v.y - v.size - 2, 3, -8, 2);
       if (v.doing === 'lunch' && hash2(v.i, Math.floor(now * 1.5)) > 0.9) v.lift = 1.5; else if (v.doing === 'lunch') v.lift = 0;
       if (v.doing === 'tavern') { v.lift = Math.abs(Math.sin(now * 4 + v.i)) * 2; if (Math.sin(now * 1.3 + v.i) > 0.97) v.facing = -v.facing; }
       if (v.doing === 'unload' && v.timer <= 0) { v.full = false; spawn(COIN, v.x + v.facing * 10, v.y - 10, 0, -18, 0.8); }
@@ -1061,6 +1172,88 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
     const y = sq.y + Math.sin(a) * r * TILT;
     v.facing = -Math.sin(a) >= 0 ? 1 : -1;
     v.x = x; v.y = y; v.anim = 'walk';
+  }
+
+  /** Somewhere for a cat to go: [x, y, roof] in world pixels. */
+  function catSpot(cat, kind) {
+    const pickB = (list, salt) => list[Math.floor(hash2(cat.i + salt, Math.floor(now / 7)) * list.length) % list.length];
+    const front = (b, k = 0.5) => { const f = footprint(b, { width: b.w, height: b.h }); return [f.x + f.w * k, f.y + f.d + 5]; };
+    if (kind === 'bakery' && bakery) return front(bakery, 0.8);
+    if (kind === 'vault' && stores.length) return front(pickB(stores, 3), 0.3);
+    if (kind === 'roof') {
+      const roofs = houses.length ? houses : townHall ? [townHall] : [];
+      if (roofs.length) {
+        const b = pickB(roofs, 5);
+        const f = footprint(b, { width: b.w, height: b.h });
+        const h = heightOf(b.type, b.level);
+        return [f.x + f.w * (0.3 + cat.i * 0.4), f.y + f.d * 0.55, { lift: h * (b.type === 'townhall' ? 0.55 : 0.62), sortY: f.y + f.d + 0.03 }];
+      }
+    }
+    if (kind === 'curl') {
+      const d = props.door ?? idx(PLOT / 2, PLOT / 2 + 3);
+      return [cx(txOf(d)) + (cat.i ? 7 : -3), cy(tyOf(d)) + D * 0.6];
+    }
+    const t = nearestFree(open.x0 + 1 + Math.floor(hash2(cat.i, now) * Math.max(1, open.x1 - open.x0 - 2)), open.y0 + 1 + Math.floor(hash2(now, cat.i + 9) * Math.max(1, open.y1 - open.y0 - 2)));
+    return [cx(txOf(t)), cy(tyOf(t)) + D * 0.3];
+  }
+
+  function catGo(cat, doing, kind, run = false) {
+    const [x, y, roof] = catSpot(cat, kind);
+    cat.tx = x; cat.ty = y; cat.doing = doing; cat.run = run;
+    cat.roof = null; cat.liftTo = 0;
+    cat.next = roof ?? null;
+    cat.pose = run ? 'run' : 'walk';
+  }
+
+  /** Rio and Leah: naps in the sun and on rooftops, butterflies, the bakery, curled up together at night, into the hall in a raid. */
+  function stepCat(cat, dt) {
+    const C = V.cats;
+    cat.lift += (cat.liftTo - cat.lift) * Math.min(1, dt * 6);
+    if (alarm) {
+      if (cat.hidden) return;
+      if (cat.doing !== 'flee') { const d = props.door; catGo(cat, 'flee', 'curl', true); if (d >= 0) { cat.tx = cx(txOf(d)); cat.ty = cy(tyOf(d)); } }
+    } else if (cat.hidden) {
+      cat.hidden = false; cat.doing = 'sit'; cat.pose = 'sit'; cat.timer = 1 + cat.i;
+    }
+    // night falls: whatever they're up to, they go and curl up together
+    if (night && !alarm && cat.doing !== 'curl') catGo(cat, 'curl', 'curl');
+    const dx = cat.tx - cat.x;
+    const dy = cat.ty - cat.y;
+    const dist = Math.hypot(dx, dy);
+    if ((cat.pose === 'walk' || cat.pose === 'run') && cat.tx) {
+      const sp = (cat.run ? C.run : C.walk) * dt;
+      if (Math.abs(dx) > 0.5) cat.facing = dx > 0 ? 1 : -1;
+      if (dist <= sp) {
+        cat.x = cat.tx; cat.y = cat.ty;
+        if (cat.doing === 'flee') { cat.hidden = true; return; }
+        if (cat.next) { cat.roof = cat.next; cat.liftTo = cat.next.lift; }
+        cat.pose = cat.doing === 'nap' || cat.doing === 'roof' ? 'nap' : cat.doing === 'curl' ? 'curl' : 'sit';
+        cat.timer = cat.doing === 'chase' ? 0 : span(cat.doing === 'nap' || cat.doing === 'roof' || cat.doing === 'curl' ? C.nap : C.sit, cat.i + 2);
+      } else { cat.x += (dx / dist) * sp; cat.y += (dy / dist) * sp; }
+      return;
+    }
+    if (cat.doing === 'chase' && cat.timer > 0) {
+      // round and round after a butterfly
+      cat.timer -= dt;
+      const a = now * 2.6 + cat.i;
+      cat.x += Math.cos(a) * C.run * 0.5 * dt;
+      cat.y += Math.sin(a) * C.run * 0.25 * dt;
+      cat.facing = Math.cos(a) >= 0 ? 1 : -1;
+      cat.pose = 'run';
+      if (cat.timer <= 0) { cat.pose = 'sit'; cat.timer = 2; cat.doing = 'sit'; }
+      return;
+    }
+    cat.timer -= dt;
+    if (cat.timer > 0) return;
+    // what next
+    if (night) { if (cat.doing !== 'curl') catGo(cat, 'curl', 'curl'); else cat.timer = 5; return; }
+    const r = hash2(cat.i * 13, Math.floor(now));
+    if (cat.key === 'leah' && r < 0.25) { catGo(cat, 'chase', 'ground', true); cat.timer = span(C.chase, cat.i); return; }
+    if (r < 0.4 && bakery) { catGo(cat, 'sit', 'bakery'); return; }
+    if (cat.key === 'rio' && r < 0.55 && stores.length) { catGo(cat, 'sit', 'vault'); return; }
+    if (r < 0.72) { catGo(cat, 'roof', 'roof'); return; }
+    if (r < 0.88) { catGo(cat, 'nap', 'ground'); return; }
+    catGo(cat, 'sit', 'ground');
   }
 
   function stepChicken(h, dt) {
@@ -1135,6 +1328,13 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
       if (p.kind === SPARK || p.kind === CONF) p.vy += 90 * dt;
       if (p.kind === CONF) p.vx *= 0.98;
     }
+    // a chatty villager says something now and then, to nobody in particular
+    if (!raid && !night && now >= nextChat) {
+      nextChat = now + V.personality.chattyEvery * (0.6 + hash2(now, 51) * 0.8);
+      const chatty = pool.filter((v) => v.active && !v.hidden && v.personality === 'chatty' && onScreen(v));
+      if (chatty.length) { const v = chatty[Math.floor(hash2(now, 52) * chatty.length) % chatty.length]; say(v, lineFor(v)); }
+    }
+    if (catsOn && !raid) for (const cat of cats) stepCat(cat, dt);
     // the bell, festival notes, confetti, ambient sound
     if ((alarm || now < bellUntil) && now >= nextBell) { nextBell = now + V.reactions.bellEvery; keepSound.play('bell', { gap: 1, volume: 0.6 }); }
     if (evening && tavern && now >= nextTavernNote) {
@@ -1181,6 +1381,13 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
       // in front of the scaffolding it climbs: sorted by its foot plus a little
       v.y0 = v.y + (v.lift > 1 ? 2 : 0);
       items.push(proxy(v));
+    }
+    if (catsOn && !raid) {
+      for (const cat of cats) {
+        if (cat.hidden || cat.x < view.left - 20 || cat.x > view.right + 20 || cat.y < view.top - 30 || cat.y > view.bottom + 20) continue;
+        cat.y0 = cat.roof ? cat.roof.sortY : cat.y;
+        items.push(proxy(cat));
+      }
     }
     if (!raid) for (const h of chickens) { if (h.x > view.left - 20 && h.x < view.right + 20 && h.y > view.top && h.y < view.bottom + 20) items.push(proxy(h)); }
     for (const p of propItems) items.push(p);
@@ -1253,9 +1460,10 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
     const k = 1 / Math.max(0.7, cur.scale);
     for (const v of pool) {
       if (!v.active || v.hidden || !v.bubble || now > v.bubbleUntil) continue;
-      drawBubble(c, v.x, v.y - v.lift - v.size * 1.15, v.bubble, P, Math.min(1.6, k));
+      drawBubble(c, v.x, v.y - v.lift - v.size * 1.15, v.bubble, P, Math.min(1.6, k), v.name);
     }
     if (spot.text && now < spot.until) drawBubble(c, spot.x, spot.y, spot.text, P, Math.min(1.6, k));
+    if (catsOn) for (const cat of cats) if (!cat.hidden && now < cat.bubbleUntil) drawBubble(c, cat.x, cat.y - cat.lift - 18, cat.line, P, Math.min(1.6, k), `${cat.name} ♥`);
   }
 
   /** Weather over the screen (identity transform, device pixels). */
@@ -1316,10 +1524,14 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
     const L = VILLAGER_LINES;
     const left = mood.total - mood.done;
     const day = [];
+    const part = dayPart === 'sunrise' || (clock.hour >= 6 && clock.hour < 11) ? 'morning' : dayPart === 'lunch' ? 'noon' : night ? 'night' : evening || dayPart === 'sunset' ? 'evening' : null;
+    const greet = part ? pick(TIME_LINES[part], v.i) : '';
     if (mode === 'own' && mood.total > 0) {
-      if (left > 0) day.push(left === 1 ? '1 habit left, boss!' : `${left} habits left, boss!`);
-      else day.push('Every habit done. Party in the square!');
-    }
+      if (left > 0) day.push(`${greet ? `${greet} ` : ''}${left === 1 ? '1 habit to go.' : `${left} habits to go.`}`);
+      else day.push(`${greet ? `${greet} ` : ''}Every habit done. Party in the square!`);
+    } else if (greet) day.push(greet);
+    if (v.doing === 'nap') return 'Zzz… huh? I wasn’t asleep!';
+    day.push(...(PERSONALITY_LINES[v.personality] ?? []));
     if (mode === 'own' && mood.streak >= 2) day.push(`${mood.streak} days in a row! Don’t stop now.`);
     if (reacting('repair')) day.push(...L.repair);
     if (wallet.gold >= wallet.cap && wallet.cap > 1) day.push('The vault is bursting!');
@@ -1338,9 +1550,24 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
     }
     if (best) {
       say(best, lineFor(best));
+      best.named = true;
       if (best.role === 'kid') spawn(HEART, best.x, best.y - best.size, 0, -14, 1);
       keepSound.play('click', { volume: 0.5 });
       return true;
+    }
+    if (catsOn) {
+      for (const cat of cats) {
+        if (cat.hidden) continue;
+        if (Math.abs(wx - cat.x) < 11 && wy > cat.y - cat.lift - 18 && wy < cat.y - cat.lift + 4) {
+          cat.line = CAT_LINES[cat.key][Math.floor(hash2(cat.i, Math.floor(now * 3)) * CAT_LINES[cat.key].length) % CAT_LINES[cat.key].length];
+          cat.bubbleUntil = now + V.bubbleSeconds;
+          spawn(HEART, cat.x, cat.y - cat.lift - 16, 0, -14, 1.4);
+          spawn(HEART, cat.x + 5, cat.y - cat.lift - 14, 6, -12, 1.2);
+          keepSound.play('meow', { volume: 0.6 });
+          if (cat.pose === 'nap' || cat.pose === 'curl') { cat.pose = 'sit'; cat.timer = 2.5; }
+          return true;
+        }
+      }
     }
     const f = props.forge;
     if (f && Math.abs(wx - f.x) < 16 && wy > f.y - 18 && wy < f.y + 4) {
@@ -1427,6 +1654,10 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
     setLayout,
     /** The keep's guards on duty: [{ kind, post }]. They keep watch by their post. */
     setGuards(list) { guardList = list ?? []; populate(); },
+    /** Rio and Leah live in this keep (the owner's: setCats(true)), and come along when it's scouted. */
+    setCats(on) { catsOn = Boolean(on) && !raid; },
+    /** For tests: where the cats are and what they're doing. */
+    get cats() { return cats.map((c) => ({ name: c.name, x: Math.round(c.x), y: Math.round(c.y), doing: c.doing, pose: c.pose, hidden: c.hidden, roof: Boolean(c.roof) })); },
     /** Heroes to show outside the hero hall: [{ key, level, home }]. */
     setHeroes(list) { heroes = list ?? []; buildPropItems(); },
     setMood(m) { mood = { ...mood, ...m }; },
@@ -1462,7 +1693,7 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
     },
     /** For tests (?debug=1): who is out, where, and what they last said. */
     get villagers() {
-      return pool.filter((v) => v.active && !v.hidden).map((v) => ({ role: v.role, x: Math.round(v.x), y: Math.round(v.y), doing: v.doing, bubble: now < v.bubbleUntil ? v.bubble : '' }));
+      return pool.filter((v) => v.active && !v.hidden).map((v) => ({ name: v.name, personality: v.personality, role: v.role, x: Math.round(v.x), y: Math.round(v.y), doing: v.doing, bubble: now < v.bubbleUntil ? v.bubble : '' }));
     },
     get state() {
       return {
