@@ -25,21 +25,21 @@
  * buildings, and taps add or remove them.
  */
 
-import { TILE, TILT, readKeepPalette } from './keep-art.js?v=65';
+import { TILE, TILT, readKeepPalette } from './keep-art.js?v=66';
 import {
   drawBuilding, drawBuildingOverlay, drawRubble, footprint, heightOf, lightsOf, smokeOf, FLAT,
-} from './keep-art-buildings.js?v=65';
+} from './keep-art-buildings.js?v=66';
 import {
   WORLD_PX, drawGround, drawWater, treesInView, drawTree, villagers, drawCritters, drawSmoke, drawFireflies,
   drawFog, daylight, drawDaylight, drawGlows, drawHaze, obstacleItem, drawLandEdge,
-} from './keep-world.js?v=65';
-import { beginFrame, bucketFor, clearSprites, canvasScale, fitScale, graphics, rgba, rrect } from './keep-paint.js?v=65';
-import { villageClock } from './keep-life.js?v=65';
-import { rangeOf, drawRange } from './keep-ranges.js?v=65';
-import { BALANCE } from './keep-balance.js?v=65';
+} from './keep-world.js?v=66';
+import { beginFrame, bucketFor, clearSprites, canvasScale, fitScale, graphics, rgba, rrect } from './keep-paint.js?v=66';
+import { villageClock } from './keep-life.js?v=66';
+import { rangeOf, drawRange } from './keep-ranges.js?v=66';
+import { BALANCE } from './keep-balance.js?v=66';
 import {
   GRID, HIDDEN_FROM_SCOUTS, levelNow, isBuilding, buildProgress, secondsLeft, formatDuration, mineStock,
-} from './keep-data.js?v=65';
+} from './keep-data.js?v=66';
 
 const PLOT_W = GRID * TILE;
 const PLOT_D = GRID * TILE * TILT;
@@ -254,8 +254,10 @@ export function createBaseScene(canvas, hooks = {}) {
     cam.min = Math.max(whole * 0.7, css.w / (W.right - W.left), css.h / (W.bottom - W.top + 40));
     cam.max = Math.max(whole * 3.2, s * 1.8);
     cam.s = s;
-    cam.ox = css.w / 2 - (PLOT_W / 2) * s;
-    cam.oy = css.h / 2 - (PLOT_D / 2 - 18) * s;
+    // centred on the keep's heart (the town hall), or the middle of the plot
+    const at = hooks.centre?.() ?? { x: GRID / 2, y: GRID / 2 };
+    cam.ox = css.w / 2 - at.x * TILE * s;
+    cam.oy = css.h / 2 - (at.y * TILE * TILT - 18) * s;
     cam.fitted = true;
     clampCam();
   }

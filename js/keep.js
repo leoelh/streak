@@ -25,38 +25,38 @@
  * hero's raid special, and a tip in the defence log on where raids came from.
  */
 
-import './keep-debug.js?v=65';   // ?debug=1 only: the memory overlay; first, to see every canvas
-import { supabase, describeError } from './supabase.js?v=65';
-import { requireSession } from './auth.js?v=65';
-import { requireActiveProfile, listProfiles } from './profiles.js?v=65';
-import { el, clear, toast, setBusy, applyProfileTheme, emptyState, initials, skeletonList, fireConfetti } from './ui.js?v=65';
-import { announceWallet, COIN_SVG } from './gold.js?v=65';
-import { deviceTimezone, openChest } from './rewards.js?v=65';
-import { initNotifications, refreshNotifications, notify } from './notifications.js?v=65';
-import { createVillage } from './keep-life.js?v=65';
-import { leagueBadge, leagueOf, nextLeague, spanText, shieldLeft, seasonName, LEAGUES } from './keep-league.js?v=65';
-import { drawShieldDome } from './keep-world.js?v=65';
+import './keep-debug.js?v=66';   // ?debug=1 only: the memory overlay; first, to see every canvas
+import { supabase, describeError } from './supabase.js?v=66';
+import { requireSession } from './auth.js?v=66';
+import { requireActiveProfile, listProfiles } from './profiles.js?v=66';
+import { el, clear, toast, setBusy, applyProfileTheme, emptyState, initials, skeletonList, fireConfetti } from './ui.js?v=66';
+import { announceWallet, COIN_SVG } from './gold.js?v=66';
+import { deviceTimezone, openChest } from './rewards.js?v=66';
+import { initNotifications, refreshNotifications, notify } from './notifications.js?v=66';
+import { createVillage } from './keep-life.js?v=66';
+import { leagueBadge, leagueOf, nextLeague, spanText, shieldLeft, seasonName, LEAGUES } from './keep-league.js?v=66';
+import { drawShieldDome } from './keep-world.js?v=66';
 import {
   GAME_NAME, CHARACTERS, RARITIES, BUILDING_INFO, BUILDERS, MAX_CHARACTER_LEVEL, GRID, GUARDS, BUILD_CATEGORIES, categoryOf, PAINTABLE,
   characterInfo, statsAt, levelNow, isBuilding, secondsLeft, formatDuration, gemsToFinish,
   mineStock, formatNumber,
-} from './keep-data.js?v=65';
-import { readKeepPalette, characterCanvas, paintPortrait, TILE, TILT } from './keep-art.js?v=65';
-import { buildingIcon } from './keep-art-buildings.js?v=65';
-import { createBaseScene } from './keep-scene.js?v=65';
+} from './keep-data.js?v=66';
+import { readKeepPalette, characterCanvas, paintPortrait, TILE, TILT } from './keep-art.js?v=66';
+import { buildingIcon } from './keep-art-buildings.js?v=66';
+import { createBaseScene } from './keep-scene.js?v=66';
 import {
   BALANCE, buildingAt, troopAt, rulesMatch, rulesBehind, DEFENSES, TRAPS, wallMaterial, clearCost, landRulesMatch,
   upgradeCost, smithDiscount,
   campaignRulesMatch, rivalryRulesMatch, trophyPreview, achievementInfo,
-} from './keep-balance.js?v=65';
-import { openRaid, shortName } from './keep-battle.js?v=65';
-import { openCampaign, mapThumbnail } from './keep-campaign.js?v=65';
-import { openWorldMap } from './keep-worldmap.js?v=65';
-import { WORLDS, levelSpec, dailySpec, endlessSpec, weeklySpec, fromIndex, indexOf } from './keep-levels.js?v=65';
-import { heroStats, heroLevelFor } from './keep-td.js?v=65';
-import { keepSound } from './keep-sound.js?v=65';
-import { releaseCanvases, graphics, setGraphics } from './keep-paint.js?v=65';
-import { rangeOf, heroReach } from './keep-ranges.js?v=65';
+} from './keep-balance.js?v=66';
+import { openRaid, shortName } from './keep-battle.js?v=66';
+import { openCampaign, mapThumbnail } from './keep-campaign.js?v=66';
+import { openWorldMap } from './keep-worldmap.js?v=66';
+import { WORLDS, levelSpec, dailySpec, endlessSpec, weeklySpec, fromIndex, indexOf } from './keep-levels.js?v=66';
+import { heroStats, heroLevelFor } from './keep-td.js?v=66';
+import { keepSound } from './keep-sound.js?v=66';
+import { releaseCanvases, graphics, setGraphics } from './keep-paint.js?v=66';
+import { rangeOf, heroReach } from './keep-ranges.js?v=66';
 
 const NOT_SET_UP = new Set(['PGRST202', '42883', '42P01', 'PGRST205']);
 
@@ -3445,6 +3445,12 @@ export async function initKeepPage() {
       openObstacle(o);
     },
     showLandEdge: () => state.buildMode,
+    // the camera opens on the town hall (yours, or the keep being scouted)
+    centre() {
+      const list = state.scouting ? state.scouting.buildings : state.buildings;
+      const th = list.find((b) => b.type === 'townhall');
+      return th ? { x: th.x + 2, y: th.y + 2 } : null;
+    },
     // Before the village migration the server's plot is the old 20 × 20.
     landOk: (x, y, w, h) => !state.land.missing || (x + w <= 20 && y + h <= 20),
     // Something lifted off as a ghost (a building dragged, a card dropped): the toolbar takes over.
@@ -3573,6 +3579,11 @@ export async function initKeepPage() {
     resumeCampaign();
   } else {
     loadCampaign({ boot: true }).then(resendPendingFinish);
+  }
+
+  // The village migration not run yet: say exactly what's missing, once a visit.
+  if (state.land.missing || !state.types.has('house')) {
+    toast('This update needs one database step: run sql/2026-12-kindlekeep-village.sql in the Supabase SQL editor, then reload. Until then the new land, buildings and paths are missing.', { type: 'info', duration: 12000 });
   }
 
   // First visit: open the Build list so there's an obvious first move.
