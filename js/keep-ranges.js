@@ -9,9 +9,9 @@
  * canvas or keeps anything between frames.
  */
 
-import { TILE, TILT } from './keep-art.js?v=72';
-import { rgba, mix, TAU } from './keep-paint.js?v=72';
-import { BALANCE, buildingAt, DEFENSES, TRAPS } from './keep-balance.js?v=72';
+import { TILE, TILT } from './keep-art.js?v=73';
+import { rgba, mix, TAU } from './keep-paint.js?v=73';
+import { BALANCE, buildingAt, DEFENSES, TRAPS } from './keep-balance.js?v=73';
 
 const D = TILE * TILT;
 

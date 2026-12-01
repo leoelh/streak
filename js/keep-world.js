@@ -18,12 +18,12 @@
  * Positions are in tiles (TILE across, TILE×TILT deep), like the buildings.
  */
 
-import { TILE, TILT, drawCharacter } from './keep-art.js?v=72';
-import { BALANCE } from './keep-balance.js?v=72';
+import { TILE, TILT, drawCharacter } from './keep-art.js?v=73';
+import { BALANCE } from './keep-balance.js?v=73';
 import {
   TAU, rgba, mix, shade, rrect, circle, ellipse, paint, texture, blob,
   sprite, drawSprite, seeded, hash2,
-} from './keep-paint.js?v=72';
+} from './keep-paint.js?v=73';
 
 const D = TILE * TILT;           // world pixels per tile, going down
 export const PLOT = BALANCE.land.grid;

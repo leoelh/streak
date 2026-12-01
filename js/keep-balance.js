@@ -659,11 +659,12 @@ export const BALANCE = {
     /** Personalities that change what a villager does: a lazy one naps now and then, a chatty one talks to itself. */
     personality: { napChance: 0.25, napSeconds: [6, 12], chattyEvery: 14 },
     /**
-     * Rio and Leah, the two cats in the owner's keep (the profile with this
-     * name; they're there when anyone scouts it too). Speeds in px a second.
+     * Rio and Leah, the two cats: they live in the keep of any profile named
+     * here (any case), and of the owner's profile (can_clear_chats), and are
+     * there when anyone scouts it. Speeds in px a second.
      */
     cats: {
-      owner: 'mohamed',
+      owners: ['topsy', 'mohamed'],
       list: [
         { key: 'rio', name: 'Rio', coat: 'black', eyes: 'green' },
         { key: 'leah', name: 'Leah', coat: 'calico', eyes: 'amber' },
