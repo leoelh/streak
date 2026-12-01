@@ -20,9 +20,9 @@
  * notify() below.
  */
 
-import { supabase, describeError } from './supabase.js?v=67';
-import { listProfiles } from './profiles.js?v=67';
-import { paintGamesDot, countMyTurns, setGamesDotRefresher } from './turns.js?v=67';
+import { supabase, describeError } from './supabase.js?v=68';
+import { listProfiles } from './profiles.js?v=68';
+import { paintGamesDot, countMyTurns, setGamesDotRefresher } from './turns.js?v=68';
 
 const POLL_MS = 30_000;
 const MIN_GAP_MS = 10_000;        // coming back to the app polls at once, but never in bursts

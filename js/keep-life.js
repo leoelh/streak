@@ -30,12 +30,12 @@
  * always happen. Reduced motion holds everything still.
  */
 
-import { TILE, TILT, drawCharacter } from './keep-art.js?v=67';
-import { footprint, heightOf } from './keep-art-buildings.js?v=67';
-import { rgba, mix, circle, ellipse, line, blob, rrect, paint, hash2, TAU } from './keep-paint.js?v=67';
-import { BALANCE } from './keep-balance.js?v=67';
-import { VILLAGER_LINES } from './keep-data.js?v=67';
-import { keepSound } from './keep-sound.js?v=67';
+import { TILE, TILT, drawCharacter } from './keep-art.js?v=68';
+import { footprint, heightOf } from './keep-art-buildings.js?v=68';
+import { rgba, mix, circle, ellipse, line, blob, rrect, paint, hash2, TAU } from './keep-paint.js?v=68';
+import { BALANCE } from './keep-balance.js?v=68';
+import { VILLAGER_LINES } from './keep-data.js?v=68';
+import { keepSound } from './keep-sound.js?v=68';
 
 const V = BALANCE.village;
 const D = TILE * TILT;
@@ -198,6 +198,16 @@ function drawForge(c, p, P, t, hot) {
   blob(c, x - 4, y - 12, 9 + hot * 6, 6 + hot * 4, P.fire, 0.35 * glow);
   c.beginPath(); rrect(c, x + 6, y - 8, 9, 3.4, 1.2); paint(c, rgba(P.stone), P, 0.9);
   c.beginPath(); rrect(c, x + 8.5, y - 5, 4, 5, 1); paint(c, rgba(P.stoneDark), P, 0.9);
+}
+
+/** The long table set out in the square at lunchtime: a cloth, loaves, a jug. */
+function drawTable(c, x, y, P) {
+  ellipse(c, x + 3, y + 3, 50, 7, rgba(P.outline, 0.2));
+  for (const lx of [x - 38, x + 38]) { line(c, lx, y + 2, lx, y - 7, rgba(P.outline), 2.6); line(c, lx, y + 2, lx, y - 7, rgba(P.woodDark), 1.4); }
+  c.beginPath(); rrect(c, x - 44, y - 12, 88, 7, 2); paint(c, rgba(P.wood), P, 1.1);
+  c.beginPath(); rrect(c, x - 40, y - 13, 80, 5, 2); c.fillStyle = rgba(P.white, 0.9); c.fill();
+  for (let k = 0; k < 4; k += 1) { c.beginPath(); c.ellipse(x - 30 + k * 20, y - 14, 4.5, 2.2, 0, 0, TAU); paint(c, rgba(P.dirtLight), P, 0.8); }
+  c.beginPath(); rrect(c, x - 2, y - 21, 5, 8, 1.5); paint(c, rgba(P.btnBlue), P, 0.8);
 }
 
 function drawLamp(c, p, P, on) {
@@ -396,6 +406,9 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
   let heroes = [];        // [{ key, level, home }] to show there
   let evening = false;
   let friday = false;
+  let dayPart = 'day';     // 'sunrise' | 'day' | 'lunch' | 'sunset' | 'night'
+  let testHour = null;     // tests move the clock (?debug=1)
+  let nextZzz = 0;
   let nextTavernNote = 0;
   let mines = [];
   let stores = [];
@@ -556,10 +569,13 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
         const nx = x + dx; const ny = y + dy;
         if (!inGrid(nx, ny)) continue;
         const j = idx(nx, ny);
-        if (blocked[j]) continue;
+        // walls can be climbed (steps over them), at a steep cost: a way round wins if there is one
+        const wall = blocked[j] === 2;
+        if (blocked[j] && !wall) continue;
+        if (wall && dx && dy) continue;
         // no cutting a corner between two blocked tiles
         if (dx && dy && (blocked[idx(x + dx, y)] || blocked[idx(x, y + dy)])) continue;
-        const step = onPath[j] ? STEP_PATH : STEP;
+        const step = wall ? V.paths.wall : onPath[j] ? STEP_PATH : STEP;
         const nd = d0 + (dx && dy ? Math.round(step * 1.4) : step);
         if (seen[j] === stamp && nd >= dist[j]) continue;
         seen[j] = stamp; dist[j] = nd; prev[j] = i;
@@ -679,6 +695,10 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
     if (props.forge) propItems.push({ y: props.forge.y, draw: (c) => drawForge(c, props.forge, P(), cur.t, forgeHot) });
     if (props.statue) propItems.push({ y: props.statue.y, draw: (c) => { const tier = statueTier(); if (tier) drawStatue(c, props.statue, P(), tier, mood.color, cur.t); } });
     for (const l of props.lamps) propItems.push({ y: l.y, draw: (c) => drawLamp(c, l, P(), night || duskLights > 0.3) });
+    if (props.square && !raid) {
+      const sq = props.square;
+      propItems.push({ y: sq.y + 0.4, draw: (c) => { if (dayPart === 'lunch') drawTable(c, sq.x, sq.y, P()); } });
+    }
     if (townHall) {
       const f = footprint(townHall, { width: townHall.w, height: townHall.h });
       const top = f.y + f.d * 0.42 - heightOf('townhall', townHall.level);
@@ -828,9 +848,19 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
       goBuilding(v, b, v.i % 2 ? 'sweep' : 'repair', true);
       return;
     }
+    if (dayPart === 'lunch' && !guard && props.square) {
+      // lunch together: round the table in the square
+      const sq = props.square.i;
+      const k = v.i % 10;
+      goTile(v, nearestFree(txOf(sq) - 2 + (k % 5), tyOf(sq) + (k < 5 ? -1 : 1)), 'lunch');
+      return;
+    }
     if (festival() && (v.role === 'villager' || v.role === 'kid')) { goTile(v, props.square.i, 'dance'); return; }
     // the evening at the tavern, for most grown-ups
-    if (evening && tavern && v.role !== 'kid' && v.role !== 'guard' && hash2(v.i, 41) < V.evening.share) { v.item = null; goBuilding(v, tavern, 'tavern', true); return; }
+    const tavernGoer = evening && tavern && v.role !== 'kid' && v.role !== 'guard' && hash2(v.i, 41) < V.evening.share;
+    if (tavernGoer) { v.item = null; goBuilding(v, tavern, 'tavern', true); return; }
+    // sunset: the rest walk home as the lamps come on
+    if (dayPart === 'sunset' && !guard) { goHome(v); return; }
     switch (v.role) {
       case 'kid': v.free = true; v.doing = 'tag'; v.timer = 10; return;
       case 'smith':
@@ -928,6 +958,8 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
       case 'sell': v.timer = span(W.bake, v.i + 2); if (hash2(v.i, now) < 0.4) say(v, pick(VILLAGER_LINES.merchant ?? VILLAGER_LINES.any, v.i)); break;
       case 'shop': v.timer = span(W.idle, v.i) + 1; break;
       case 'tavern': v.timer = 5 + hash2(v.i, 7) * 6; break;
+      case 'lunch': v.timer = 6 + hash2(v.i, 8) * 6; v.facing = props.square && props.square.x < v.x ? -1 : 1; v.item = v.i % 3 ? null : 'bread'; break;
+      case 'stretch': v.anim = 'attack'; v.rate = 0.55; v.phase = 0; v.timer = V.routine.stretch; break;
       case 'farm': v.anim = 'attack'; v.rate = 1; v.timer = span(W.farm, v.i); break;
       case 'salute': v.timer = W.salute; v.anim = 'attack'; v.phase = 0.25; v.rate = 0; break;
       case 'watch': v.timer = span(W.idle, v.i) + 2; break;
@@ -945,7 +977,7 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
     if (!v.active) return;
     if (v.hidden) {
       if (v.where === 'hall' && !alarm && now >= v.emergeAt) emerge(v, props.door);
-      else if (v.where === 'home' && !night && !staysHome(v) && now >= v.emergeAt) {
+      else if (v.where === 'home' && !night && dayPart !== 'sunset' && !staysHome(v) && now >= v.emergeAt) {
         if (houses.length) {
           const h = houses[v.i % houses.length];
           emerge(v, nearestFree(h.x + Math.floor(h.w / 2), h.y + h.h));
@@ -982,6 +1014,8 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
       if (v.doing === 'watch' && hash2(v.i, Math.floor(now * 2)) > 0.985) v.facing = -v.facing;
       if (v.doing === 'cheer') v.lift = Math.abs(Math.sin(now * 8 + v.i)) * 6;
       if (v.doing === 'dance') { v.lift = Math.abs(Math.sin(now * 6 + v.i)) * 4; if (Math.sin(now * 2 + v.i) > 0.95) v.facing = -v.facing; }
+      if (v.doing === 'stretch') v.lift = Math.sin(v.phase * Math.PI) * 3;
+      if (v.doing === 'lunch' && hash2(v.i, Math.floor(now * 1.5)) > 0.9) v.lift = 1.5; else if (v.doing === 'lunch') v.lift = 0;
       if (v.doing === 'tavern') { v.lift = Math.abs(Math.sin(now * 4 + v.i)) * 2; if (Math.sin(now * 1.3 + v.i) > 0.97) v.facing = -v.facing; }
       if (v.doing === 'unload' && v.timer <= 0) { v.full = false; spawn(COIN, v.x + v.facing * 10, v.y - 10, 0, -18, 0.8); }
       if (v.doing === 'dig' && v.timer <= 0) v.full = true;
@@ -992,9 +1026,11 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
   }
 
   function emerge(v, door) {
+    const fromHome = v.where === 'home';
     v.hidden = false; v.where = null;
     v.x = cx(txOf(door)) + v.ox; v.y = cy(tyOf(door)) + v.oy;
     v.pathLen = 0; v.timer = 0.2;
+    if (fromHome && dayPart === 'sunrise') { v.doing = 'stretch'; arrive(v); }
     if (v.role === 'miner') v.item = 'cart';
     else if (v.role === 'builder' || v.role === 'smith') v.item = 'hammer';
     else if (v.role === 'baker') v.item = null;
@@ -1056,10 +1092,29 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
       clock = villageClock();
       if (!raid) { weather = weatherAt(); event = eventAt(); }
     }
-    const hour = params.has('hour') && Number.isFinite(Number(params.get('hour'))) ? Number(params.get('hour')) : clock.hour;
+    const hour = testHour ?? (params.has('hour') && Number.isFinite(Number(params.get('hour'))) ? Number(params.get('hour')) : clock.hour);
     const wasNight = night;
     night = !raid && (hour >= V.night.from || hour < V.night.to);
     evening = !raid && !night && hour >= V.evening.from;
+    const RT = V.routine;
+    const wasPart = dayPart;
+    dayPart = night ? 'night'
+      : hour >= RT.sunrise[0] && hour < RT.sunrise[1] ? 'sunrise'
+        : hour >= RT.lunch[0] && hour < RT.lunch[1] ? 'lunch'
+          : hour >= RT.sunset ? 'sunset' : 'day';
+    if (!raid && dayPart !== wasPart && wasPart !== 'night') {
+      // a new part of the day: everyone out looks up from what they're doing
+      for (const v of pool) if (v.active && !v.hidden && !v.free) { v.pathLen = 0; v.timer = Math.min(v.timer, 0.2 + v.i * 0.12); }
+    }
+    // z's drifting up over the houses at night
+    if (night && !raid && now >= nextZzz) {
+      nextZzz = now + RT.zzzEvery;
+      const homes = houses.length ? houses.map((h) => footprint(h, { width: h.w, height: h.h })) : props.cottages.map((c) => ({ x: c.x - 22, y: c.y - 40, w: 44, d: 0 }));
+      if (homes.length) {
+        const f = homes[Math.floor(hash2(now, 12) * homes.length) % homes.length];
+        spawn(ZZZ, f.x + f.w * (0.3 + hash2(now, 13) * 0.4), f.y - 18, 3, -9, 2.4);
+      }
+    }
     // ?weekday=5 previews a Friday (0 Sunday … 6 Saturday)
     friday = (params.has('weekday') ? Number(params.get('weekday')) : new Date(`${clock.iso}T12:00:00Z`).getUTCDay()) === 5;
     duskLights = hour >= 18.5 || hour < 6.5 ? 1 : 0;
@@ -1394,6 +1449,8 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
     flag: () => (alarm && cur.P ? rgba(cur.P.btnRed) : null),
     /** 'own' or 'scout': the same village showing my keep or someone else's (no mood, statue or flame there). */
     setMode(m) { if (!raid) mode = m; },
+    /** For tests: set the village's hour (null to follow the clock again). */
+    setHour(h) { testHour = h; },
     /** For tests: the walk a villager would plan from one tile to another, and how much of it is on paths. */
     plan(fx, fy, gx, gy) {
       const v = { x: cx(fx), y: cy(fy), path: new Int16Array(PATH_MAX), pathLen: 0, pathAt: 0 };
@@ -1413,8 +1470,8 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
         out: pool.filter((v) => v.active && !v.hidden).length, inside: pool.filter((v) => v.active && v.hidden && v.where === 'hall').length,
         home: pool.filter((v) => v.active && v.hidden && v.where === 'home').length, active: pool.filter((v) => v.active).length,
         reaction: reaction && now < reaction.until ? reaction.kind : null, particles: parts.filter((p) => p.alive).length,
-        statue: statueTier(), flame: flameScale(), evening, friday,
-        at: Object.fromEntries(['tavern', 'shop', 'sell', 'farm', 'bake', 'home'].map((k) => [k, pool.filter((v) => v.active && v.doing === k).length])),
+        statue: statueTier(), flame: flameScale(), evening, friday, dayPart,
+        at: Object.fromEntries(['tavern', 'shop', 'sell', 'farm', 'bake', 'home', 'lunch', 'stretch'].map((k) => [k, pool.filter((v) => v.active && v.doing === k).length])),
       };
     },
   };
