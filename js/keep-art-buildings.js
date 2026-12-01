@@ -17,11 +17,11 @@
  * bigger and grander than the one before.
  */
 
-import { TILE, TILT, drawCharacter, coin } from './keep-art.js?v=64';
+import { TILE, TILT, drawCharacter, coin } from './keep-art.js?v=65';
 import {
   TAU, rgba, mix, shade, rrect, circle, ellipse, poly, pathOf, line, paint, litGrad, texture,
   blob, sprite, drawSprite, bucketFor, seeded, gameText, canvasScale,
-} from './keep-paint.js?v=64';
+} from './keep-paint.js?v=65';
 
 const LW = 1.4;   // outline width in world pixels
 
@@ -1280,6 +1280,169 @@ ART.builderhut = {
   smoke: () => [],
 };
 
+/* --- farm field: rows of crops that grow over the days -------------------- */
+
+ART.farm = {
+  height: () => 18,
+  draw(c, f, P, level) {
+    const { x, y, w, d } = f;
+    groundPatch(c, P, f, { tone: P.dirtDark, seed: 41 });
+    c.beginPath(); rrect(c, x + 3, y + 3, w - 6, d - 6, 6);
+    paint(c, rgba(mix(P.dirt, P.dirtDark, 0.35)), P, 1.2);
+    for (let r = 0; r < 4; r += 1) line(c, x + 8, y + 9 + r * ((d - 16) / 3), x + w - 8, y + 9 + r * ((d - 16) / 3), rgba(P.dirtDark), 1.6);
+    // a fence round it from level 2, a scarecrow at the top level
+    if (level >= 2) {
+      for (let k = 0; k <= 5; k += 1) {
+        const px = x + 3 + k * ((w - 6) / 5);
+        line(c, px, y + d - 2, px, y + d - 9, rgba(P.outline), 2.6);
+        line(c, px, y + d - 2, px, y + d - 9, rgba(P.wood), 1.4);
+      }
+      line(c, x + 3, y + d - 6, x + w - 3, y + d - 6, rgba(P.woodLight), 1.4);
+    }
+    if (level >= 3) {
+      const sx = x + w - 10;
+      const sy = y + 12;
+      line(c, sx, sy + 8, sx, sy - 14, rgba(P.woodDark), 1.8);
+      line(c, sx - 8, sy - 6, sx + 8, sy - 6, rgba(P.woodDark), 1.6);
+      c.beginPath(); c.arc(sx, sy - 16, 4, 0, TAU); paint(c, rgba(P.dirtLight), P, 1);
+      c.beginPath(); c.moveTo(sx - 6, sy - 18); c.lineTo(sx + 6, sy - 18); c.lineTo(sx, sy - 24); c.closePath(); paint(c, rgba(P.wood), P, 0.9);
+    }
+  },
+  /** o.growth: 0 just sown … 3 ready (a day each, round and round). */
+  live(c, f, P, level, o) {
+    const { x, y, w, d } = f;
+    const g = o.growth ?? 2;
+    const stage = Math.floor(g) % 4;
+    for (let r = 0; r < 4; r += 1) {
+      const ry = y + 9 + r * ((d - 16) / 3);
+      for (let i = 0; i < 5; i += 1) {
+        const px = x + 10 + i * ((w - 20) / 4);
+        const sway = Math.sin(o.t * 1.5 + r + i) * 0.7;
+        if (stage === 0) { circle(c, px, ry - 1, 1.2, rgba(P.leafLight)); continue; }
+        const hgt = stage === 1 ? 4 : 7;
+        c.beginPath(); c.ellipse(px + sway, ry - hgt * 0.5, 2.2, hgt * 0.55, sway * 0.15, 0, TAU);
+        c.fillStyle = rgba(stage === 3 ? mix(P.leaf, P.btnGold, 0.55) : P.leaf); c.fill();
+        if (stage === 3) circle(c, px + sway, ry - hgt, 1.7, rgba(P.btnGold));
+      }
+    }
+  },
+  lights: () => [],
+  smoke: () => [],
+};
+
+/* --- market: stalls under striped awnings, crates of produce --------------- */
+
+function stall(c, P, x, y, w, stripe, goods) {
+  // the counter
+  box(c, P, x, y, w, 8, 9, P.wood, { face: 'plank', seed: 51 });
+  // goods on top
+  for (let k = 0; k < goods.length; k += 1) circle(c, x + 4 + k * ((w - 8) / Math.max(1, goods.length - 1)), y - 9.5, 2.4, rgba(goods[k]));
+  // posts and a striped awning
+  for (const px of [x + 1.5, x + w - 1.5]) line(c, px, y + 8, px, y - 22, rgba(P.woodDark), 1.6);
+  const top = y - 26;
+  for (let k = 0; k < 4; k += 1) {
+    c.beginPath();
+    c.moveTo(x - 2 + k * ((w + 4) / 4), top); c.lineTo(x - 2 + (k + 1) * ((w + 4) / 4), top);
+    c.lineTo(x - 2 + (k + 1) * ((w + 4) / 4), top + 7); c.quadraticCurveTo(x - 2 + (k + 0.5) * ((w + 4) / 4), top + 10, x - 2 + k * ((w + 4) / 4), top + 7);
+    c.closePath();
+    paint(c, rgba(k % 2 ? P.white : stripe), P, 0.9);
+  }
+}
+
+ART.market = {
+  height: (level) => 34 + level * 4,
+  draw(c, f, P, level) {
+    const { x, y, w, d } = f;
+    castShadow(c, P, f, 30);
+    groundPatch(c, P, f, { tone: mix(P.dirtLight, P.stoneLight, 0.3), seed: 52 });
+    c.beginPath(); rrect(c, x + 3, y + 4, w - 6, d - 7, 6); c.fillStyle = rgba(mix(P.stoneLight, P.dirtLight, 0.5)); c.fill();
+    stall(c, P, x + 6, y + d * 0.42, w * 0.4, P.btnRed, [P.btnRed, P.btnGold, P.leaf]);
+    stall(c, P, x + w * 0.52, y + d * 0.62, w * 0.4, level >= 2 ? P.btnBlue : P.roof, [P.flower2, P.leafLight, P.dirtLight]);
+    // crates and a sack
+    for (let k = 0; k < (level >= 2 ? 3 : 2); k += 1) box(c, P, x + 8 + k * 8, y + d - 10, 7, 5, 6, P.woodLight, { face: 'plank', seed: 53 + k });
+    c.beginPath(); c.ellipse(x + w - 9, y + d * 0.42 + 6, 5, 6, 0, 0, TAU); paint(c, rgba(P.dirtLight), P, 1);
+    if (level >= 3) banner(c, P, x + w - 8, y + 4, 6, 14, P.roofAlt);
+  },
+  lights: (f) => [{ x: f.x + f.w * 0.3, y: f.y + f.d * 0.42 - 14, r: 4 }],
+  smoke: () => [],
+};
+
+/* --- tavern: a long low house with a mug sign and barrels ------------------ */
+
+ART.tavern = {
+  height: (level) => 48 + stageOf(level * 2) * 8,
+  geom: (f, level) => cottageGeom(f, level * 2 - 1, { inset: 6, tall: 22 }),
+  draw(c, f, P, level) {
+    const g = this.geom(f, level);
+    cottage(c, P, f, level * 2 - 1, g, { door: 0.5 });
+    for (const [wx, wy, ww, wh] of windowsOf(g)) archWindow(c, P, wx, wy, ww, wh, { frame: P.woodLight });
+    // barrels at the side
+    for (const [bx, by] of [[f.x + 6, g.front + 3], [f.x + 13, g.front + 5]]) {
+      cylinder(c, P, bx, by, 4.2, 2.6, 9, P.wood, { face: 'plank', seed: 61 });
+      line(c, bx - 4, by - 3, bx + 4, by - 3, rgba(P.steel ?? P.stone), 1);
+    }
+    // the sign: a foaming mug on a bracket
+    const sx = g.hx + g.hw * 0.72;
+    const sy = g.front - g.H + 2;
+    line(c, sx, sy, sx + 10, sy, rgba(P.woodDark), 1.6);
+    c.beginPath(); rrect(c, sx + 5, sy + 2, 9, 10, 2); paint(c, rgba(P.woodLight), P, 0.9);
+    c.beginPath(); rrect(c, sx + 7, sy + 5, 5, 5, 1); paint(c, rgba(P.btnGold), P, 0.7);
+    circle(c, sx + 9.5, sy + 4.6, 2, rgba(P.white));
+  },
+  lights(f, level) {
+    const g = this.geom(f, level);
+    return windowsOf(g).map(([x, y, w, h]) => ({ x: x + w / 2, y: y + h / 2, r: 5 }));
+  },
+  smoke(f, level) {
+    const g = this.geom(f, level);
+    return [{ x: g.hx + g.hw - 9.5, y: g.roofTop - 10 }];
+  },
+};
+
+/* --- hero hall: columns, a gilded shield, banners; heroes wait outside ---- */
+
+ART.herohall = {
+  height: (level) => 70 + level * 12,
+  draw(c, f, P, level) {
+    const { x, y, w, d } = f;
+    const H = 30 + level * 6;
+    castShadow(c, P, f, H + 26);
+    groundPatch(c, P, f, { tone: P.stoneLight, seed: 71 });
+    // steps up to it
+    box(c, P, x + 4, y + 6, w - 8, d - 10, 6, P.stone, { face: 'stone', top: P.stoneLight, seed: 72 });
+    const hx = x + 12;
+    const hw = w - 24;
+    const hy = y + 8;
+    const hd = d - 22;
+    box(c, P, hx, hy, hw, hd, H, level >= 3 ? P.stoneLight : P.stone, { face: 'brick', seed: 73 });
+    const front = hy + hd;
+    // columns along the front
+    const n = level >= 2 ? 4 : 3;
+    for (let k = 0; k < n; k += 1) {
+      const cx = hx + 5 + k * ((hw - 10) / (n - 1));
+      c.beginPath(); rrect(c, cx - 2.6, front - H + 4, 5.2, H - 4, 1.5);
+      const g = c.createLinearGradient(cx - 3, 0, cx + 3, 0);
+      g.addColorStop(0, rgba(P.white)); g.addColorStop(1, rgba(P.stoneLight));
+      paint(c, g, P, 1);
+    }
+    door(c, P, hx + hw / 2, front, 14, Math.min(22, H - 6));
+    // a gable roof with a gilded shield
+    hipRoof(c, P, hx - 3, hy - H, hw + 6, hd, 22 + level * 2, level >= 3 ? P.roofAlt : P.roof, { o: 5, trim: level >= 2 ? P.gold : null });
+    const sx = hx + hw / 2;
+    const sy = hy - H + hd * 0.42 - 12 - level;
+    c.beginPath(); c.moveTo(sx - 7, sy - 7); c.lineTo(sx + 7, sy - 7); c.lineTo(sx + 7, sy + 1); c.quadraticCurveTo(sx, sy + 9, sx - 7, sy + 1); c.closePath();
+    paint(c, rgba(P.gold), P, 1.2);
+    line(c, sx, sy - 5, sx, sy + 4, rgba(P.btnRed), 2);
+    if (level >= 2) { banner(c, P, hx - 2, front - H + 2, 7, 16, P.roofAlt); banner(c, P, hx + hw - 5, front - H + 2, 7, 16, P.roofAlt); }
+  },
+  lights(f, level) {
+    const H = 30 + level * 6;
+    const front = f.y + 8 + f.d - 22;
+    return [{ x: f.x + f.w / 2, y: front - Math.min(22, H - 6) / 2, r: 7 }];
+  },
+  smoke: () => [],
+};
+
 /* --- a stone path: flat flagstones that run on into the next tile ------- */
 
 ART.path = {
@@ -1329,7 +1492,7 @@ export const FLAT = new Set(Object.keys(ART).filter((k) => ART[k].flat));
 export const HEIGHTS = {
   townhall: 120, goldmine: 50, vault: 46, archer: 84, cannon: 42, magetower: 110, wall: 22, trap: 4, site: 26, barracks: 64,
   guardpost: 74, watchtower: 118, crossbow: 65, bombtrap: 8, tarpit: 6, path: 2,
-  house: 67, bakery: 70, blacksmith: 68, builderhut: 64,
+  house: 67, bakery: 70, blacksmith: 68, builderhut: 64, farm: 18, market: 46, tavern: 72, herohall: 106,
 };
 
 export function heightOf(type, level) {

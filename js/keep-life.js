@@ -30,12 +30,12 @@
  * always happen. Reduced motion holds everything still.
  */
 
-import { TILE, TILT, drawCharacter } from './keep-art.js?v=64';
-import { footprint, heightOf } from './keep-art-buildings.js?v=64';
-import { rgba, mix, circle, ellipse, line, blob, rrect, paint, hash2, TAU } from './keep-paint.js?v=64';
-import { BALANCE } from './keep-balance.js?v=64';
-import { VILLAGER_LINES } from './keep-data.js?v=64';
-import { keepSound } from './keep-sound.js?v=64';
+import { TILE, TILT, drawCharacter } from './keep-art.js?v=65';
+import { footprint, heightOf } from './keep-art-buildings.js?v=65';
+import { rgba, mix, circle, ellipse, line, blob, rrect, paint, hash2, TAU } from './keep-paint.js?v=65';
+import { BALANCE } from './keep-balance.js?v=65';
+import { VILLAGER_LINES } from './keep-data.js?v=65';
+import { keepSound } from './keep-sound.js?v=65';
 
 const V = BALANCE.village;
 const D = TILE * TILT;
@@ -389,6 +389,14 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
   let bakery = null;
   let smithy = null;      // the blacksmith: the smith works there instead of at the forge
   let hut = null;         // the builder's hut: builders rest there between jobs
+  let farms = [];         // farm fields: the farmers tend them instead of the field by the road
+  let market = null;
+  let tavern = null;      // the village gathers here in the evening
+  let hall = null;        // the hero hall: the heroes wait outside it
+  let heroes = [];        // [{ key, level, home }] to show there
+  let evening = false;
+  let friday = false;
+  let nextTavernNote = 0;
   let mines = [];
   let stores = [];
   let wallSpots = [];
@@ -609,6 +617,10 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
     bakery = list.find((b) => b.type === 'bakery' && b.level >= 1) ?? null;
     smithy = list.find((b) => b.type === 'blacksmith' && b.level >= 1) ?? null;
     hut = list.find((b) => b.type === 'builderhut' && b.level >= 1) ?? null;
+    farms = list.filter((b) => b.type === 'farm' && b.level >= 1);
+    market = list.find((b) => b.type === 'market' && b.level >= 1) ?? null;
+    tavern = list.find((b) => b.type === 'tavern' && b.level >= 1) ?? null;
+    hall = list.find((b) => b.type === 'herohall' && b.level >= 1) ?? null;
     mines = list.filter((b) => b.type === 'goldmine' && b.level >= 1);
     stores = list.filter((b) => b.type === 'vault' && b.level >= 1);
     if (!stores.length && townHall) stores = [townHall];
@@ -684,6 +696,22 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
           drawBell(c, f.x + f.w * 0.16, f.y + f.d - 30, ring ? Math.sin(now * 14) * 0.55 : 0, PP);
           if (alarm) drawDoors(c, f.x + f.w / 2, f.y + f.d - 1, PP);
         },
+      });
+    }
+    if (hall && !raid) {
+      const f = footprint(hall, { width: hall.w, height: hall.h });
+      const list = heroes.slice(0, V.heroes.shown + 1);
+      list.forEach((h, k) => {
+        const x = f.x + f.w * (0.18 + (k / Math.max(1, list.length - 1)) * 0.64);
+        const y = f.y + f.d + 8 + (k % 2) * 4;
+        propItems.push({
+          y,
+          draw: (c) => {
+            const PP = P();
+            if (h.home) { c.beginPath(); c.ellipse(x, y, 11, 4.4, 0, 0, TAU); c.strokeStyle = rgba(PP.btnGold, 0.9); c.lineWidth = 1.8; c.stroke(); }
+            drawCharacter(c, h.key, x, y, V.heroes.size, PP, { t: cur.t, anim: 'idle', seed: k * 2.3, facing: k % 2 ? -1 : 1 });
+          },
+        });
       });
     }
     for (const b of stores) {
@@ -801,10 +829,16 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
       return;
     }
     if (festival() && (v.role === 'villager' || v.role === 'kid')) { goTile(v, props.square.i, 'dance'); return; }
+    // the evening at the tavern, for most grown-ups
+    if (evening && tavern && v.role !== 'kid' && v.role !== 'guard' && hash2(v.i, 41) < V.evening.share) { v.item = null; goBuilding(v, tavern, 'tavern', true); return; }
     switch (v.role) {
       case 'kid': v.free = true; v.doing = 'tag'; v.timer = 10; return;
       case 'smith':
         if (props.smithSpot >= 0 && hash2(v.i, Math.floor(now / 20)) < 0.85) { v.item = 'hammer'; goTile(v, props.smithSpot, 'forge'); }
+        else wander(v);
+        return;
+      case 'merchant':
+        if (market) { v.item = null; goBuilding(v, market, 'sell', true); }
         else wander(v);
         return;
       case 'baker':
@@ -814,7 +848,8 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
         else wander(v);
         return;
       case 'farmer':
-        if (props.field) { v.item = 'hoe'; goTile(v, idx(Math.round(S(2.5)) + Math.floor(hash2(v.i, now) * 3), PLOT + 1 + (hash2(now, v.i) < 0.5 ? 0 : 1)), 'farm'); }
+        if (farms.length) { v.item = 'hoe'; goBuilding(v, pick(farms, v.i), 'farm'); }
+        else if (props.field) { v.item = 'hoe'; goTile(v, idx(Math.round(S(2.5)) + Math.floor(hash2(v.i, now) * 3), PLOT + 1 + (hash2(now, v.i) < 0.5 ? 0 : 1)), 'farm'); }
         else wander(v);
         return;
       case 'miner':
@@ -866,6 +901,8 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
 
   function wander(v) {
     const r = hash2(v.i * 3, Math.floor(now / 4));
+    // shopping: now and then, and on Fridays (market day) most of the time
+    if (market && hash2(v.i, Math.floor(now / 6) + 3) < (friday ? V.market.friday : V.market.share)) { goBuilding(v, market, 'shop', true); return; }
     if (r < 0.3 && buildings.length) { goBuilding(v, pick(buildings.filter((b) => b.type !== 'wall'), v.i + 5) ?? townHall, 'idle', true); return; }
     if (r < 0.55) { goTile(v, props.square.i, 'idle'); return; }
     if (r < 0.75 && props.cottages.length) { goTile(v, props.cottages[v.i % props.cottages.length].door, 'idle'); return; }
@@ -888,6 +925,9 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
       case 'sweep': v.anim = 'attack'; v.rate = 1.2; v.timer = span(W.hammer, v.i + 1); break;
       case 'forge': v.anim = 'attack'; v.rate = 1.8; v.timer = span(W.forge, v.i); if (props.forge) v.facing = props.forge.x < v.x ? -1 : 1; break;
       case 'bake': v.anim = 'attack'; v.rate = 0.9; v.timer = span(W.bake, v.i); break;
+      case 'sell': v.timer = span(W.bake, v.i + 2); if (hash2(v.i, now) < 0.4) say(v, pick(VILLAGER_LINES.merchant ?? VILLAGER_LINES.any, v.i)); break;
+      case 'shop': v.timer = span(W.idle, v.i) + 1; break;
+      case 'tavern': v.timer = 5 + hash2(v.i, 7) * 6; break;
       case 'farm': v.anim = 'attack'; v.rate = 1; v.timer = span(W.farm, v.i); break;
       case 'salute': v.timer = W.salute; v.anim = 'attack'; v.phase = 0.25; v.rate = 0; break;
       case 'watch': v.timer = span(W.idle, v.i) + 2; break;
@@ -942,6 +982,7 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
       if (v.doing === 'watch' && hash2(v.i, Math.floor(now * 2)) > 0.985) v.facing = -v.facing;
       if (v.doing === 'cheer') v.lift = Math.abs(Math.sin(now * 8 + v.i)) * 6;
       if (v.doing === 'dance') { v.lift = Math.abs(Math.sin(now * 6 + v.i)) * 4; if (Math.sin(now * 2 + v.i) > 0.95) v.facing = -v.facing; }
+      if (v.doing === 'tavern') { v.lift = Math.abs(Math.sin(now * 4 + v.i)) * 2; if (Math.sin(now * 1.3 + v.i) > 0.97) v.facing = -v.facing; }
       if (v.doing === 'unload' && v.timer <= 0) { v.full = false; spawn(COIN, v.x + v.facing * 10, v.y - 10, 0, -18, 0.8); }
       if (v.doing === 'dig' && v.timer <= 0) v.full = true;
       if (sleepy() && hash2(v.i, Math.floor(now / V.sleepy.yawnEvery)) > 0.8 && Math.floor(now * 10) % (V.sleepy.yawnEvery * 10) === 0) spawn(ZZZ, v.x + 4, v.y - v.size - 4, 4, -10, 2);
@@ -1018,6 +1059,9 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
     const hour = params.has('hour') && Number.isFinite(Number(params.get('hour'))) ? Number(params.get('hour')) : clock.hour;
     const wasNight = night;
     night = !raid && (hour >= V.night.from || hour < V.night.to);
+    evening = !raid && !night && hour >= V.evening.from;
+    // ?weekday=5 previews a Friday (0 Sunday … 6 Saturday)
+    friday = (params.has('weekday') ? Number(params.get('weekday')) : new Date(`${clock.iso}T12:00:00Z`).getUTCDay()) === 5;
     duskLights = hour >= 18.5 || hour < 6.5 ? 1 : 0;
     if (night !== wasNight) {
       for (const v of pool) {
@@ -1038,6 +1082,11 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
     }
     // the bell, festival notes, confetti, ambient sound
     if ((alarm || now < bellUntil) && now >= nextBell) { nextBell = now + V.reactions.bellEvery; keepSound.play('bell', { gap: 1, volume: 0.6 }); }
+    if (evening && tavern && now >= nextTavernNote) {
+      nextTavernNote = now + V.festival.noteEvery * 1.6;
+      const f = footprint(tavern, { width: tavern.w, height: tavern.h });
+      spawn(NOTE, f.x + f.w * (0.3 + hash2(now, 9) * 0.4), f.y - 10, (hash2(now, 10) - 0.5) * 10, -14, 2, Math.floor(hash2(now, 11) * 6));
+    }
     if (festival() && now >= nextNote) { nextNote = now + V.festival.noteEvery; spawn(NOTE, props.square.x + (hash2(now, 1) - 0.5) * 50, props.square.y - 26, (hash2(now, 2) - 0.5) * 10, -16, 2.2, Math.floor(hash2(now, 3) * 6)); }
     if (reacting('celebrate') && now >= nextConfetti) {
       nextConfetti = now + V.reactions.confettiEvery * (low ? 3 : 1);
@@ -1323,6 +1372,8 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
     setLayout,
     /** The keep's guards on duty: [{ kind, post }]. They keep watch by their post. */
     setGuards(list) { guardList = list ?? []; populate(); },
+    /** Heroes to show outside the hero hall: [{ key, level, home }]. */
+    setHeroes(list) { heroes = list ?? []; buildPropItems(); },
     setMood(m) { mood = { ...mood, ...m }; },
     setWallet(w) { wallet = { gold: w.gold ?? 0, cap: Math.max(1, w.cap ?? 1) }; },
     setAlarm,
@@ -1362,7 +1413,8 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
         out: pool.filter((v) => v.active && !v.hidden).length, inside: pool.filter((v) => v.active && v.hidden && v.where === 'hall').length,
         home: pool.filter((v) => v.active && v.hidden && v.where === 'home').length, active: pool.filter((v) => v.active).length,
         reaction: reaction && now < reaction.until ? reaction.kind : null, particles: parts.filter((p) => p.alive).length,
-        statue: statueTier(), flame: flameScale(),
+        statue: statueTier(), flame: flameScale(), evening, friday,
+        at: Object.fromEntries(['tavern', 'shop', 'sell', 'farm', 'bake', 'home'].map((k) => [k, pool.filter((v) => v.active && v.doing === k).length])),
       };
     },
   };

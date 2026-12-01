@@ -25,38 +25,38 @@
  * hero's raid special, and a tip in the defence log on where raids came from.
  */
 
-import './keep-debug.js?v=64';   // ?debug=1 only: the memory overlay; first, to see every canvas
-import { supabase, describeError } from './supabase.js?v=64';
-import { requireSession } from './auth.js?v=64';
-import { requireActiveProfile, listProfiles } from './profiles.js?v=64';
-import { el, clear, toast, setBusy, applyProfileTheme, emptyState, initials, skeletonList, fireConfetti } from './ui.js?v=64';
-import { announceWallet, COIN_SVG } from './gold.js?v=64';
-import { deviceTimezone, openChest } from './rewards.js?v=64';
-import { initNotifications, refreshNotifications, notify } from './notifications.js?v=64';
-import { createVillage } from './keep-life.js?v=64';
-import { leagueBadge, leagueOf, nextLeague, spanText, shieldLeft, seasonName, LEAGUES } from './keep-league.js?v=64';
-import { drawShieldDome } from './keep-world.js?v=64';
+import './keep-debug.js?v=65';   // ?debug=1 only: the memory overlay; first, to see every canvas
+import { supabase, describeError } from './supabase.js?v=65';
+import { requireSession } from './auth.js?v=65';
+import { requireActiveProfile, listProfiles } from './profiles.js?v=65';
+import { el, clear, toast, setBusy, applyProfileTheme, emptyState, initials, skeletonList, fireConfetti } from './ui.js?v=65';
+import { announceWallet, COIN_SVG } from './gold.js?v=65';
+import { deviceTimezone, openChest } from './rewards.js?v=65';
+import { initNotifications, refreshNotifications, notify } from './notifications.js?v=65';
+import { createVillage } from './keep-life.js?v=65';
+import { leagueBadge, leagueOf, nextLeague, spanText, shieldLeft, seasonName, LEAGUES } from './keep-league.js?v=65';
+import { drawShieldDome } from './keep-world.js?v=65';
 import {
   GAME_NAME, CHARACTERS, RARITIES, BUILDING_INFO, BUILDERS, MAX_CHARACTER_LEVEL, GRID, GUARDS, BUILD_CATEGORIES, categoryOf, PAINTABLE,
   characterInfo, statsAt, levelNow, isBuilding, secondsLeft, formatDuration, gemsToFinish,
   mineStock, formatNumber,
-} from './keep-data.js?v=64';
-import { readKeepPalette, characterCanvas, paintPortrait, TILE, TILT } from './keep-art.js?v=64';
-import { buildingIcon } from './keep-art-buildings.js?v=64';
-import { createBaseScene } from './keep-scene.js?v=64';
+} from './keep-data.js?v=65';
+import { readKeepPalette, characterCanvas, paintPortrait, TILE, TILT } from './keep-art.js?v=65';
+import { buildingIcon } from './keep-art-buildings.js?v=65';
+import { createBaseScene } from './keep-scene.js?v=65';
 import {
   BALANCE, buildingAt, troopAt, rulesMatch, rulesBehind, DEFENSES, TRAPS, wallMaterial, clearCost, landRulesMatch,
   upgradeCost, smithDiscount,
   campaignRulesMatch, rivalryRulesMatch, trophyPreview, achievementInfo,
-} from './keep-balance.js?v=64';
-import { openRaid, shortName } from './keep-battle.js?v=64';
-import { openCampaign, mapThumbnail } from './keep-campaign.js?v=64';
-import { openWorldMap } from './keep-worldmap.js?v=64';
-import { WORLDS, levelSpec, dailySpec, endlessSpec, weeklySpec, fromIndex, indexOf } from './keep-levels.js?v=64';
-import { heroStats, heroLevelFor } from './keep-td.js?v=64';
-import { keepSound } from './keep-sound.js?v=64';
-import { releaseCanvases, graphics, setGraphics } from './keep-paint.js?v=64';
-import { rangeOf, heroReach } from './keep-ranges.js?v=64';
+} from './keep-balance.js?v=65';
+import { openRaid, shortName } from './keep-battle.js?v=65';
+import { openCampaign, mapThumbnail } from './keep-campaign.js?v=65';
+import { openWorldMap } from './keep-worldmap.js?v=65';
+import { WORLDS, levelSpec, dailySpec, endlessSpec, weeklySpec, fromIndex, indexOf } from './keep-levels.js?v=65';
+import { heroStats, heroLevelFor } from './keep-td.js?v=65';
+import { keepSound } from './keep-sound.js?v=65';
+import { releaseCanvases, graphics, setGraphics } from './keep-paint.js?v=65';
+import { rangeOf, heroReach } from './keep-ranges.js?v=65';
 
 const NOT_SET_UP = new Set(['PGRST202', '42883', '42P01', 'PGRST205']);
 
@@ -604,6 +604,10 @@ function renderBuildingSheet() {
     statRows(b.type, level, scouting ? null : next),
     b.type === 'guardpost' && level >= 1 ? guardSection(b, scouting) : null,
     b.type === 'builderhut' && level >= 1 && !scouting ? builderSection() : null,
+    b.type === 'herohall' && level >= 1 && !scouting ? el('div', { class: 'guard-box' }, [
+      el('p', { class: 'guard-box__title' }, [el('b', { text: `${state.characters.length} heroes` }), state.homeHero ? ` · ${characterInfo(state.homeHero)?.name ?? ''} lives here, guarding the keep` : ' · keep one home to guard the keep']),
+      el('button', { class: 'btn btn-game btn-game--gold btn-game--small', type: 'button', onclick: () => { exitBuildMode(); openSheet('heroes'); renderTabs(); } }, ['See and upgrade heroes']),
+    ]) : null,
   ]);
   const actions = el('div', { class: 'keep-actions' });
 
@@ -913,7 +917,7 @@ async function startScouting(other, { revenge = null } = {}) {
       toast(`${other.name} hasn’t started a keep yet. It appears the first time they open ${GAME_NAME} or earn a reward.`, { type: 'info' });
       return;
     }
-    state.scouting = { profile: other, buildings: keep.buildings, wallet: keep.wallet, guards: keep.guards, obstacles: keep.obstacles, loot: lootFor(keep.buildings, keep.wallet, revenge), revenge };
+    state.scouting = { profile: other, buildings: keep.buildings, wallet: keep.wallet, guards: keep.guards, obstacles: keep.obstacles, characters: keep.characters, home: keep.home, loot: lootFor(keep.buildings, keep.wallet, revenge), revenge };
     const day = new Date().toISOString().slice(0, 10);
     notify(other.id, 'visit', { by: state.profile.id }, { key: `visit:${state.profile.id}:${day}` }).catch(() => {});
     closeSheet();
@@ -2033,7 +2037,7 @@ function renderHelpSheet() {
       'Unticking and ticking again never pays twice. Habits stay the main source of gold.'),
     section('🔨', 'Build your keep',
       `Spend gold on buildings. Two builders work at once; a builder’s hut lets you hire a third and a fourth with gems (${BALANCE.keep.builders.gems.join(' and ')}). Gold mines fill by the hour; tap one to collect, up to what your town hall and vaults can store.`,
-      `The Village tab has the village’s own buildings: houses make room for more villagers, the bakery feeds them, and the blacksmith takes ${BALANCE.keep.blacksmith.discount[0]}% to ${BALANCE.keep.blacksmith.discount[BALANCE.keep.blacksmith.discount.length - 1]}% off every upgrade.`,
+      `The Village tab has the village’s own buildings: houses make room for more villagers, the bakery feeds them, farm fields grow a little every day, the market is busiest on Fridays, the tavern fills up in the evening, and the blacksmith takes ${BALANCE.keep.blacksmith.discount[0]}% to ${BALANCE.keep.blacksmith.discount[BALANCE.keep.blacksmith.discount.length - 1]}% off every upgrade.`,
       `Your plot is ${BALANCE.land.grid} tiles square. The middle ${BALANCE.land.open} is open; the rest is covered by brambles, groves, pines and rocks. Tap one to clear it for gold: the further out, the more it costs, and the outer rings open at town hall ${BALANCE.land.rings.map((r) => r.town_hall).join(', ')}. While building, a dashed line shows how far you can clear now.`,
       'Build opens a row of cards along the bottom, by kind. Tap a card for its details; drag it up onto the map to place it. One finger moves the building, two fingers move the map, and dragging near the edge of the screen scrolls that way. ✓ builds it, ✕ puts it back.',
       'Walls, traps, paths and anything else that goes up at once can be placed again and again before you press ✓: tap to add one, tap one to take it away. With walls and paths, drag from one to draw a whole line. The total cost is in the toolbar.',
@@ -3176,6 +3180,11 @@ function refreshLife() {
   if (!state.scouting) life.setWallet({ gold: state.wallet.gold, cap: capacity() });
   const guards = (state.scouting ? state.scouting.guards : state.guards) ?? [];
   life.setGuards(guards.filter((g) => guardReady(g)).map((g) => ({ kind: g.kind, post: g.post })));
+  // heroes outside the hero hall: the home defender first, then the strongest
+  const chars = state.scouting ? (state.scouting.characters ?? []) : state.characters;
+  const home = state.scouting ? state.scouting.home : state.homeHero;
+  life.setHeroes([...chars].sort((a, b) => (b.character === home) - (a.character === home) || b.level - a.level)
+    .map((c) => ({ key: c.character, level: c.level, home: c.character === home })));
 }
 
 /** '#d9530b' → [217, 83, 11], for the statue's sash. */

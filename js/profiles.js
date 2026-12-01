@@ -11,8 +11,8 @@
  * is dropped and the picker takes over. Supabase stays the source of truth.
  */
 
-import { supabase, describeError } from './supabase.js?v=64';
-import { goTo, PICKER_PAGE } from './auth.js?v=64';
+import { supabase, describeError } from './supabase.js?v=65';
+import { goTo, PICKER_PAGE } from './auth.js?v=65';
 
 const ACTIVE_KEY = 'streak.active_profile';
 

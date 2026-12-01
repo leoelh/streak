@@ -25,21 +25,21 @@
  * buildings, and taps add or remove them.
  */
 
-import { TILE, TILT, readKeepPalette } from './keep-art.js?v=64';
+import { TILE, TILT, readKeepPalette } from './keep-art.js?v=65';
 import {
   drawBuilding, drawBuildingOverlay, drawRubble, footprint, heightOf, lightsOf, smokeOf, FLAT,
-} from './keep-art-buildings.js?v=64';
+} from './keep-art-buildings.js?v=65';
 import {
   WORLD_PX, drawGround, drawWater, treesInView, drawTree, villagers, drawCritters, drawSmoke, drawFireflies,
   drawFog, daylight, drawDaylight, drawGlows, drawHaze, obstacleItem, drawLandEdge,
-} from './keep-world.js?v=64';
-import { beginFrame, bucketFor, clearSprites, canvasScale, fitScale, graphics, rgba, rrect } from './keep-paint.js?v=64';
-import { villageClock } from './keep-life.js?v=64';
-import { rangeOf, drawRange } from './keep-ranges.js?v=64';
-import { BALANCE } from './keep-balance.js?v=64';
+} from './keep-world.js?v=65';
+import { beginFrame, bucketFor, clearSprites, canvasScale, fitScale, graphics, rgba, rrect } from './keep-paint.js?v=65';
+import { villageClock } from './keep-life.js?v=65';
+import { rangeOf, drawRange } from './keep-ranges.js?v=65';
+import { BALANCE } from './keep-balance.js?v=65';
 import {
   GRID, HIDDEN_FROM_SCOUTS, levelNow, isBuilding, buildProgress, secondsLeft, formatDuration, mineStock,
-} from './keep-data.js?v=64';
+} from './keep-data.js?v=65';
 
 const PLOT_W = GRID * TILE;
 const PLOT_D = GRID * TILE * TILT;
@@ -409,6 +409,8 @@ export function createBaseScene(canvas, hooks = {}) {
       return {
         // a tapped mine's wheel runs ahead for a moment (life.spin); flags go red in an alarm
         t: tt + (life?.spin(b.id) ?? 0), level, building, stock, walls, paths, flag: life?.flag() ?? data.flag,
+        // a farm's crops grow a stage a day, from the day it was sown
+        growth: b.type === 'farm' && b.created_at ? (now - Date.parse(b.created_at)) / 86400000 : 0,
         scale: cam.s, dpr: css.dpr, selected: b.id === selectedId,
       };
     };

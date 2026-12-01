@@ -167,6 +167,9 @@ export const BALANCE = {
     bakery: { hp: [500, 640, 800] },
     blacksmith: { hp: [550, 700, 880, 1080, 1300] },
     builderhut: { hp: [450, 600, 780] },
+    market: { hp: [600, 780, 980] },
+    tavern: { hp: [650, 840, 1060] },
+    herohall: { hp: [1200, 1500, 1900] },
   },
 
   /**
@@ -594,7 +597,7 @@ export const BALANCE = {
     paths: { step: 10, onPath: 5, speed: 1.35 },
     /** Who does what, in the order villagers are handed out. */
     roles: ['smith', 'farmer', 'miner', 'builder', 'baker', 'kid', 'kid', 'villager', 'miner', 'villager', 'builder', 'villager', 'villager', 'miner', 'villager',
-      'villager', 'builder', 'kid', 'villager', 'miner', 'baker', 'villager', 'villager', 'villager'],
+      'merchant', 'builder', 'kid', 'villager', 'miner', 'baker', 'villager', 'farmer', 'villager'],
     /** The keep's real guards walk about too, by their posts: up to this many (fewer on Low). */
     guards: { shown: 7, lowShown: 3 },
     work: {
@@ -602,6 +605,9 @@ export const BALANCE = {
       hammer: [4, 9], idle: [2, 6], farm: [5, 10], salute: 1.6, forge: [5, 12], bake: [6, 12],
     },
     night: { from: 21, to: 6 },          // Morocco time: villagers home, guards with torches
+    evening: { from: 18.5, share: 0.6 },  // from then until night, this share of the village heads to the tavern (if there is one)
+    market: { share: 0.3, friday: 0.75 }, // of a wander, the chance it's to the market; on Fridays (market day) far more
+    heroes: { shown: 3, size: 26 },       // heroes waiting outside the hero hall (the home defender as well)
     sleepy: { homeShare: 0.4, yawnEvery: 8 },   // no habit done yet today
     reactions: {
       bellEvery: 1.6,                    // the warning bell while a raid is on

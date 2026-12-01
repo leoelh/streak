@@ -39,6 +39,8 @@
 --   game_build, game_upgrade, game_upgrade_many  replaced: the keep's own
 --                      builders, and the blacksmith's discount on upgrades
 --
+-- Step 3b: farm field (not in raids), market, tavern, hero hall
+--
 -- Like every game function: security definer, granted to authenticated
 -- only, the client never sends an amount.
 
@@ -949,6 +951,52 @@ begin
   return jsonb_build_object('builders', v_has + 1, 'wallet', public.game__wallet(p_profile));
 end;
 $$;
+
+-- ====================================================================
+-- Step 3b: a farm field, a market, a tavern and a hero hall. A farm takes
+-- no part in raids (nothing to knock down but a field).
+-- ====================================================================
+
+insert into public.game_building_types (type, name, width, height, max_level, sort) values
+  ('farm',     'Farm field', 2, 2, 3, 25),
+  ('market',   'Market',     2, 2, 3, 26),
+  ('tavern',   'Tavern',     2, 2, 3, 27),
+  ('herohall', 'Hero hall',  3, 3, 3, 28)
+on conflict (type) do update set
+  name = excluded.name, width = excluded.width, height = excluded.height,
+  max_level = excluded.max_level, sort = excluded.sort;
+update public.game_building_types set in_raids = false where type in ('farm');
+
+insert into public.game_building_levels
+  (type, level, cost, build_seconds, town_hall, hitpoints, damage, range, gold_per_hour, capacity)
+values
+  ('farm', 1,  120,    30, 1, 1, 0, 0, 0, 0),
+  ('farm', 2,  500,   900, 2, 1, 0, 0, 0, 0),
+  ('farm', 3, 1500,  3600, 3, 1, 0, 0, 0, 0),
+  ('market', 1,  600,   600, 2,  600, 0, 0, 0, 0),
+  ('market', 2, 1800,  3600, 3,  780, 0, 0, 0, 0),
+  ('market', 3, 4500, 14400, 4,  980, 0, 0, 0, 0),
+  ('tavern', 1,  500,   300, 1,  650, 0, 0, 0, 0),
+  ('tavern', 2, 1500,  3600, 3,  840, 0, 0, 0, 0),
+  ('tavern', 3, 4000, 14400, 4, 1060, 0, 0, 0, 0),
+  ('herohall', 1, 1000,   600, 2, 1200, 0, 0, 0, 0),
+  ('herohall', 2, 3000,  7200, 3, 1500, 0, 0, 0, 0),
+  ('herohall', 3, 8000, 28800, 5, 1900, 0, 0, 0, 0)
+on conflict (type, level) do update set
+  cost = excluded.cost, build_seconds = excluded.build_seconds, town_hall = excluded.town_hall,
+  hitpoints = excluded.hitpoints, damage = excluded.damage, range = excluded.range,
+  gold_per_hour = excluded.gold_per_hour, capacity = excluded.capacity;
+
+insert into public.game_building_limits (type, town_hall, max_count)
+select l.type, th.level, (l.counts)[th.level]
+from (values
+  ('farm',     array[2, 2, 3, 3, 4]),
+  ('market',   array[0, 1, 1, 1, 1]),
+  ('tavern',   array[1, 1, 1, 1, 1]),
+  ('herohall', array[0, 1, 1, 1, 1])
+) as l(type, counts)
+cross join generate_series(1, 5) as th(level)
+on conflict (type, town_hall) do update set max_count = excluded.max_count;
 
 -- --------------------------------------------------------------------
 -- Who may call what.

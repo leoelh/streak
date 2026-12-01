@@ -13,7 +13,7 @@
  * imports nothing.
  */
 
-import { troopAt, BALANCE } from './keep-balance.js?v=64';
+import { troopAt, BALANCE } from './keep-balance.js?v=65';
 
 export const GAME_NAME = 'Kindlekeep';
 /** The plot, tiles across and down (BALANCE.land.grid). */
@@ -165,6 +165,10 @@ export const BUILDING_INFO = {
   bakery: { blurb: 'Bread for the village: smoke from the chimney, a warm oven, and a baker who chats to everyone. Makes the village happier.', icon: '🥖' },
   blacksmith: { blurb: 'A forge and an anvil. The smith takes a share off the gold every upgrade costs, more as it grows.', icon: '⚒️' },
   builderhut: { blurb: 'Where the builders live. Hire a third and a fourth builder here with gems, so more can be built at once.', icon: '🪜' },
+  farm: { blurb: 'A field of crops that grow a little every day: sown, sprouting, leafy, then ready to harvest. Farmers tend it.', icon: '🌾' },
+  market: { blurb: 'Stalls under striped awnings. Villagers come to shop, and on Fridays the whole village turns out.', icon: '🛒' },
+  tavern: { blurb: 'Where the village gathers in the evening: music, songs, warm windows. Makes the village happier.', icon: '🍺' },
+  herohall: { blurb: 'Your heroes wait outside it, and the one you keep home lives here. Open it to see and upgrade your heroes.', icon: '🛡️' },
   path: { blurb: 'A stone path. Villagers go out of their way to walk on paths, and walk quicker on them. Draw a line of them between the places they go.', icon: '🪨' },
   trap: { blurb: 'Hidden spikes that hurt every troop on foot nearby. Raiders and scouts can’t see them until one goes off.', icon: '⚠️' },
 };
@@ -176,8 +180,8 @@ export const BUILDING_INFO = {
 export const BUILD_CATEGORIES = [
   { key: 'defense', label: 'Defense', icon: '🏹', types: ['archer', 'cannon', 'watchtower', 'crossbow', 'magetower', 'wall', 'trap', 'bombtrap', 'tarpit'] },
   { key: 'resources', label: 'Resources', icon: '⛏️', types: ['goldmine', 'vault'] },
-  { key: 'village', label: 'Village', icon: '🏡', types: ['house', 'bakery', 'blacksmith', 'builderhut'] },
-  { key: 'army', label: 'Army', icon: '⚔️', types: ['guardpost'] },
+  { key: 'village', label: 'Village', icon: '🏡', types: ['house', 'bakery', 'blacksmith', 'builderhut', 'farm', 'market', 'tavern'] },
+  { key: 'army', label: 'Army', icon: '⚔️', types: ['guardpost', 'herohall'] },
   { key: 'decor', label: 'Decor', icon: '🌷', types: ['path'] },
 ];
 
@@ -262,6 +266,7 @@ export const VILLAGER_LINES = {
   farmer: ['The carrots are coming along.', 'Rain would be nice.', 'Don’t step on the beans!'],
   kid: ['You’re it!', 'Can’t catch me!', 'Tag! Tag!'],
   baker: ['Fresh loaves, still warm!', 'Flour everywhere. Again.', 'Try the honey bun!'],
+  merchant: ['Apples! Fresh apples!', 'Two for one, today only!', 'Friday is market day!'],
   messenger: ['Special delivery!'],
   villager: ['Fresh bread at the square!', 'Did you hear the bell earlier?'],
   repair: ['They knocked over my cabbages!', 'Good as new in no time.', 'Who does this to a wall?'],
