@@ -1891,6 +1891,23 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
     get cats() { return cats.map((c) => ({ name: c.name, x: Math.round(c.x), y: Math.round(c.y), doing: c.doing, pose: c.pose, hidden: c.hidden, roof: Boolean(c.roof) })); },
     /** 0..1: the mosque's glow at the prayer times. */
     prayer: () => (mosque && !raid ? prayerGlow() : 0),
+    /**
+     * What the 3D keep draws of the village (read only; the village runs it):
+     * its people (pool: villagers, guards, the messenger, a guest), the cats,
+     * pets and chickens, and the heroes waiting by the hero hall.
+     */
+    scene3d() {
+      const spots = [];
+      if (hall && !raid) {
+        const f = footprint(hall, { width: hall.w, height: hall.h });
+        const list = heroes.slice(0, V.heroes.shown + 1);
+        list.forEach((h, k) => spots.push({
+          key: h.key, home: Boolean(h.home), k,
+          x: f.x + f.w * (0.18 + (k / Math.max(1, list.length - 1)) * 0.64), y: f.y + f.d + 8 + (k % 2) * 4,
+        }));
+      }
+      return { pool, cats: catsOn && !raid ? cats : [], pets: !raid && mode === 'own' ? pets.filter((p) => p.on) : [], chickens: raid ? [] : chickens, heroes: spots, wagon: props.wagon, raid };
+    },
     /** 'clear' | 'rain' | 'snow': the sky the 3D keep draws. */
     weatherKind: () => (raid ? 'clear' : weather.kind),
     /** Heroes to show outside the hero hall: [{ key, level, home }]. */

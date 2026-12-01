@@ -1,0 +1,353 @@
+/**
+ * Kindlekeep's people in 3D, and its animals: reusable by every 3D screen
+ * (the keep now; raids and the campaign next).
+ *
+ * People are KayKit's Adventurers (CC0, by Kay Lousberg): six characters on
+ * one 23-bone rig, and the clips in anims.glb (tools/pack-3d.mjs) play on any
+ * of them. Each character's parts are merged into one skinned mesh per look
+ * (one draw call a person, one for its shadow), and a look can leave parts
+ * off (a villager without the knight's helmet) and tint the clothes.
+ *
+ * An actor plays one clip at a time and cross-fades to the next
+ * (AnimationMixer). Walking and running play at the rate their feet were
+ * animated for: each clip's natural speed is measured once from how far a
+ * foot travels while it's planted, so feet don't slide at any speed. It
+ * turns gradually toward the way it's going.
+ *
+ * Animals (Rio and Leah, the dog, the goat, the horse, chickens) are
+ * low-poly figures built here from boxes, with their own walk cycle (legs
+ * in diagonal pairs), sitting, and a curl-up.
+ */
+
+import { loadModel, toX, toZ, ELEVATION } from './keep-3d.js?v=74';
+import { TILE } from './keep-art.js?v=74';
+
+/** Which character each kind of person is. */
+export const BODY = {
+  knight: 'Knight', shieldmaiden: 'Knight', spearman: 'Knight', knightguard: 'Knight', soldierKnight: 'Knight', soldier: 'Knight',
+  archer: 'Ranger', archerguard: 'Ranger', ranger: 'Ranger', tamer: 'Ranger',
+  wizard: 'Mage', firemage: 'Mage', frostwitch: 'Mage', healer: 'Mage', monk: 'Mage',
+  rogue: 'Rogue', scout: 'Rogue_Hooded', skyrider: 'Rogue_Hooded', bomber: 'Barbarian',
+  giant: 'Barbarian', golem: 'Barbarian', stonegolem: 'Barbarian', wallbreaker: 'Barbarian',
+};
+const BODIES = ['Knight', 'Barbarian', 'Mage', 'Ranger', 'Rogue', 'Rogue_Hooded'];
+// villagers wear plain clothes: the adventurers' armour and hats left off
+const VILLAGER_BODIES = ['Rogue', 'Ranger', 'Barbarian', 'Rogue_Hooded', 'Mage', 'Rogue'];
+const VILLAGER_HIDE = /Helmet|Visor|Hat|Cape|Quiver|Mask|BearHat/;
+
+/** The tints villagers' clothes are dyed (multiplied over the texture): undyed, madder, woad, weld, moss, russet, plum. */
+const DYES = [0xffffff, 0xf2c4b8, 0xc4d4ef, 0xf4e3b2, 0xcfe0bd, 0xe6cbb0, 0xe2c4dc];
+
+/* ================================================================ cast == */
+
+/**
+ * The characters and the clips, loaded once per stage. Returns the cast:
+ * cast.person(look) makes an actor.
+ */
+export async function loadCast(stage) {
+  const { THREE, lib } = stage;
+  const { SkeletonUtils, BufferGeometryUtils } = lib;
+  const [anims, ...models] = await Promise.all([loadModel('anims.glb'), ...BODIES.map((b) => loadModel(`${b}.glb`))]);
+  const byBody = new Map(BODIES.map((b, i) => [b, models[i]]));
+  const clips = new Map(anims.animations.map((c) => [c.name, c]));
+  const templates = new Map();
+  const tinted = new Map();
+
+  /** A character with some parts left off, merged into one skinned mesh. */
+  function template(body, hide) {
+    const key = `${body}:${hide ? hide.source : ''}`;
+    if (templates.has(key)) return templates.get(key);
+    const root = SkeletonUtils.clone(byBody.get(body).scene);
+    const parts = [];
+    root.traverse((o) => { if (o.isSkinnedMesh) parts.push(o); });
+    const keep = parts.filter((p) => !(hide && hide.test(p.name)));
+    let merged = null;
+    try {
+      merged = BufferGeometryUtils.mergeGeometries(keep.map((p) => p.geometry), false);
+    } catch { merged = null; }
+    if (merged) {
+      const mesh = new THREE.SkinnedMesh(merged, keep[0].material);
+      mesh.name = `${body}_merged`;
+      keep[0].parent.add(mesh);
+      mesh.bind(keep[0].skeleton, keep[0].bindMatrix);
+      for (const p of parts) p.parent.remove(p);
+    } else {
+      for (const p of parts) if (!keep.includes(p)) p.parent.remove(p);
+    }
+    root.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = false; o.frustumCulled = false; } });
+    templates.set(key, root);
+    return root;
+  }
+
+  /** The body's material dyed a colour (shared by everyone wearing it). */
+  function dyed(material, tint) {
+    if (tint === 0xffffff) return material;
+    const key = `${material.uuid}:${tint}`;
+    if (!tinted.has(key)) { const m = material.clone(); m.color.setHex(tint); tinted.set(key, m); }
+    return tinted.get(key);
+  }
+
+  // How fast each moving clip's feet travel: units of the model per second.
+  const natural = new Map();
+  function measure(name, duty) {
+    const clip = clips.get(name);
+    if (!clip) return 1;
+    const root = SkeletonUtils.clone(byBody.get('Rogue').scene);
+    const mixer = new THREE.AnimationMixer(root);
+    const action = mixer.clipAction(clip);
+    action.play();
+    let foot = null;
+    let hips = null;
+    // (Three.js drops the dot from node names: foot.l is footl)
+    root.traverse((o) => { if (/^foot.?l$/.test(o.name)) foot = o; if (o.name === 'hips') hips = o; });
+    if (!foot || !hips) return 1.2;
+    const v = new THREE.Vector3();
+    const h = new THREE.Vector3();
+    let lo = Infinity; let hi = -Infinity;
+    const n = 40;
+    for (let i = 0; i < n; i += 1) {
+      action.time = (clip.duration * i) / n;
+      mixer.update(0);
+      root.updateMatrixWorld(true);
+      foot.getWorldPosition(v);
+      hips.getWorldPosition(h);
+      const z = v.z - h.z;   // forward is +z
+      lo = Math.min(lo, z); hi = Math.max(hi, z);
+    }
+    mixer.stopAllAction();
+    mixer.uncacheRoot(root);
+    return (hi - lo) / (clip.duration * duty);
+  }
+  natural.set('Walking_A', measure('Walking_A', 0.62));
+  natural.set('Running_A', measure('Running_A', 0.45));
+
+  return {
+    THREE, clips, natural,
+    /**
+     * A person. look: { body, hide (RegExp of parts to leave off), tint,
+     * height (tiles) }.
+     */
+    person(look) {
+      const tpl = template(look.body, look.hide ?? null);
+      const root = SkeletonUtils.clone(tpl);
+      if (look.tint && look.tint !== 0xffffff) root.traverse((o) => { if (o.isMesh) o.material = dyed(o.material, look.tint); });
+      return createPerson(THREE, root, clips, natural, look);
+    },
+    dispose() {
+      for (const t of templates.values()) t.traverse((o) => { if (o.isSkinnedMesh) o.geometry.dispose(); });
+      for (const m of tinted.values()) m.dispose();
+      templates.clear();
+      tinted.clear();
+    },
+  };
+}
+
+/** The look of a villager, from its name's seed and its job. */
+export function villagerLook(seed) {
+  const r = (k) => { const x = Math.sin(seed * 127.1 + k * 311.7) * 43758.5453; return x - Math.floor(x); };
+  return {
+    body: VILLAGER_BODIES[Math.floor(r(1) * VILLAGER_BODIES.length)],
+    hide: VILLAGER_HIDE,
+    tint: DYES[Math.floor(r(2) * DYES.length)],
+    height: 1.08 + r(3) * 0.14,
+  };
+}
+
+/* ============================================================= people == */
+
+const TALL = 2.35;     // a character's height in its own units
+
+function createPerson(THREE, root, clips, natural, look) {
+  const holder = new THREE.Group();
+  holder.add(root);
+  const scale = (look.height ?? 0.7) / TALL;
+  root.scale.setScalar(scale);
+  const mixer = new THREE.AnimationMixer(root);
+  const actions = new Map();
+  let current = null;
+  let currentName = '';
+  let yaw = 0;
+  let wantYaw = 0;
+  const action = (name) => {
+    if (!actions.has(name)) {
+      const clip = clips.get(name) ?? clips.get('Idle_A');
+      const a = mixer.clipAction(clip);
+      if (/Down$|StandUp$|Death|Hit_A|PickUp|Throw/.test(name)) { a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; }
+      actions.set(name, a);
+    }
+    return actions.get(name);
+  };
+
+  return {
+    object: holder,
+    get clip() { return currentName; },
+    /** Plays a clip, cross-fading from the last over `fade` seconds. */
+    play(name, fade = 0.25) {
+      if (name === currentName) return;
+      const next = action(name);
+      next.reset();
+      next.setEffectiveTimeScale(1);
+      next.setEffectiveWeight(1);
+      next.play();
+      if (current) current.crossFadeTo(next, fade, false);
+      current = next;
+      currentName = name;
+    },
+    /**
+     * Each frame: dt seconds, the ground speed (tiles a second) if moving,
+     * and the way to face (a yaw, radians) if it's changed.
+     */
+    update(dt, speed = 0, face = null) {
+      if (face !== null) wantYaw = face;
+      // turn the short way round, at a pace: never a snap
+      let d = wantYaw - yaw;
+      d = Math.atan2(Math.sin(d), Math.cos(d));
+      yaw += d * Math.min(1, dt * 9);
+      holder.rotation.y = yaw;
+      // a walk or a run plays at the speed its feet were made for
+      if (current && (currentName === 'Walking_A' || currentName === 'Running_A') && speed > 0) {
+        const nat = (natural.get(currentName) ?? 1) * scale;
+        current.setEffectiveTimeScale(Math.max(0.35, Math.min(2.2, speed / nat)));
+      }
+      mixer.update(dt);
+    },
+    /** Sets where it stands: tiles, and how high (tiles). */
+    place(x, z, y = 0) { holder.position.set(x, y, z); },
+    face(y) { yaw = y; wantYaw = y; holder.rotation.y = y; },
+    dispose() { mixer.stopAllAction(); mixer.uncacheRoot(root); },
+  };
+}
+
+/* ============================================================ animals == */
+
+/**
+ * A low-poly animal from boxes: body, head, ears, tail, four legs on hips
+ * and shoulders that swing in diagonal pairs. kind: 'rio' | 'leah' | 'dog' |
+ * 'goat' | 'horse' | 'chicken'.
+ */
+export function createAnimal(THREE, kind, mats) {
+  const S = {
+    rio: { len: 0.34, h: 0.17, leg: 0.11, head: 0.13, coat: 'black', size: 1 },
+    leah: { len: 0.33, h: 0.16, leg: 0.11, head: 0.13, coat: 'white', size: 1 },
+    dog: { len: 0.42, h: 0.2, leg: 0.15, head: 0.15, coat: 'tan', size: 1 },
+    goat: { len: 0.44, h: 0.22, leg: 0.18, head: 0.14, coat: 'cream', size: 1 },
+    horse: { len: 0.85, h: 0.36, leg: 0.42, head: 0.22, coat: 'bay', size: 1 },
+    chicken: { len: 0.14, h: 0.12, leg: 0.06, head: 0.07, coat: 'hen', size: 1 },
+  }[kind];
+  const M = mats;
+  const coat = M[S.coat];
+  const root = new THREE.Group();
+  const body = new THREE.Group();
+  body.scale.setScalar(1.35);   // in scale with the people
+  root.add(body);
+  const box = (w, h, d, m, x = 0, y = 0, z = 0) => {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
+    mesh.position.set(x, y, z);
+    mesh.castShadow = true;
+    return mesh;
+  };
+  const legY = S.leg;
+  // the trunk, along +z (forward)
+  const trunk = box(S.h * 0.95, S.h, S.len, coat, 0, legY + S.h / 2, 0);
+  body.add(trunk);
+  if (kind === 'rio') body.add(box(S.h * 0.7, S.h * 0.55, 0.05, M.white, 0, legY + S.h * 0.42, S.len / 2 + 0.005));   // the white chest
+  if (kind === 'leah') {
+    body.add(box(S.h * 0.97, S.h * 0.45, S.len * 0.45, M.orange, 0, legY + S.h * 0.8, -S.len * 0.08));   // the orange patch on her back
+  }
+  if (kind === 'horse') body.add(box(S.h * 0.3, S.h * 0.5, S.len * 0.5, M.mane, 0, legY + S.h * 1.05, S.len * 0.25));
+  // the head, on a neck for the big ones
+  const head = new THREE.Group();
+  head.position.set(0, legY + S.h * (kind === 'horse' ? 1.35 : kind === 'chicken' ? 1.1 : 1.0), S.len / 2 + S.head * 0.3);
+  body.add(head);
+  const headMat = kind === 'leah' ? M.white : coat;
+  head.add(box(S.head, S.head * 0.9, S.head * (kind === 'horse' ? 1.6 : 1.05), headMat, 0, 0, S.head * (kind === 'horse' ? 0.4 : 0.15)));
+  if (kind === 'rio' || kind === 'leah') {
+    for (const sx of [-1, 1]) {
+      const ear = new THREE.Mesh(new THREE.ConeGeometry(S.head * 0.22, S.head * 0.42, 4), kind === 'leah' ? M.orange : coat);
+      ear.position.set(sx * S.head * 0.28, S.head * 0.6, 0);
+      ear.castShadow = true;
+      head.add(ear);
+      const eye = box(S.head * 0.14, S.head * 0.14, 0.01, kind === 'rio' ? M.green : M.amber, sx * S.head * 0.22, S.head * 0.08, S.head * 0.68);
+      eye.castShadow = false;
+      head.add(eye);
+    }
+    if (kind === 'rio') head.add(box(S.head * 0.5, S.head * 0.32, 0.02, M.white, 0, -S.head * 0.25, S.head * 0.66));
+  }
+  if (kind === 'goat') for (const sx of [-1, 1]) head.add(box(0.025, 0.12, 0.025, M.horn, sx * 0.04, S.head * 0.6, -0.02));
+  if (kind === 'chicken') { head.add(box(0.03, 0.04, 0.04, M.red, 0, S.head * 0.6, 0.01)); head.add(box(0.025, 0.02, 0.04, M.amber, 0, 0, S.head * 0.65)); }
+  // the tail: two pieces that sway
+  const tail = new THREE.Group();
+  tail.position.set(0, legY + S.h * 0.8, -S.len / 2);
+  body.add(tail);
+  const tailMat = kind === 'leah' ? M.orange : coat;
+  const t1 = box(0.035, 0.035, S.len * 0.45, tailMat, 0, 0, -S.len * 0.2);
+  tail.add(t1);
+  // legs: hips and shoulders, each a pivot
+  const legs = [];
+  for (const [sx, sz] of [[-1, 1], [1, 1], [-1, -1], [1, -1]]) {
+    const pivot = new THREE.Group();
+    pivot.position.set(sx * S.h * 0.32, legY, sz * S.len * 0.36);
+    const paw = (kind === 'rio') ? M.white : kind === 'chicken' ? M.amber : coat;
+    const leg = box(S.h * 0.22, legY, S.h * 0.22, kind === 'chicken' ? M.amber : coat, 0, -legY / 2, 0);
+    pivot.add(leg);
+    if (kind === 'rio') pivot.add(box(S.h * 0.24, 0.03, S.h * 0.26, paw, 0, -legY + 0.015, 0.01));
+    body.add(pivot);
+    legs.push({ pivot, phase: (sx > 0) === (sz > 0) ? 0 : Math.PI });
+  }
+  let t = 0;
+  let pose = 'walk';
+  let yaw = 0;
+  let wantYaw = 0;
+  let curl = 0;      // 0 standing … 1 curled up
+  let sit = 0;
+  return {
+    object: root,
+    setPose(p) { pose = p; },
+    update(dt, speed = 0, face = null) {
+      t += dt;
+      if (face !== null) wantYaw = face;
+      let d = wantYaw - yaw;
+      d = Math.atan2(Math.sin(d), Math.cos(d));
+      yaw += d * Math.min(1, dt * 8);
+      root.rotation.y = yaw;
+      const lying = pose === 'curl' || pose === 'nap';
+      curl += ((lying ? 1 : 0) - curl) * Math.min(1, dt * 3);
+      sit += ((pose === 'sit' ? 1 : 0) - sit) * Math.min(1, dt * 4);
+      // the walk: legs swing in diagonal pairs at the pace of the ground
+      const stride = S.len * 0.9;
+      const rate = speed > 0 ? (speed / stride) * Math.PI * 2 : 0;
+      const swing = speed > 0 ? Math.min(0.7, 0.35 + speed * 0.4) : 0;
+      for (const l of legs) {
+        l.phase += rate * dt;
+        l.pivot.rotation.x = Math.sin(l.phase) * swing * (1 - curl);
+      }
+      body.position.y = 1.35 * ((speed > 0 ? Math.abs(Math.sin(legs[0].phase)) * 0.012 : 0) - curl * S.leg * 0.95 - sit * S.leg * 0.4);
+      body.rotation.x = -sit * 0.45;
+      // curled up: legs tucked, head down on the paws, the tail wrapped round
+      for (const l of legs) l.pivot.rotation.z = curl * (l.pivot.position.x > 0 ? -1.2 : 1.2);
+      head.rotation.x = curl * 0.6 + Math.sin(t * 0.7) * 0.05 * (1 - curl);
+      tail.rotation.y = curl * 1.9 + Math.sin(t * (speed > 0 ? 5 : 1.8)) * 0.35 * (1 - curl);
+      tail.rotation.x = -0.5 * (1 - curl) + curl * 0.2;
+    },
+    place(x, z, y = 0) { root.position.set(x, y, z); },
+    dispose() { root.traverse((o) => { if (o.isMesh) o.geometry.dispose(); }); },
+  };
+}
+
+/** The animals' shared materials (from the palette). */
+export function animalMaterials(THREE, P) {
+  const c = (v) => new THREE.Color().setRGB(v[0] / 255, v[1] / 255, v[2] / 255, THREE.SRGBColorSpace);
+  const m = (v, extra = {}) => new THREE.MeshStandardMaterial({ color: c(v), roughness: 0.9, ...extra });
+  return {
+    black: m([38, 34, 40]), white: m([244, 240, 232]), orange: m([226, 132, 52]), green: m([120, 214, 96], { emissive: c([60, 120, 40]) }),
+    amber: m([240, 178, 54], { emissive: c([110, 70, 10]) }), tan: m(P.dirtLight), cream: m([236, 228, 206]), bay: m([110, 66, 38]),
+    mane: m([44, 30, 24]), horn: m([200, 190, 170]), hen: m([238, 232, 220]), red: m([214, 58, 44]),
+  };
+}
+
+/* ======================================================= the village == */
+
+/** 2D world pixels to 3D: where a person or an animal stands (lift: pixels up off the ground). */
+export function groundOf(x, y, lift = 0) {
+  return [toX(x), toZ(y), lift / (TILE * Math.cos(ELEVATION))];
+}

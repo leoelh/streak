@@ -546,14 +546,18 @@ export async function createKeep3d(stage, P, { life = null } = {}) {
   const marks = createMarks(THREE, root);
   const { createBuildings } = await import('./keep-buildings3d.js?v=74');
   const buildings = createBuildings(THREE, kit, root, valley, P);
+  const { createVillage3d } = await import('./keep-village3d.js?v=74');
+  const village = await createVillage3d(stage, P);
   return {
-    kit, valley, root, life,
+    kit, valley, root, life, village,
     update(f) {
       obstacles.update(f.data.obstacles, f.data.mode);
       marks.update(f);
       buildings.update(f);
+      village.update(f);
     },
     dispose() {
+      village.dispose();
       scene.remove(root);
       disposeTree(root);
     },
