@@ -19,6 +19,7 @@ import { characterInfo, RARITIES } from './keep-data.js?v=74';
 import {
   TAU, rgba, mix, shade, rrect, circle, ellipse, paint, pathOf, line, blob, canvasScale, litGrad,
 } from './keep-paint.js?v=74';
+import { drawRig, villagerLook, HATS } from './keep-rig.js?v=74';
 
 export { rgba, mix };
 export const TILE = 32;      // world pixels per tile, across
@@ -47,6 +48,11 @@ const KEEP_TOKENS = [
   'flower-1', 'flower-2', 'flower-3', 'fog', 'glow', 'night', 'dusk', 'dawn',
   'gloom', 'gloom-dark', 'mud', 'shell', 'eye', 'magic', 'fire', 'fire-core', 'gem',
   'btn-green', 'btn-gold', 'btn-red', 'btn-blue', 'hud', 'hud-text', 'shield', 'shield-rim',
+  // the people (keep-rig.js): sun and shade, skin, hair, dyes, metal, leather
+  'sun', 'shade', 'skin-1', 'skin-2', 'skin-3', 'skin-4', 'skin-5', 'skin-6',
+  'hair-1', 'hair-2', 'hair-3', 'hair-4', 'hair-5', 'hair-6',
+  'cloth-1', 'cloth-2', 'cloth-3', 'cloth-4', 'cloth-5', 'cloth-6', 'cloth-7', 'cloth-8', 'cloth-9', 'cloth-10',
+  'steel-light', 'steel', 'steel-dark', 'leather', 'leather-dark', 'linen',
 ];
 
 function parseColor(value) {
@@ -80,6 +86,301 @@ export function rarityColor(P, rarity) {
 }
 
 export { RARITIES };
+
+/* ============================================================== looks == */
+
+/*
+ * The people of Kindlekeep as jointed figures (keep-rig.js): each one's
+ * build, clothes, armour, hair and what they carry, and how they fight.
+ * Colours are palette names (tokens). hold is the resting pose: near arm
+ * (nu, ne), far arm (fu, fe), what each hand holds (ia, fa).
+ */
+const plate = (color = 'steel') => ({ mat: 'plate', color });
+const cloth = (color) => ({ mat: 'cloth', color });
+const leather = (color = 'leather') => ({ mat: 'leather', color });
+const chain = (color = 'steel') => ({ mat: 'chain', color });
+
+const LOOKS = {
+  knight: {
+    skin: 'skin2', hair: { style: 'short', color: 'hair3' }, beard: { style: 'short', color: 'hair3' },
+    headgear: HATS.helm, plume: 'cloth1',
+    build: { w: 1.1, limbs: 1.08, chest: 1.08, shoulder: 1.1 },
+    body: chain(), cuirass: 'steel', tabard: 'cloth1', device: 'flame', pauldron: 'steel',
+    sleeve: chain(), cuff: chain(), glove: plate(), thigh: chain(), shin: plate(), boot: 'steelDark',
+    skirt: { mat: 'chain', color: 'steel', len: 9 }, belt: 'leatherDark',
+    cloak: { color: 'cloth1', len: 42 },
+    main: { kind: 'sword' }, off: { kind: 'shield', color: 'cloth1', device: 'flame', rim: 'gold', front: true },
+    hold: { nu: 0.12, ne: 0.95, ia: 2.55, fu: 0.85, fe: 0.4, fa: 0.05 },
+    attack: 'slash', swing: 0.75, lockFar: true,
+  },
+  archer: {
+    skin: 'skin3', hair: { style: 'short', color: 'hair2' }, headgear: HATS.hood, hoodColor: 'cloth6',
+    build: { w: 0.9, limbs: 0.9, chest: 0.95, h: 1.02 },
+    body: leather(), sleeve: cloth('cloth6'), cuff: leather('leatherDark'), thigh: cloth('cloth5'),
+    shin: leather('leatherDark'), boot: 'leatherDark', bootTop: true, strap: 'leatherDark',
+    skirt: { color: 'cloth6', len: 10 }, belt: 'leatherDark', pouch: true, back: 'quiver',
+    off: { kind: 'bow' },
+    hold: { nu: 0.15, ne: 0.35, fu: 0.55, fe: 0.3, fa: 0.6 },
+    attack: 'bow', swing: 0.9,
+  },
+  rogue: {
+    skin: 'skin2', hair: { style: 'short', color: 'hair1' }, headgear: HATS.hood, hoodColor: 'cloth9',
+    build: { w: 0.9, limbs: 0.88, chest: 0.95 },
+    body: leather('leatherDark'), sleeve: cloth('cloth9'), cuff: leather('leatherDark'), thigh: cloth('cloth9'),
+    shin: leather('leatherDark'), boot: 'leatherDark', bootTop: true, strap: 'leather', belt: 'leather', pouch: true,
+    skirt: { color: 'cloth9', len: 8 }, cloak: { color: 'cloth9', len: 34 },
+    main: { kind: 'dagger' }, off: { kind: 'dagger' },
+    hold: { nu: 0.55, ne: 0.9, ia: 1.5, fu: 0.7, fe: 0.7, fa: 1.3 },
+    attack: 'slash', swing: 0.8,
+  },
+  bomber: {
+    skin: 'skin4', hair: { style: 'crop', color: 'hair4' }, beard: { style: 'full', color: 'hair4' }, headgear: HATS.goggles,
+    build: { w: 1.18, limbs: 1.05, chest: 1.12, h: 0.95 },
+    body: cloth('cloth3'), sleeve: cloth('linen'), thigh: cloth('cloth5'), apron: leather(),
+    shin: leather('leatherDark'), boot: 'leatherDark', belt: 'leatherDark', pouch: true, strap: 'leatherDark',
+    skirt: { color: 'cloth3', len: 7 },
+    main: { kind: 'bomb', r: 5 },
+    hold: { nu: 0.55, ne: 1.1, ia: 0.4, fu: 0.1, fe: 0.4 },
+    attack: 'throw',
+  },
+  healer: {
+    skin: 'skin1', hair: { style: 'long', color: 'hair5' }, headgear: HATS.hood, hoodColor: 'cloth2',
+    build: { w: 0.92, limbs: 0.9 },
+    body: cloth('linen'), sleeve: cloth('linen'), robe: { color: 'linen', trim: 'cloth2' }, belt: 'cloth2',
+    cloak: { color: 'cloth2', len: 50 },
+    main: { kind: 'lantern' },
+    hold: { nu: 0.95, ne: 0.35, ia: 0, fu: 0.25, fe: 0.5 },
+    attack: 'heal', lockNear: true, swing: 0.6,
+  },
+  giant: {
+    skin: 'skin4', hair: { style: 'bald', color: 'hair2' }, beard: { style: 'full', color: 'hair2' },
+    build: { h: 1.2, w: 1.55, limbs: 1.6, chest: 1.25, arms: 1.12, shoulder: 1.4, heavy: 1, stance: 1.5, stride: 0.9 },
+    body: leather(), sleeve: { mat: 'skin', color: 'skin4' }, cuff: leather('leatherDark'), thigh: cloth('cloth5'),
+    shin: leather('leatherDark'), boot: 'leatherDark', belt: 'leatherDark', strap: 'leatherDark',
+    skirt: { mat: 'fur', color: 'cloth10', len: 10 },
+    main: { kind: 'maul', head: 'stone' },
+    hold: { nu: 0.2, ne: 0.5, ia: 0.5, fu: 0.1, fe: 0.3 },
+    attack: 'smash', swing: 0.6,
+  },
+  wizard: {
+    skin: 'skin2', hair: { style: 'long', color: 'hair6' }, beard: { style: 'long', color: 'hair6' },
+    headgear: HATS.wizard, hatColor: 'cloth9',
+    build: { w: 0.92, limbs: 0.9, h: 1.04 },
+    body: cloth('cloth9'), sleeve: cloth('cloth9'), robe: { color: 'cloth9', trim: 'gold' }, belt: 'gold',
+    main: { kind: 'staff', top: 'gem' },
+    hold: { nu: 0.25, ne: 0.3, ia: 3.0, fu: 0.2, fe: 0.4 },
+    attack: 'cast', lockNear: true,
+  },
+  golem: {
+    skin: 'cliff', headMat: 'stone', glow: 'eye',
+    build: { h: 1.25, w: 1.7, limbs: 1.85, chest: 1.3, arms: 1.15, shoulder: 1.5, heavy: 1, stance: 1.6, stride: 0.85 },
+    body: { mat: 'stone', color: 'cliff' }, sleeve: { mat: 'stone', color: 'cliff' }, cuff: { mat: 'stone', color: 'cliffDark' },
+    thigh: { mat: 'stone', color: 'cliff' }, shin: { mat: 'stone', color: 'cliffDark' }, boot: 'cliffDark',
+    cloak: { color: 'leaf', mat: 'fur', len: 22, fur: 'leafLight' },
+    hold: { nu: 0.15, ne: 0.35, fu: 0.1, fe: 0.4 },
+    attack: 'smash', swing: 0.5,
+  },
+  stonegolem: {
+    skin: 'stoneDark', headMat: 'stone', glow: 'gem',
+    build: { h: 1.25, w: 1.75, limbs: 1.9, chest: 1.32, arms: 1.15, shoulder: 1.5, heavy: 1, stance: 1.6, stride: 0.85 },
+    body: { mat: 'stone', color: 'stone' }, sleeve: { mat: 'stone', color: 'stone' }, cuff: { mat: 'stone', color: 'stoneDark' },
+    thigh: { mat: 'stone', color: 'stone' }, shin: { mat: 'stone', color: 'stoneDark' }, boot: 'stoneDark',
+    hold: { nu: 0.15, ne: 0.35, fu: 0.1, fe: 0.4 },
+    attack: 'smash', swing: 0.5,
+  },
+  wallbreaker: {
+    skin: 'skin3', hair: { style: 'crop', color: 'hair2' }, beard: { style: 'stubble', color: 'hair2' }, headgear: HATS.cap,
+    build: { h: 0.9, w: 1.0, limbs: 0.95 },
+    body: cloth('cloth5'), sleeve: cloth('linen'), thigh: cloth('cloth7'), apron: leather(), belt: 'leatherDark',
+    shin: leather('leatherDark'), boot: 'leatherDark', skirt: { color: 'cloth5', len: 7 },
+    main: { kind: 'bomb', r: 8 },
+    hold: { nu: 2.9, ne: 0.35, ia: 3.1, fu: 2.85, fe: 0.4 },
+    attack: 'throw', lockNear: true, lockFar: true,
+  },
+  shieldmaiden: {
+    skin: 'skin1', hair: { style: 'braid', color: 'hair5' }, headgear: HATS.horned,
+    build: { w: 1.02, limbs: 1.0, chest: 1.02 },
+    body: chain(), tabard: 'cloth2', device: 'tower', pauldron: 'steel', sleeve: chain(), cuff: leather(), glove: leather('leatherDark'),
+    thigh: cloth('cloth2'), shin: leather('leatherDark'), boot: 'leatherDark', bootTop: true, belt: 'leatherDark',
+    skirt: { mat: 'chain', color: 'steel', len: 10 }, cloak: { color: 'cloth2', len: 40, fur: 'cloth10' },
+    main: { kind: 'sword', len: 26 }, off: { kind: 'round', color: 'cloth2', rim: 'gold', size: 1.45, front: true },
+    hold: { nu: 0.2, ne: 0.9, ia: 2.4, fu: 1.05, fe: 0.3, fa: 0 },
+    attack: 'slash', lockFar: true, swing: 0.7,
+  },
+  monk: {
+    skin: 'skin4', hair: { style: 'bald', color: 'hair1' }, halo: true,
+    build: { w: 0.98, limbs: 0.95 },
+    body: cloth('cloth3'), sleeve: cloth('cloth3'), robe: { color: 'cloth3', trim: 'cloth1' }, belt: 'cloth1', strap: 'cloth1',
+    main: { kind: 'staff', top: 'crook' },
+    hold: { nu: 0.3, ne: 0.35, ia: 3.05, fu: 0.9, fe: 1.3 },
+    attack: 'heal', lockNear: true, swing: 0.5,
+  },
+  firemage: {
+    skin: 'skin2', hair: { style: 'long', color: 'hair4' }, headgear: HATS.hood, hoodColor: 'cloth1',
+    build: { w: 0.92, limbs: 0.9 },
+    body: cloth('cloth1'), sleeve: cloth('cloth1'), robe: { color: 'cloth1', trim: 'gold' }, belt: 'gold',
+    main: { kind: 'flame' }, fireHand: true,
+    hold: { nu: 1.1, ne: 1.2, fu: 0.25, fe: 0.4 },
+    attack: 'cast', lockNear: true,
+  },
+  tamer: {
+    skin: 'skin3', hair: { style: 'long', color: 'hair2' }, beard: { style: 'stubble', color: 'hair2' }, headgear: HATS.wolf,
+    build: { w: 1.05, limbs: 1.04, chest: 1.05 },
+    body: leather(), sleeve: { mat: 'fur', color: 'cloth10' }, cuff: leather('leatherDark'), thigh: cloth('cloth5'),
+    shin: leather('leatherDark'), boot: 'leatherDark', bootTop: true, belt: 'leatherDark', pouch: true,
+    skirt: { mat: 'fur', color: 'cloth10', len: 9 }, cloak: { color: 'cloth10', mat: 'fur', len: 38 },
+    main: { kind: 'club' },
+    hold: { nu: 0.2, ne: 0.6, ia: 2.2, fu: 0.1, fe: 0.4 },
+    attack: 'chop',
+  },
+  frostwitch: {
+    skin: 'skin1', hair: { style: 'long', color: 'hair6' }, headgear: HATS.circlet, circlet: 'steelLight', crown: 'gem',
+    build: { w: 0.9, limbs: 0.88, h: 1.04 },
+    body: cloth('cloth2'), sleeve: cloth('cloth2'), robe: { color: 'cloth2', trim: 'steelLight' }, belt: 'steelLight',
+    cloak: { color: 'linen', len: 52, fur: 'linen' },
+    main: { kind: 'staff', top: 'gem' },
+    hold: { nu: 0.25, ne: 0.3, ia: 3.0, fu: 0.2, fe: 0.4 },
+    attack: 'cast', lockNear: true,
+  },
+
+  /* --- the keep's guards, in its colours --- */
+  spearman: {
+    skin: 'skin3', hair: { style: 'short', color: 'hair2' }, beard: { style: 'stubble', color: 'hair2' }, headgear: HATS.helm,
+    build: { w: 1.0, limbs: 1.0 },
+    body: chain(), tabard: 'roofAlt', device: 'tower', sleeve: chain(), cuff: leather(), thigh: cloth('cloth5'),
+    shin: leather('leatherDark'), boot: 'leatherDark', belt: 'leatherDark', skirt: { color: 'roofAlt', len: 9 },
+    main: { kind: 'spear' }, off: { kind: 'round', color: 'roofAlt', rim: 'steel', front: true },
+    hold: { nu: 0.05, ne: 1.4, ia: 3.0, fu: 0.8, fe: 0.5, fa: 0 },
+    attack: 'thrust', lockFar: true, swing: 0.7,
+  },
+  archerguard: {
+    skin: 'skin2', hair: { style: 'crop', color: 'hair3' }, headgear: HATS.helm,
+    build: { w: 0.94, limbs: 0.92 },
+    body: leather(), tabard: 'roofAlt', sleeve: cloth('roofAlt'), cuff: leather('leatherDark'), thigh: cloth('cloth7'),
+    shin: leather('leatherDark'), boot: 'leatherDark', bootTop: true, belt: 'leatherDark', back: 'quiver',
+    skirt: { color: 'roofAlt', len: 9 },
+    off: { kind: 'bow' },
+    hold: { nu: 0.15, ne: 0.35, fu: 0.55, fe: 0.3, fa: 0.6 },
+    attack: 'bow',
+  },
+  knightguard: {
+    skin: 'skin2', hair: { style: 'short', color: 'hair1' }, headgear: HATS.greathelm, plume: 'roofAlt',
+    build: { w: 1.12, limbs: 1.1, chest: 1.1, shoulder: 1.12 },
+    body: plate(), cuirass: 'steel', tabard: 'roofAlt', device: 'tower', pauldron: 'steel',
+    sleeve: plate(), cuff: plate(), glove: plate(), thigh: plate(), shin: plate(), boot: 'steelDark',
+    skirt: { mat: 'chain', color: 'steel', len: 10 }, belt: 'leatherDark', cloak: { color: 'roofAlt', len: 44 },
+    main: { kind: 'longsword' }, off: { kind: 'shield', color: 'roofAlt', device: 'tower', rim: 'steelLight', front: true },
+    hold: { nu: 0.12, ne: 0.95, ia: 2.55, fu: 0.85, fe: 0.4, fa: 0.05 },
+    attack: 'slash', swing: 0.7, lockFar: true,
+  },
+
+  /* --- the campaign's soldiers, from the barracks --- */
+  soldierKnight: {
+    skin: 'skin3', hair: { style: 'short', color: 'hair2' }, headgear: HATS.helm, plume: 'roofAlt',
+    build: { w: 1.08, limbs: 1.06, chest: 1.06 },
+    body: chain(), cuirass: 'steel', tabard: 'roofAlt', pauldron: 'steel', sleeve: chain(), cuff: chain(), glove: plate(),
+    thigh: chain(), shin: plate(), boot: 'steelDark', skirt: { mat: 'chain', color: 'steel', len: 9 }, belt: 'leatherDark',
+    main: { kind: 'sword' }, off: { kind: 'shield', color: 'roofAlt', device: 'cross', rim: 'gold', front: true },
+    hold: { nu: 0.12, ne: 0.95, ia: 2.55, fu: 0.85, fe: 0.4, fa: 0.05 },
+    attack: 'slash', lockFar: true,
+  },
+  ranger: {
+    skin: 'skin4', hair: { style: 'pony', color: 'hair1' }, headgear: HATS.hood, hoodColor: 'pineDark',
+    build: { w: 0.9, limbs: 0.9 },
+    body: leather(), sleeve: cloth('pine'), cuff: leather('leatherDark'), thigh: cloth('cloth5'),
+    shin: leather('leatherDark'), boot: 'leatherDark', bootTop: true, back: 'quiver', belt: 'leatherDark',
+    skirt: { color: 'pine', len: 10 }, cloak: { color: 'pineDark', len: 40 },
+    off: { kind: 'bow' },
+    hold: { nu: 0.15, ne: 0.35, fu: 0.55, fe: 0.3, fa: 0.6 },
+    attack: 'bow',
+  },
+  militia: {
+    skin: 'skin2', hair: { style: 'short', color: 'hair3' }, beard: { style: 'full', color: 'hair3' }, headgear: HATS.straw,
+    build: { w: 1.05, limbs: 1.0 },
+    body: cloth('cloth10'), sleeve: cloth('linen'), thigh: cloth('cloth5'), shin: leather('leatherDark'), boot: 'leatherDark',
+    belt: 'leather', skirt: { color: 'cloth10', len: 9 },
+    main: { kind: 'spear' },
+    hold: { nu: 0.05, ne: 1.4, ia: 3.0, fu: 0.6, fe: 0.8 },
+    attack: 'thrust',
+  },
+
+  /* --- the Gloom --- */
+  gloomling: {
+    skin: 'gloom', glow: 'eye', hair: { style: 'bald' },
+    build: { h: 0.86, w: 0.88, limbs: 0.85, lean: 0.3, arms: 1.12 },
+    body: { mat: 'skin', color: 'gloomDark' }, sleeve: { mat: 'skin', color: 'gloom' }, cuff: { mat: 'skin', color: 'gloom' },
+    thigh: { mat: 'skin', color: 'gloomDark' }, shin: { mat: 'skin', color: 'gloomDark' }, boot: 'gloomDark',
+    skirt: { color: 'gloomDark', len: 8, mat: 'fur' },
+    main: { kind: 'claws', color: 'linen' },
+    hold: { nu: 0.5, ne: 0.6, ia: 1.2, fu: 0.4, fe: 0.7 },
+    attack: 'punch',
+  },
+  hexer: {
+    skin: 'gloom', glow: 'eye', headgear: HATS.hood, hoodColor: 'gloomDark',
+    build: { w: 0.92, limbs: 0.9, lean: 0.12 },
+    body: cloth('gloomDark'), sleeve: cloth('gloomDark'), robe: { color: 'gloomDark', trim: 'magic' },
+    main: { kind: 'staff', top: 'magic' },
+    hold: { nu: 0.25, ne: 0.3, ia: 3.0, fu: 0.2, fe: 0.5 },
+    attack: 'cast', lockNear: true,
+  },
+  warden: {
+    skin: 'gloom', glow: 'eye', headgear: HATS.greathelm, helmColor: 'stoneDark',
+    build: { w: 1.1, limbs: 1.08, chest: 1.08 },
+    body: plate('stoneDark'), cuirass: 'stoneDark', pauldron: 'stoneDark', sleeve: chain('stoneDark'), cuff: plate('stoneDark'),
+    thigh: chain('gloomDark'), shin: plate('stoneDark'), boot: 'gloomDark', skirt: { mat: 'chain', color: 'gloomDark', len: 9 },
+    main: { kind: 'axe' }, off: { kind: 'tower', color: 'stoneDark', eye: 'eye', front: true },
+    hold: { nu: 0.2, ne: 0.8, ia: 2.4, fu: 0.9, fe: 0.3, fa: 0 },
+    attack: 'chop', lockFar: true,
+  },
+  mudbrute: {
+    skin: 'mud', glow: 'eye', headgear: HATS.horns, hornColor: 'stoneLight',
+    build: { h: 1.15, w: 1.6, limbs: 1.7, chest: 1.3, arms: 1.15, shoulder: 1.45, heavy: 1, lean: 0.12, stance: 1.5 },
+    body: { mat: 'stone', color: 'mud' }, sleeve: { mat: 'stone', color: 'mud' }, cuff: { mat: 'stone', color: 'mud' },
+    thigh: { mat: 'stone', color: 'mud' }, shin: { mat: 'stone', color: 'mud' }, boot: 'mud',
+    main: { kind: 'club' },
+    hold: { nu: 0.25, ne: 0.5, ia: 2.0, fu: 0.15, fe: 0.4 },
+    attack: 'smash',
+  },
+  tyrant: {
+    skin: 'gloom', glow: 'fire', headgear: HATS.circlet, circlet: 'gold', crown: 'fire',
+    build: { h: 1.25, w: 1.5, limbs: 1.45, chest: 1.25, shoulder: 1.35, heavy: 0.6 },
+    body: plate('stoneDark'), cuirass: 'stoneDark', pauldron: 'stoneDark', sleeve: chain('gloomDark'), cuff: plate('stoneDark'),
+    thigh: chain('gloomDark'), shin: plate('stoneDark'), boot: 'outline', belt: 'gold', skirt: { color: 'roofDark', len: 12 },
+    cloak: { color: 'roofDark', len: 52 },
+    main: { kind: 'maul', head: 'stoneDark', mat: 'plate' },
+    hold: { nu: 0.2, ne: 0.6, ia: 2.4, fu: 0.2, fe: 0.4 },
+    attack: 'smash',
+  },
+  giantboss: {
+    skin: 'gloom', glow: 'eye', headgear: HATS.horns, hornColor: 'stoneLight',
+    build: { h: 1.3, w: 1.9, limbs: 2.0, chest: 1.4, arms: 1.2, shoulder: 1.6, heavy: 1, stance: 1.7, stride: 0.8 },
+    body: { mat: 'stone', color: 'gloomDark' }, sleeve: { mat: 'stone', color: 'gloom' }, cuff: { mat: 'stone', color: 'gloom' },
+    thigh: { mat: 'stone', color: 'gloomDark' }, shin: { mat: 'stone', color: 'gloomDark' }, boot: 'gloomDark',
+    hold: { nu: 0.15, ne: 0.4, fu: 0.1, fe: 0.4 },
+    attack: 'smash',
+  },
+};
+for (const [key, o] of Object.entries(LOOKS)) o.id = key;
+LOOKS.soldier = LOOKS.spearman;
+const GLOOM = new Set(['gloomling', 'hexer', 'warden', 'mudbrute', 'tyrant', 'giantboss']);
+const WORLD_LOOKS = new Map();
+
+/** A figure's look: a hero's, or a villager's from its seed (or the look itself). */
+function lookFor(key, variant, P) {
+  if (key === 'villager') {
+    if (variant && typeof variant === 'object') return variant;
+    return villagerLook(Number(variant) || 0, 'villager');
+  }
+  const o = LOOKS[key];
+  // the Gloom wears each world's colours: one atlas per world
+  if (o && GLOOM.has(key) && P.skinId) {
+    const id = `${key}:${P.skinId}`;
+    let w = WORLD_LOOKS.get(id);
+    if (!w) { w = { ...o, id, parts: null, partBy: null, ready: false }; WORLD_LOOKS.set(id, w); }
+    return w;
+  }
+  return o;
+}
 
 /* ============================================================ animation == */
 
@@ -1462,10 +1763,10 @@ const DRAW = {
  */
 export function worldSkin(P, biome) {
   switch (biome) {
-    case 'canyon': return { gloom: mix(P.dirtLight, P.fire, 0.15), gloomDark: P.dirtDark, mud: P.dirt, shell: P.leafAutumn, eye: P.fireCore };
-    case 'frost': return { gloom: mix(P.waterLight, P.white, 0.35), gloomDark: P.roofAltDark, mud: mix(P.stoneLight, P.waterLight, 0.4), shell: P.waterLight, eye: P.gem };
-    case 'swamp': return { gloom: P.leaf, gloomDark: P.pineDark, mud: mix(P.mud, P.leafDark, 0.4), shell: P.leafDark, eye: P.flower2 };
-    case 'volcano': return { gloom: mix(P.fire, P.roofDark, 0.4), gloomDark: mix(P.outline, P.roofDark, 0.5), mud: mix(P.outline, P.cliffDark, 0.5), shell: P.roofDark, eye: P.fireCore };
+    case 'canyon': return { skinId: 'canyon', gloom: mix(P.dirtLight, P.fire, 0.15), gloomDark: P.dirtDark, mud: P.dirt, shell: P.leafAutumn, eye: P.fireCore };
+    case 'frost': return { skinId: 'frost', gloom: mix(P.waterLight, P.white, 0.35), gloomDark: P.roofAltDark, mud: mix(P.stoneLight, P.waterLight, 0.4), shell: P.waterLight, eye: P.gem };
+    case 'swamp': return { skinId: 'swamp', gloom: P.leaf, gloomDark: P.pineDark, mud: mix(P.mud, P.leafDark, 0.4), shell: P.leafDark, eye: P.flower2 };
+    case 'volcano': return { skinId: 'volcano', gloom: mix(P.fire, P.roofDark, 0.4), gloomDark: mix(P.outline, P.roofDark, 0.5), mud: mix(P.outline, P.cliffDark, 0.5), shell: P.roofDark, eye: P.fireCore };
     default: return null;
   }
 }
@@ -1491,10 +1792,34 @@ const ALIASES = { mossling: 'golem', stoneling: 'stonegolem' };
  */
 export function drawCharacter(c, key, cx, cy, size, P, {
   t = 0, anim = 'idle', phase = 0, seed = 0, facing = 1, silhouette = false, shadow = true, variant = 0, skin = null,
+  dist = null, work = null, direct = false,
 } = {}) {
   // A world's colours for the Gloom, layered over the palette (no copying).
   if (skin) P = Object.assign(Object.create(P), skin);
-  const fn = DRAW[ALIASES[key] ?? key];
+  const k = ALIASES[key] ?? key;
+  const look = lookFor(k, variant, P);
+  if (look) {
+    const u = size / 100;
+    c.save();
+    c.translate(cx, cy);
+    if (shadow && anim !== 'die') {
+      // a soft shadow, cast down and to the right (the light is top-left)
+      const w = 20 * (look.build?.w ?? 1) * (look.build?.h ?? 1);
+      blob(c, 4 * u, 1 * u, w * u, 5.5 * u, P.shade ?? P.outline, 0.42);
+    }
+    c.scale(u, u);
+    drawRig(c, look, P, { anim, phase, t, seed, dist: dist === null ? null : dist / u, facing, scale: u, direct, work });
+    c.restore();
+    if (silhouette) {
+      c.save();
+      c.globalCompositeOperation = 'source-atop';
+      c.fillStyle = rgba(P.outline, 0.9);
+      c.fillRect(cx - size, cy - size * 1.4, size * 2, size * 1.6);
+      c.restore();
+    }
+    return;
+  }
+  const fn = DRAW[k];
   if (!fn) return;
   const u = size / 100;
   const A = pose(t, anim, phase, seed);
@@ -1547,9 +1872,17 @@ export function characterCanvas(key, px, P, { silhouette = false, className = ''
 /** Repaints a portrait canvas made by characterCanvas (for idle animation on cards). */
 export function paintPortrait(c, key, px, height, P, { silhouette = false, t = 0.6, anim = 'idle', phase = 0 } = {}) {
   c.clearRect(0, 0, px, height);
+  const look = lookFor(ALIASES[key] ?? key, 0, P);
+  if (look) {
+    // a portrait from the shins up: the figure, hat and all, fills the frame
+    const top = (look.headgear?.top ?? 22) + 80;
+    const size = Math.min((100 * height * 1.02) / (top * (look.build?.h ?? 1)), px * 1.25 / (look.build?.w ?? 1));
+    drawCharacter(c, key, px / 2 - size * 0.04, height * 1.06, size, P, { silhouette, t, anim, phase, seed: key.length, direct: true, shadow: false });
+    return;
+  }
   const tall = { giant: 0.66, golem: 0.62, scout: 0.6, ram: 0.62, tyrant: 0.62, mudbrute: 0.66, stonegolem: 0.6, skyrider: 0.56, wolf: 0.6, shieldmaiden: 0.68 }[key] ?? 0.72;
   const size = Math.min(px, height) * tall;
-  drawCharacter(c, key, px / 2, height * 0.92, size, P, { silhouette, t, anim, phase, seed: key.length });
+  drawCharacter(c, key, px / 2, height * 0.92, size, P, { silhouette, t, anim, phase, seed: key.length, direct: true });
 }
 
 /* ================================================================ coins == */

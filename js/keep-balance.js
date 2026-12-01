@@ -620,7 +620,7 @@ export const BALANCE = {
     villagers: {
       base: 8, perTownHall: 2, max: 24,   // 8 at town hall 1, 2 more a level, and each house's room on top; 24 at the most
       lowShare: 0.5, lowMin: 4,          // Graphics Low: half of them, never fewer than 4
-      size: 20, kidSize: 14,             // drawn height
+      size: 30, kidSize: 24,             // drawn height (an adult's; a kid's look is shorter again)
       speed: 24, fleeSpeed: 2.1, sleepySpeed: 0.6,   // px a second; multipliers
     },
     /** Stone paths: a step costs `onPath` instead of `step` when planning a walk, and is walked `speed` times as fast. */
@@ -643,7 +643,7 @@ export const BALANCE = {
      */
     routine: { sunrise: [6, 7.5], lunch: [12, 13.25], sunset: 20, stretch: 2.4, zzzEvery: 1.1 },  // from then until night, this share of the village heads to the tavern (if there is one)
     market: { share: 0.3, friday: 0.75 }, // of a wander, the chance it's to the market; on Fridays (market day) far more
-    heroes: { shown: 3, size: 26 },       // heroes waiting outside the hero hall (the home defender as well)
+    heroes: { shown: 3, size: 34 },       // heroes waiting outside the hero hall (the home defender as well)
     /**
      * The mosque lights up for `glowMinutes` from each prayer time (Morocco
      * time, 'HH:MM'). Prayer times move through the year: edit these to

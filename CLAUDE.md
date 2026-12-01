@@ -84,7 +84,8 @@ One shared app, several **profiles**. A profile is a person (starts with two, mo
 │   ├── keep.js             # Kindlekeep page: HUD, sheets, build/upgrade/move, heroes, attack, log
 │   ├── keep-scene.js       # Kindlekeep's base on canvas: camera, gestures, render loop
 │   ├── keep-paint.js       # Kindlekeep paint box: shapes, textures, sprite cache, and the canvas memory budget (canvasScale, fitScale, Graphics High/Low)
-│   ├── keep-art.js         # Kindlekeep palette and characters: heroes, the Gloom, soldiers, villagers (animated)
+│   ├── keep-art.js         # Kindlekeep palette and the cast: each character's look (build, clothes, armour, what it carries), the creatures drawn whole
+│   ├── keep-rig.js         # Kindlekeep people as jointed figures: skeleton, poses (walk, run, idle, attacks, hit, death), parts painted once into an atlas
 │   ├── keep-art-buildings.js # Kindlekeep buildings: one drawing per type, still parts as sprites, live parts per frame
 │   ├── keep-world.js       # Kindlekeep landscape: ground chunks, river, cliff, trees, critters, day/night, the shield dome
 │   ├── keep-life.js        # Kindlekeep's living village: pooled villagers with jobs, grid pathing, props, raid reactions, moods, weather, events, taps

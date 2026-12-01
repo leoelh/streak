@@ -853,7 +853,7 @@ export function villagers(P, t, view) {
     const facing = (at.dx * v.dir) >= 0 ? 1 : -1;
     out.push({
       y: at.y,
-      draw: (c) => drawCharacter(c, 'villager', at.x, at.y, 17, P, { t, anim: resting ? 'idle' : 'walk', seed: i * 1.7, facing, variant: v.variant }),
+      draw: (c) => drawCharacter(c, 'villager', at.x, at.y, 26, P, { t, anim: resting ? 'idle' : 'walk', seed: i * 1.7, facing, variant: 101 + i, dist: Math.abs(walked - v.start) }),
     });
   }
   return out;

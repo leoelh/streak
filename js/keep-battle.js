@@ -29,12 +29,15 @@ import { createVillage } from './keep-life.js?v=74';
 import { heroReach, drawRange as drawRangeRing } from './keep-ranges.js?v=74';
 
 /** How tall each troop is drawn, in world pixels (a tile is 32 across). */
+// How tall each piece stands on the field. People have adult proportions
+// (keep-rig.js), so they stand a little taller than the old round figures;
+// the big ones' looks are taller again (their build's h).
 const SIZE = {
-  knight: 48, archer: 44, scout: 44, rogue: 44, bomber: 46, healer: 46,
-  giant: 64, wizard: 48, ram: 52, golem: 72, mossling: 36,
-  shieldmaiden: 50, firemage: 46, wallbreaker: 36, monk: 46, tamer: 46, wolf: 34,
-  skyrider: 58, frostwitch: 48, stonegolem: 78, stoneling: 34,
-  spearman: 40, archerguard: 40, knightguard: 44,
+  knight: 54, archer: 52, scout: 44, rogue: 50, bomber: 50, healer: 52,
+  giant: 56, wizard: 54, ram: 52, golem: 58, mossling: 30,
+  shieldmaiden: 54, firemage: 52, wallbreaker: 46, monk: 52, tamer: 52, wolf: 34,
+  skyrider: 58, frostwitch: 54, stonegolem: 62, stoneling: 28,
+  spearman: 50, archerguard: 50, knightguard: 54,
 };
 const ART = { mossling: 'golem' };
 const TAU = Math.PI * 2;
@@ -298,6 +301,21 @@ export function openRaid(opts) {
     },
   });
   scene.fit();
+  // ?debug=1 only, for tests: the battle's state and where a field tile is on screen.
+  if (new URLSearchParams(location.search).get('debug') === '1') {
+    window.__raid = {
+      get S() { return S; },
+      layout: attack.layout,
+      margin: M,
+      canDrop: (x, y) => battle.canDrop(x, y),
+      drop: (key, x, y) => live && tryDeploy(key, x, y),
+      screenOf(tx, ty) {
+        const cam = scene.camera;
+        const r = canvas.getBoundingClientRect();
+        return { x: r.left + cam.ox + wx(tx) * cam.s, y: r.top + cam.oy + wy(ty) * cam.s, s: cam.s };
+      },
+    };
+  }
 
   /* ============================================================ the loop == */
 
@@ -1502,6 +1520,7 @@ export function openRaid(opts) {
     document.removeEventListener('keydown', onKey, true);
     document.removeEventListener('visibilitychange', onVisibility);
     scene.destroy();
+    if (window.__raid) delete window.__raid;
     // Card portraits, the next card, the specials, the results' troops: zeroed before they go.
     releaseCanvases(root);
     root.remove();

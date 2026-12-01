@@ -41,7 +41,7 @@ const ABILITY_ICON = {
 const SPELL_ICON = { meteor: '☄️', reinforce: '⚔️' };
 /** How long a result may take to save before the panel offers "Try again". */
 const SAVE_TIMEOUT_MS = 15000;
-const HERO_SIZE = { giant: 44, golem: 46, ram: 40, scout: 40 };
+const HERO_SIZE = { giant: 36, golem: 36, stonegolem: 36, ram: 40, scout: 40 };
 // Each special flies its own pennant colour over the tower.
 const SPECIAL_COLOUR = { longbow: 'leaf', volley: 'roof', mortar: 'stoneDark', firebrand: 'fire', arcane: 'magic', frost: 'waterLight', knights: 'roofAlt', rangers: 'pine' };
 const SPECIAL_ICON = { longbow: '🎯', volley: '🏹', mortar: '💥', firebrand: '🔥', arcane: '✨', frost: '❄️', knights: '🛡️', rangers: '🌲' };
@@ -1042,7 +1042,7 @@ export function openCampaign(opts) {
   }
 
   function drawHero(c, h, t) {
-    const size = HERO_SIZE[h.key] ?? 36;
+    const size = HERO_SIZE[h.key] ?? 42;
     if (h.dead > 0) {
       // a little grave marker with the time until it's back
       c.beginPath(); c.moveTo(h.x - 7, h.y); c.lineTo(h.x - 7, h.y - 14); c.arc(h.x, h.y - 14, 7, Math.PI, 0); c.lineTo(h.x + 7, h.y); c.closePath();

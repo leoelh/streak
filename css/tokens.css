@@ -315,6 +315,37 @@
   --league-legend-hi:   #ffb65c;
   --keep-shield:        #6fd3ff;
   --keep-shield-rim:    #eafcff;
+  /* Kindlekeep's people: skin, hair, natural dyes, metal and leather; warm sun, cool shade */
+  --keep-sun:           #ffe0a3;
+  --keep-shade:         #28304d;
+  --keep-skin-1:        #f0d0b2;
+  --keep-skin-2:        #dfae88;
+  --keep-skin-3:        #c48b60;
+  --keep-skin-4:        #a06a45;
+  --keep-skin-5:        #7a4d31;
+  --keep-skin-6:        #563524;
+  --keep-hair-1:        #211b18;
+  --keep-hair-2:        #432d1f;
+  --keep-hair-3:        #6c4527;
+  --keep-hair-4:        #8f4b2b;
+  --keep-hair-5:        #c59a58;
+  --keep-hair-6:        #a39d94;
+  --keep-cloth-1:       #8a3328;
+  --keep-cloth-2:       #3f5876;
+  --keep-cloth-3:       #b08b3e;
+  --keep-cloth-4:       #cdc0a0;
+  --keep-cloth-5:       #6e4c31;
+  --keep-cloth-6:       #56653a;
+  --keep-cloth-7:       #575d63;
+  --keep-cloth-8:       #5f3649;
+  --keep-cloth-9:       #2f3c4d;
+  --keep-cloth-10:      #8d6d51;
+  --keep-steel-light:   #dde1e4;
+  --keep-steel:         #9da5ad;
+  --keep-steel-dark:    #565e68;
+  --keep-leather:       #74502f;
+  --keep-leather-dark:  #44301f;
+  --keep-linen:         #e6ddc6;
 
   /* Card rarity. References, not values: each follows its token through
      the theme switch without a dark-mode copy of its own. */
@@ -508,6 +539,37 @@
   --league-legend-hi:   #ffb65c;
   --keep-shield:        #5cc4ff;
   --keep-shield-rim:    #d8f6ff;
+  /* Kindlekeep's people: skin, hair, natural dyes, metal and leather; warm sun, cool shade */
+  --keep-sun:           #f2c98c;
+  --keep-shade:         #121730;
+  --keep-skin-1:        #f0d0b2;
+  --keep-skin-2:        #dfae88;
+  --keep-skin-3:        #c48b60;
+  --keep-skin-4:        #a06a45;
+  --keep-skin-5:        #7a4d31;
+  --keep-skin-6:        #563524;
+  --keep-hair-1:        #211b18;
+  --keep-hair-2:        #432d1f;
+  --keep-hair-3:        #6c4527;
+  --keep-hair-4:        #8f4b2b;
+  --keep-hair-5:        #c59a58;
+  --keep-hair-6:        #a39d94;
+  --keep-cloth-1:       #8a3328;
+  --keep-cloth-2:       #3f5876;
+  --keep-cloth-3:       #b08b3e;
+  --keep-cloth-4:       #cdc0a0;
+  --keep-cloth-5:       #6e4c31;
+  --keep-cloth-6:       #56653a;
+  --keep-cloth-7:       #575d63;
+  --keep-cloth-8:       #5f3649;
+  --keep-cloth-9:       #2f3c4d;
+  --keep-cloth-10:      #8d6d51;
+  --keep-steel-light:   #dde1e4;
+  --keep-steel:         #9da5ad;
+  --keep-steel-dark:    #565e68;
+  --keep-leather:       #74502f;
+  --keep-leather-dark:  #44301f;
+  --keep-linen:         #e6ddc6;
 }
 
 /* No explicit choice yet (pre-login, or "System") — follow the OS.
@@ -691,6 +753,37 @@
     --league-legend-hi:   #ffb65c;
     --keep-shield:        #5cc4ff;
     --keep-shield-rim:    #d8f6ff;
+    /* Kindlekeep's people: skin, hair, natural dyes, metal and leather; warm sun, cool shade */
+    --keep-sun:           #f2c98c;
+    --keep-shade:         #121730;
+    --keep-skin-1:        #f0d0b2;
+    --keep-skin-2:        #dfae88;
+    --keep-skin-3:        #c48b60;
+    --keep-skin-4:        #a06a45;
+    --keep-skin-5:        #7a4d31;
+    --keep-skin-6:        #563524;
+    --keep-hair-1:        #211b18;
+    --keep-hair-2:        #432d1f;
+    --keep-hair-3:        #6c4527;
+    --keep-hair-4:        #8f4b2b;
+    --keep-hair-5:        #c59a58;
+    --keep-hair-6:        #a39d94;
+    --keep-cloth-1:       #8a3328;
+    --keep-cloth-2:       #3f5876;
+    --keep-cloth-3:       #b08b3e;
+    --keep-cloth-4:       #cdc0a0;
+    --keep-cloth-5:       #6e4c31;
+    --keep-cloth-6:       #56653a;
+    --keep-cloth-7:       #575d63;
+    --keep-cloth-8:       #5f3649;
+    --keep-cloth-9:       #2f3c4d;
+    --keep-cloth-10:      #8d6d51;
+    --keep-steel-light:   #dde1e4;
+    --keep-steel:         #9da5ad;
+    --keep-steel-dark:    #565e68;
+    --keep-leather:       #74502f;
+    --keep-leather-dark:  #44301f;
+    --keep-linen:         #e6ddc6;
   }
 }
 

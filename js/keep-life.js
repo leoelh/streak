@@ -31,6 +31,7 @@
  */
 
 import { TILE, TILT, drawCharacter } from './keep-art.js?v=74';
+import { villagerLook } from './keep-rig.js?v=74';
 import { footprint, heightOf } from './keep-art-buildings.js?v=74';
 import { rgba, mix, circle, ellipse, line, blob, rrect, paint, hash2, TAU } from './keep-paint.js?v=74';
 import { BALANCE } from './keep-balance.js?v=74';
@@ -146,6 +147,28 @@ function drawUmbrella(c, v, P) {
   paint(c, rgba(col), P, 0.9);
 }
 
+/** What a villager's work looks like (keep-rig.js's work poses), by what it's doing. */
+const WORK = {
+  dig: 'hoe', farm: 'hoe', hammer: 'hammer', forge: 'hammer', sweep: 'sweep', bake: 'knead',
+  lift: 'lift', write: 'write', stretch: 'stretch', salute: 'salute',
+};
+/** What a villager's item is in its hand. */
+const HELD = { hammer: 'hammer', broom: 'broom', hoe: 'hoe', torch: 'torch', book: 'book', weights: 'weights', bread: 'loaf' };
+
+/** A villager's look: picked once from its name (the same person every visit), dressed for its job, holding its item. */
+function lookOf(v) {
+  const held = HELD[v.item] ?? null;
+  if (!v.look || v.lookRole !== v.role || v.lookHeld !== held) {
+    let seed = 0;
+    for (const ch of v.name || `v${v.i}`) seed = (seed * 31 + ch.charCodeAt(0)) % 100003;
+    v.look = villagerLook(seed / 100003, v.role === 'messenger' ? 'villager' : v.role, held);
+    v.lookRole = v.role;
+    v.lookHeld = held;
+  }
+  return v.look;
+}
+
+/** Only the messenger's heart is drawn here now: tools are in the villagers' hands. */
 function drawTool(c, v, P, t) {
   if (!v.item || v.item === 'cart') return;
   const hx = v.x + v.facing * v.size * 0.3;
@@ -432,7 +455,8 @@ function drawPetCat(c, cat, P, t) {
   ellipse(c, x + 1, cat.y + 1, 7, 2, rgba(P.outline, cat.lift > 2 ? 0 : 0.25));
   c.save();
   c.translate(x, y);
-  c.scale(cat.size ?? 1, cat.size ?? 1);
+  // cats stand about a quarter of a person high
+  c.scale((cat.size ?? 1) * 0.72, (cat.size ?? 1) * 0.72);
   if (f < 0) c.scale(-1, 1);
   const pose = cat.pose;
   if (pose === 'curl') {
@@ -1527,10 +1551,15 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
     const t = cur.t;
     if (weather.kind === 'rain' && !raid && v.role !== 'guard' && !v.hidden) drawUmbrella(c, v, P);
     if (v.item === 'cart') drawCart(c, v.x, v.y, v.facing, v.full, P);
+    // how far it has walked: the feet stay planted on the ground
+    if (v.wx !== undefined) v.walked = (v.walked ?? 0) + Math.hypot(v.x - v.wx, v.y - v.wy);
+    v.wx = v.x; v.wy = v.y;
+    const work = v.anim === 'attack' ? WORK[v.doing] ?? 'hammer' : null;
+    const anim = v.anim === 'walk' && v.speedK > 1.5 ? 'run' : v.anim;
     drawCharacter(c, v.key, v.x, v.y - v.lift, v.size, P, {
-      t: v.free || v.anim === 'walk' ? t * (v.speedK > 1.5 ? 1.6 : 1) : t, anim: v.anim, phase: v.phase, seed: v.i * 1.7, facing: v.facing, variant: v.variant,
+      t, anim, phase: v.phase, seed: v.i * 1.7, facing: v.facing, variant: v.key === 'villager' ? lookOf(v) : v.variant, dist: v.walked ?? 0, work,
     });
-    drawTool(c, v, P, t);
+    if (v.item === 'heart') drawTool(c, v, P, t);
   }
 
   function collect(items, P, t, viewIn, { calm = false, scale = 1, low: lowNow = false } = {}) {
