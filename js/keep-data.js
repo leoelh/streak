@@ -13,7 +13,7 @@
  * imports nothing.
  */
 
-import { troopAt, BALANCE } from './keep-balance.js?v=73';
+import { troopAt, BALANCE } from './keep-balance.js?v=74';
 
 export const GAME_NAME = 'Kindlekeep';
 /** The plot, tiles across and down (BALANCE.land.grid). */
@@ -274,21 +274,21 @@ export const formatNumber = (n) => Math.round(Number(n) || 0).toLocaleString();
  * personality decides what they say and a habit or two (a lazy one naps).
  */
 export const VILLAGERS = [
-  { name: 'Hamza', personality: 'grumpy' }, { name: 'Zineb', personality: 'cheerful' }, { name: 'Youssef', personality: 'proud' },
-  { name: 'Idris', personality: 'lazy' }, { name: 'Amina', personality: 'chatty' }, { name: 'Nour', personality: 'brave' },
-  { name: 'Ilyas', personality: 'cheerful' }, { name: 'Salma', personality: 'dreamy' }, { name: 'Karim', personality: 'lazy' },
-  { name: 'Layla', personality: 'chatty' }, { name: 'Omar', personality: 'proud' }, { name: 'Hiba', personality: 'shy' },
-  { name: 'Tarik', personality: 'grumpy' }, { name: 'Imane', personality: 'cheerful' }, { name: 'Anas', personality: 'dreamy' },
-  { name: 'Sara', personality: 'chatty' }, { name: 'Mehdi', personality: 'proud' }, { name: 'Malak', personality: 'brave' },
-  { name: 'Reda', personality: 'lazy' }, { name: 'Kenza', personality: 'shy' }, { name: 'Bilal', personality: 'cheerful' },
-  { name: 'Rania', personality: 'chatty' }, { name: 'Ayoub', personality: 'dreamy' }, { name: 'Yasmine', personality: 'grumpy' },
-  { name: 'Walid', personality: 'cheerful' },
+  { name: 'Hollis', personality: 'grumpy' }, { name: 'Clover', personality: 'cheerful' }, { name: 'Barnaby', personality: 'proud' },
+  { name: 'Ned', personality: 'lazy' }, { name: 'Poppy', personality: 'chatty' }, { name: 'Pip', personality: 'brave' },
+  { name: 'Finch', personality: 'cheerful' }, { name: 'Hazel', personality: 'dreamy' }, { name: 'Tobin', personality: 'lazy' },
+  { name: 'Mabel', personality: 'chatty' }, { name: 'Rowan', personality: 'proud' }, { name: 'Wren', personality: 'shy' },
+  { name: 'Rufus', personality: 'grumpy' }, { name: 'Tilly', personality: 'cheerful' }, { name: 'Juniper', personality: 'dreamy' },
+  { name: 'Bess', personality: 'chatty' }, { name: 'Alder', personality: 'proud' }, { name: 'Ivy', personality: 'brave' },
+  { name: 'Otto', personality: 'lazy' }, { name: 'Maple', personality: 'shy' }, { name: 'Basil', personality: 'cheerful' },
+  { name: 'Willa', personality: 'chatty' }, { name: 'Fenn', personality: 'dreamy' }, { name: 'Nettle', personality: 'grumpy' },
+  { name: 'Bramble', personality: 'cheerful' },
 ];
 
 /** The keep's guards, by their place at their posts. */
 export const GUARD_NAMES = [
-  { name: 'Brahim', personality: 'lazy' }, { name: 'Soufiane', personality: 'proud' }, { name: 'Hassan', personality: 'brave' },
-  { name: 'Nadia', personality: 'proud' }, { name: 'Jamal', personality: 'lazy' }, { name: 'Khadija', personality: 'brave' }, { name: 'Said', personality: 'grumpy' },
+  { name: 'Gus', personality: 'lazy' }, { name: 'Edwin', personality: 'proud' }, { name: 'Greta', personality: 'brave' },
+  { name: 'Marta', personality: 'proud' }, { name: 'Bruno', personality: 'lazy' }, { name: 'Hilde', personality: 'brave' }, { name: 'Brock', personality: 'grumpy' },
 ];
 
 /** What each personality says, whatever the job. */

@@ -25,38 +25,38 @@
  * hero's raid special, and a tip in the defence log on where raids came from.
  */
 
-import './keep-debug.js?v=73';   // ?debug=1 only: the memory overlay; first, to see every canvas
-import { supabase, describeError } from './supabase.js?v=73';
-import { requireSession } from './auth.js?v=73';
-import { requireActiveProfile, listProfiles } from './profiles.js?v=73';
-import { el, clear, toast, setBusy, applyProfileTheme, emptyState, initials, skeletonList, fireConfetti } from './ui.js?v=73';
-import { announceWallet, COIN_SVG } from './gold.js?v=73';
-import { deviceTimezone, openChest } from './rewards.js?v=73';
-import { initNotifications, refreshNotifications, notify } from './notifications.js?v=73';
-import { createVillage } from './keep-life.js?v=73';
-import { leagueBadge, leagueOf, nextLeague, spanText, shieldLeft, seasonName, LEAGUES } from './keep-league.js?v=73';
-import { drawShieldDome } from './keep-world.js?v=73';
+import './keep-debug.js?v=74';   // ?debug=1 only: the memory overlay; first, to see every canvas
+import { supabase, describeError } from './supabase.js?v=74';
+import { requireSession } from './auth.js?v=74';
+import { requireActiveProfile, listProfiles } from './profiles.js?v=74';
+import { el, clear, toast, setBusy, applyProfileTheme, emptyState, initials, skeletonList, fireConfetti } from './ui.js?v=74';
+import { announceWallet, COIN_SVG } from './gold.js?v=74';
+import { deviceTimezone, openChest } from './rewards.js?v=74';
+import { initNotifications, refreshNotifications, notify } from './notifications.js?v=74';
+import { createVillage } from './keep-life.js?v=74';
+import { leagueBadge, leagueOf, nextLeague, spanText, shieldLeft, seasonName, LEAGUES } from './keep-league.js?v=74';
+import { drawShieldDome } from './keep-world.js?v=74';
 import {
   GAME_NAME, CHARACTERS, RARITIES, BUILDING_INFO, BUILDERS, MAX_CHARACTER_LEVEL, GRID, GUARDS, BUILD_CATEGORIES, categoryOf, PAINTABLE,
   characterInfo, statsAt, levelNow, isBuilding, secondsLeft, formatDuration, gemsToFinish,
   mineStock, formatNumber,
-} from './keep-data.js?v=73';
-import { readKeepPalette, characterCanvas, paintPortrait, TILE, TILT } from './keep-art.js?v=73';
-import { buildingIcon } from './keep-art-buildings.js?v=73';
-import { createBaseScene } from './keep-scene.js?v=73';
+} from './keep-data.js?v=74';
+import { readKeepPalette, characterCanvas, paintPortrait, TILE, TILT } from './keep-art.js?v=74';
+import { buildingIcon } from './keep-art-buildings.js?v=74';
+import { createBaseScene } from './keep-scene.js?v=74';
 import {
   BALANCE, buildingAt, troopAt, rulesMatch, rulesBehind, DEFENSES, TRAPS, wallMaterial, clearCost, landRulesMatch,
   upgradeCost, smithDiscount,
   campaignRulesMatch, rivalryRulesMatch, trophyPreview, achievementInfo,
-} from './keep-balance.js?v=73';
-import { openRaid, shortName } from './keep-battle.js?v=73';
-import { openCampaign, mapThumbnail } from './keep-campaign.js?v=73';
-import { openWorldMap } from './keep-worldmap.js?v=73';
-import { WORLDS, levelSpec, dailySpec, endlessSpec, weeklySpec, fromIndex, indexOf } from './keep-levels.js?v=73';
-import { heroStats, heroLevelFor } from './keep-td.js?v=73';
-import { keepSound } from './keep-sound.js?v=73';
-import { releaseCanvases, graphics, setGraphics } from './keep-paint.js?v=73';
-import { rangeOf, heroReach } from './keep-ranges.js?v=73';
+} from './keep-balance.js?v=74';
+import { openRaid, shortName } from './keep-battle.js?v=74';
+import { openCampaign, mapThumbnail } from './keep-campaign.js?v=74';
+import { openWorldMap } from './keep-worldmap.js?v=74';
+import { WORLDS, levelSpec, dailySpec, endlessSpec, weeklySpec, fromIndex, indexOf } from './keep-levels.js?v=74';
+import { heroStats, heroLevelFor } from './keep-td.js?v=74';
+import { keepSound } from './keep-sound.js?v=74';
+import { releaseCanvases, graphics, setGraphics } from './keep-paint.js?v=74';
+import { rangeOf, heroReach } from './keep-ranges.js?v=74';
 
 const NOT_SET_UP = new Set(['PGRST202', '42883', '42P01', 'PGRST205']);
 
@@ -2579,7 +2579,7 @@ function maybeGuest() {
   let h = 0;
   for (const ch of `${day}:${state.profile.id}`) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
   if ((h % 1000) / 1000 >= BALANCE.village.guest.chance && !new URLSearchParams(location.search).has('guest')) return;
-  const names = ['Fatima', 'Yassine', 'Meryem', 'Ismail', 'Houda', 'Adam'];
+  const names = ['Daisy', 'Felix', 'Rosie', 'Jasper', 'Lottie', 'Milo'];
   if (life.guest(names[h % names.length], other.name)) {
     try { sessionStorage.setItem(GUEST_KEY, day); } catch { /* only for this visit */ }
   }

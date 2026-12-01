@@ -25,21 +25,21 @@
  * buildings, and taps add or remove them.
  */
 
-import { TILE, TILT, readKeepPalette } from './keep-art.js?v=73';
+import { TILE, TILT, readKeepPalette } from './keep-art.js?v=74';
 import {
   drawBuilding, drawBuildingOverlay, drawRubble, footprint, heightOf, lightsOf, smokeOf, FLAT,
-} from './keep-art-buildings.js?v=73';
+} from './keep-art-buildings.js?v=74';
 import {
   WORLD_PX, drawGround, drawWater, treesInView, drawTree, villagers, drawCritters, drawSmoke, drawFireflies,
   drawFog, daylight, drawDaylight, drawGlows, drawHaze, obstacleItem, drawLandEdge,
-} from './keep-world.js?v=73';
-import { beginFrame, bucketFor, clearSprites, canvasScale, fitScale, graphics, rgba, rrect } from './keep-paint.js?v=73';
-import { villageClock } from './keep-life.js?v=73';
-import { rangeOf, drawRange } from './keep-ranges.js?v=73';
-import { BALANCE } from './keep-balance.js?v=73';
+} from './keep-world.js?v=74';
+import { beginFrame, bucketFor, clearSprites, canvasScale, fitScale, graphics, rgba, rrect } from './keep-paint.js?v=74';
+import { villageClock } from './keep-life.js?v=74';
+import { rangeOf, drawRange } from './keep-ranges.js?v=74';
+import { BALANCE } from './keep-balance.js?v=74';
 import {
   GRID, HIDDEN_FROM_SCOUTS, levelNow, isBuilding, buildProgress, secondsLeft, formatDuration, mineStock,
-} from './keep-data.js?v=73';
+} from './keep-data.js?v=74';
 
 const PLOT_W = GRID * TILE;
 const PLOT_D = GRID * TILE * TILT;
