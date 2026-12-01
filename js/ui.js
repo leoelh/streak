@@ -3,10 +3,10 @@
  * Section modules never import each other — anything they share lives here.
  */
 
-import { startPresenceHeartbeat, initPresenceStrip } from './presence.js?v=62';
-import { initChat } from './chat.js?v=62';
-import { initNotifications } from './notifications.js?v=62';
-import { initGoldChip } from './gold.js?v=62';
+import { startPresenceHeartbeat, initPresenceStrip } from './presence.js?v=63';
+import { initChat } from './chat.js?v=63';
+import { initNotifications } from './notifications.js?v=63';
+import { initGoldChip } from './gold.js?v=63';
 
 const THEME_KEY = 'streak.theme';
 

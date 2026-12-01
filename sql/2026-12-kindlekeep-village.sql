@@ -25,6 +25,11 @@
 --                      middle of the bigger plot, the land laid out
 --   game_battle_rules  version 3, plot 32 (the raid's field grows with it)
 --
+-- Step 2, paths:
+--   'path'             a stone path, 1 x 1, at once, 5 gold; villagers walk on it
+--   in_raids           on game_building_types; false for paths, and a trigger
+--                      (game__raid_layout) leaves them out of a raid's snapshot
+--
 -- Like every game function: security definer, granted to authenticated
 -- only, the client never sends an amount.
 
@@ -623,11 +628,68 @@ update public.game_battle_rules
    set rules = rules || '{"version": 3, "plot": 32}'::jsonb, updated_at = now()
  where id = 1;
 
+-- ====================================================================
+-- Step 2, paths: a stone path is a 1 x 1 building that goes up at once and
+-- that villagers walk on. Paths (and, later, decorations) take no part in
+-- a raid: game_building_types.in_raids is false for them, and a trigger
+-- leaves them out of every raid's snapshot, so the server's destruction %
+-- and the battle's always count the same buildings.
+-- ====================================================================
+
+alter table public.game_building_types add column if not exists in_raids boolean not null default true;
+
+insert into public.game_building_types (type, name, width, height, max_level, sort) values
+  ('path', 'Stone path', 1, 1, 1, 30)
+on conflict (type) do update set
+  name = excluded.name, width = excluded.width, height = excluded.height,
+  max_level = excluded.max_level, sort = excluded.sort;
+update public.game_building_types set in_raids = false where type in ('path');
+
+insert into public.game_building_levels
+  (type, level, cost, build_seconds, town_hall, hitpoints, damage, range, gold_per_hour, capacity)
+values
+  ('path', 1, 5, 0, 1, 1, 0, 0, 0, 0)
+on conflict (type, level) do update set
+  cost = excluded.cost, build_seconds = excluded.build_seconds, town_hall = excluded.town_hall,
+  hitpoints = excluded.hitpoints, damage = excluded.damage, range = excluded.range,
+  gold_per_hour = excluded.gold_per_hour, capacity = excluded.capacity;
+
+insert into public.game_building_limits (type, town_hall, max_count)
+select l.type, th.level, (l.counts)[th.level]
+from (values
+  ('path', array[150, 200, 250, 300, 350])
+) as l(type, counts)
+cross join generate_series(1, 5) as th(level)
+on conflict (type, town_hall) do update set max_count = excluded.max_count;
+
+-- A raid's snapshot holds only what fights or can be knocked down.
+create or replace function public.game__raid_layout()
+returns trigger
+language plpgsql security definer set search_path = public, pg_temp
+as $$
+begin
+  if new.layout is not null and jsonb_typeof(new.layout) = 'array' then
+    new.layout := coalesce((
+      select jsonb_agg(e order by ord)
+      from jsonb_array_elements(new.layout) with ordinality as x(e, ord)
+      where coalesce((select t.in_raids from public.game_building_types t where t.type = e->>'type'), true)
+    ), '[]'::jsonb);
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists game_attacks_raid_layout on public.game_attacks;
+create trigger game_attacks_raid_layout
+  before insert on public.game_attacks
+  for each row execute function public.game__raid_layout();
+
 -- --------------------------------------------------------------------
 -- Who may call what.
 -- --------------------------------------------------------------------
 revoke execute on function public.game__land_ok(uuid, integer, integer, integer, integer) from public, anon, authenticated;
 revoke execute on function public.game__ensure_land(uuid) from public, anon, authenticated;
+revoke execute on function public.game__raid_layout() from public, anon, authenticated;
 revoke execute on function public.game__ensure(uuid, text) from public, anon, authenticated;
 revoke execute on function public.game__starter_defenses(uuid) from public, anon, authenticated;
 revoke execute on function public.game_clear_obstacle(uuid, integer) from public, anon;

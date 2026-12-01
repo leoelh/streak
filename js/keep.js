@@ -25,37 +25,37 @@
  * hero's raid special, and a tip in the defence log on where raids came from.
  */
 
-import './keep-debug.js?v=62';   // ?debug=1 only: the memory overlay; first, to see every canvas
-import { supabase, describeError } from './supabase.js?v=62';
-import { requireSession } from './auth.js?v=62';
-import { requireActiveProfile, listProfiles } from './profiles.js?v=62';
-import { el, clear, toast, setBusy, applyProfileTheme, emptyState, initials, skeletonList, fireConfetti } from './ui.js?v=62';
-import { announceWallet, COIN_SVG } from './gold.js?v=62';
-import { deviceTimezone, openChest } from './rewards.js?v=62';
-import { initNotifications, refreshNotifications, notify } from './notifications.js?v=62';
-import { createVillage } from './keep-life.js?v=62';
-import { leagueBadge, leagueOf, nextLeague, spanText, shieldLeft, seasonName, LEAGUES } from './keep-league.js?v=62';
-import { drawShieldDome } from './keep-world.js?v=62';
+import './keep-debug.js?v=63';   // ?debug=1 only: the memory overlay; first, to see every canvas
+import { supabase, describeError } from './supabase.js?v=63';
+import { requireSession } from './auth.js?v=63';
+import { requireActiveProfile, listProfiles } from './profiles.js?v=63';
+import { el, clear, toast, setBusy, applyProfileTheme, emptyState, initials, skeletonList, fireConfetti } from './ui.js?v=63';
+import { announceWallet, COIN_SVG } from './gold.js?v=63';
+import { deviceTimezone, openChest } from './rewards.js?v=63';
+import { initNotifications, refreshNotifications, notify } from './notifications.js?v=63';
+import { createVillage } from './keep-life.js?v=63';
+import { leagueBadge, leagueOf, nextLeague, spanText, shieldLeft, seasonName, LEAGUES } from './keep-league.js?v=63';
+import { drawShieldDome } from './keep-world.js?v=63';
 import {
-  GAME_NAME, CHARACTERS, RARITIES, BUILDING_INFO, BUILDERS, MAX_CHARACTER_LEVEL, GRID, GUARDS, BUILD_CATEGORIES, categoryOf,
+  GAME_NAME, CHARACTERS, RARITIES, BUILDING_INFO, BUILDERS, MAX_CHARACTER_LEVEL, GRID, GUARDS, BUILD_CATEGORIES, categoryOf, PAINTABLE,
   characterInfo, statsAt, levelNow, isBuilding, secondsLeft, formatDuration, gemsToFinish,
   mineStock, formatNumber,
-} from './keep-data.js?v=62';
-import { readKeepPalette, characterCanvas, paintPortrait, TILE, TILT } from './keep-art.js?v=62';
-import { buildingIcon } from './keep-art-buildings.js?v=62';
-import { createBaseScene } from './keep-scene.js?v=62';
+} from './keep-data.js?v=63';
+import { readKeepPalette, characterCanvas, paintPortrait, TILE, TILT } from './keep-art.js?v=63';
+import { buildingIcon } from './keep-art-buildings.js?v=63';
+import { createBaseScene } from './keep-scene.js?v=63';
 import {
   BALANCE, buildingAt, troopAt, rulesMatch, rulesBehind, DEFENSES, TRAPS, wallMaterial, clearCost, landRulesMatch,
   campaignRulesMatch, rivalryRulesMatch, trophyPreview, achievementInfo,
-} from './keep-balance.js?v=62';
-import { openRaid, shortName } from './keep-battle.js?v=62';
-import { openCampaign, mapThumbnail } from './keep-campaign.js?v=62';
-import { openWorldMap } from './keep-worldmap.js?v=62';
-import { WORLDS, levelSpec, dailySpec, endlessSpec, weeklySpec, fromIndex, indexOf } from './keep-levels.js?v=62';
-import { heroStats, heroLevelFor } from './keep-td.js?v=62';
-import { keepSound } from './keep-sound.js?v=62';
-import { releaseCanvases, graphics, setGraphics } from './keep-paint.js?v=62';
-import { rangeOf, heroReach } from './keep-ranges.js?v=62';
+} from './keep-balance.js?v=63';
+import { openRaid, shortName } from './keep-battle.js?v=63';
+import { openCampaign, mapThumbnail } from './keep-campaign.js?v=63';
+import { openWorldMap } from './keep-worldmap.js?v=63';
+import { WORLDS, levelSpec, dailySpec, endlessSpec, weeklySpec, fromIndex, indexOf } from './keep-levels.js?v=63';
+import { heroStats, heroLevelFor } from './keep-td.js?v=63';
+import { keepSound } from './keep-sound.js?v=63';
+import { releaseCanvases, graphics, setGraphics } from './keep-paint.js?v=63';
+import { rangeOf, heroReach } from './keep-ranges.js?v=63';
 
 const NOT_SET_UP = new Set(['PGRST202', '42883', '42P01', 'PGRST205']);
 
@@ -77,6 +77,7 @@ const state = {
   pop: null,            // the card whose details are showing
   editing: false,       // something is being placed or moved (scene.edit)
   selectMode: false,    // selecting several buildings
+  moveMode: false,      // the bar's Move: any building lifts with a tap or a drag
   selection: new Set(),
   ranges: false,        // every defence's range on the ground
   deck: [],             // the raid deck being picked, in cycle order
@@ -1976,7 +1977,8 @@ function renderHelpSheet() {
       `Spend gold on buildings. Two builders work at once. Gold mines fill by the hour; tap one to collect, up to what your town hall and vaults can store.`,
       `Your plot is ${BALANCE.land.grid} tiles square. The middle ${BALANCE.land.open} is open; the rest is covered by brambles, groves, pines and rocks. Tap one to clear it for gold: the further out, the more it costs, and the outer rings open at town hall ${BALANCE.land.rings.map((r) => r.town_hall).join(', ')}. While building, a dashed line shows how far you can clear now.`,
       'Build opens a row of cards along the bottom, by kind. Tap a card for its details; drag it up onto the map to place it. One finger moves the building, two fingers move the map, and dragging near the edge of the screen scrolls that way. ✓ builds it, ✕ puts it back.',
-      'Walls, traps and anything else that goes up at once can be placed again and again before you press ✓: tap to add one, tap one to take it away. With walls, drag from one to draw a whole line. The total cost is in the toolbar.',
+      'Walls, traps, paths and anything else that goes up at once can be placed again and again before you press ✓: tap to add one, tap one to take it away. With walls and paths, drag from one to draw a whole line. The total cost is in the toolbar.',
+      'Stone paths (under Decor) are what the villagers walk on: they go out of their way to use them, and walk quicker on them. Move lifts any building with a tap; the grid shows while you build.',
       'Select (or a long press on the map) picks several buildings: drag a box round them or tap them. Drag one of them to move them all together, keeping their shape. A selection of walls can be upgraded in one go.',
       'Ranges shows every defence’s reach at once: darker ground is covered twice, clear ground not at all. Tap a defence to see its own, and its reach follows it while you place or move it. A guard post’s ring is where its guards run out.'),
     section('⚔️', 'Raids',
@@ -2099,6 +2101,7 @@ function exitBuildMode() {
   state.buildMode = false;
   state.ranges = false;
   scene.setRanges(false);
+  setMoveMode(false);
   releaseCanvases(refs.build);
   clear(refs.build);
   layoutChrome();
@@ -2126,6 +2129,10 @@ function renderBuildBar() {
       class: 'keep-build__tool', type: 'button', 'aria-pressed': 'false', title: 'Select several buildings (or long-press the map)',
       onclick: () => startSelect(),
     }, [el('span', { 'aria-hidden': 'true', text: '⬚' }), el('span', { text: 'Select' })]),
+    el('button', {
+      class: 'keep-build__tool', type: 'button', 'aria-pressed': String(state.moveMode), title: 'Move any building: tap or drag it',
+      onclick: () => { setMoveMode(!state.moveMode); renderBuildBar(); if (state.moveMode) toast('Tap or drag any building to move it, then ✓.', { type: 'info', duration: 2600 }); },
+    }, [el('span', { 'aria-hidden': 'true', text: '✥' }), el('span', { text: 'Move' })]),
     el('button', {
       class: 'keep-build__tool', type: 'button', 'aria-pressed': String(state.ranges), title: 'Show every defence’s range',
       onclick: () => toggleRanges(),
@@ -2259,6 +2266,11 @@ function renderPop() {
   requestAnimationFrame(() => refs.pop.querySelector('h2')?.focus({ preventScroll: true }));
 }
 
+function setMoveMode(on) {
+  state.moveMode = Boolean(on);
+  scene?.setMoveMode(state.moveMode);
+}
+
 function toggleRanges() {
   state.ranges = !state.ranges;
   scene.setRanges(state.ranges);
@@ -2328,7 +2340,7 @@ function startPlacing(type, { at = null } = {}) {
   if (state.selectMode) endSelect();
   if (state.sheet) closeSheet();
   state.editing = true;
-  scene.beginPlace(type, { multi: instant(type), paint: type === 'wall', at });
+  scene.beginPlace(type, { multi: instant(type), paint: PAINTABLE.has(type), at });
   layoutChrome();
   renderEditBar();
 }
@@ -2349,7 +2361,7 @@ function renderEditBar() {
     title = e.multi ? `${name} ×${n}` : name;
     if (bad) hint = n > 1 ? `${bad} of them ${bad === 1 ? 'is' : 'are'} on a taken spot: drag or tap ${bad === 1 ? 'it' : 'them'} away.` : 'That spot is taken. Drag it somewhere clear.';
     else if (state.wallet.gold < cost) hint = `You need ${formatNumber(cost - state.wallet.gold)} more gold.`;
-    else if (e.paint) hint = n >= left ? `That’s every wall this town hall allows (${left}).` : 'Drag from a wall to draw a line · tap to add one · tap one to take it away';
+    else if (e.paint) hint = n >= left ? `That’s all this town hall allows (${left}).` : `Drag from one to draw a line · tap to add one · tap one to take it away`;
     else if (e.multi) hint = n >= left ? `That’s all this town hall allows (${left}).` : 'Tap to add more · tap one to take it away';
     else hint = 'Drag it into place, or tap where it should go';
   } else {
@@ -2443,6 +2455,7 @@ function startSelect(initial = []) {
   if (!state.buildMode) enterBuildMode();
   cancelEdit();
   closePop();
+  setMoveMode(false);
   state.selectMode = true;
   state.selection = new Set(initial);
   scene.setSelectMode(true);

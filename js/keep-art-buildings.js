@@ -17,11 +17,11 @@
  * bigger and grander than the one before.
  */
 
-import { TILE, TILT, drawCharacter, coin } from './keep-art.js?v=62';
+import { TILE, TILT, drawCharacter, coin } from './keep-art.js?v=63';
 import {
   TAU, rgba, mix, shade, rrect, circle, ellipse, poly, pathOf, line, paint, litGrad, texture,
   blob, sprite, drawSprite, bucketFor, seeded, gameText, canvasScale,
-} from './keep-paint.js?v=62';
+} from './keep-paint.js?v=63';
 
 const LW = 1.4;   // outline width in world pixels
 
@@ -1097,12 +1097,55 @@ export function flag(c, P, x, y, color, t, size = 1) {
   paint(c, color, P, 1.1);
 }
 
+/* --- a stone path: flat flagstones that run on into the next tile ------- */
+
+ART.path = {
+  flat: true,
+  height: () => 2,
+  lights: () => [],
+  smoke: () => [],
+  /** joins: 1 right, 2 down, 4 left, 8 up: a neighbour that's a path too. */
+  draw(c, f, P, level, b, joins = 0) {
+    const { w, d } = f;
+    const x0 = joins & 4 ? -1 : 3;
+    const x1 = joins & 1 ? w + 1 : w - 3;
+    const y0 = joins & 8 ? -1 : 2.5;
+    const y1 = joins & 2 ? d + 1 : d - 2.5;
+    // a bed of packed earth and grit
+    c.beginPath(); rrect(c, x0, y0, x1 - x0, y1 - y0, joins ? 3 : 7);
+    c.fillStyle = rgba(mix(P.dirtLight, P.stoneLight, 0.3));
+    c.fill();
+    // four flagstones, a little uneven, lit from the top-left
+    const rnd = seeded(joins * 31 + 7);
+    const cells = [[0, 0], [1, 0], [0, 1], [1, 1]];
+    for (const [i, j] of cells) {
+      const sw = w / 2 - 3 - rnd() * 2;
+      const sd = d / 2 - 3 - rnd() * 1.5;
+      const sx = 2 + i * (w / 2) + rnd() * 1.5;
+      const sy = 1.5 + j * (d / 2) + rnd() * 1.2;
+      c.beginPath(); rrect(c, sx, sy, sw, sd, 3.2);
+      const g = c.createLinearGradient(sx, sy, sx + sw, sy + sd);
+      g.addColorStop(0, rgba(shade(P, P.stoneLight, -0.12)));
+      g.addColorStop(1, rgba(P.stone));
+      c.fillStyle = g;
+      c.fill();
+      c.lineWidth = 1;
+      c.strokeStyle = rgba(P.outline, 0.45);
+      c.stroke();
+      if (rnd() < 0.4) { c.beginPath(); c.ellipse(sx + sw * 0.7, sy + sd * 0.7, 2.4, 1.1, 0, 0, TAU); c.fillStyle = rgba(P.leaf, 0.7); c.fill(); }
+    }
+  },
+};
+
+/** Types drawn flat on the ground, under everything that stands. */
+export const FLAT = new Set(Object.keys(ART).filter((k) => ART[k].flat));
+
 /* ============================================================ composite == */
 
 /** How tall each building stands at its top level, for labels on raids. */
 export const HEIGHTS = {
   townhall: 120, goldmine: 50, vault: 46, archer: 84, cannon: 42, magetower: 110, wall: 22, trap: 4, site: 26, barracks: 64,
-  guardpost: 74, watchtower: 118, crossbow: 65, bombtrap: 8, tarpit: 6,
+  guardpost: 74, watchtower: 118, crossbow: 65, bombtrap: 8, tarpit: 6, path: 2,
 };
 
 export function heightOf(type, level) {
@@ -1210,6 +1253,12 @@ export function drawBuilding(c, b, def, P, o) {
     if (o.walls.has(`${b.x + 1},${b.y}`)) joins |= 1;
     if (o.walls.has(`${b.x},${b.y + 1}`)) joins |= 2;
   }
+  if (b.type === 'path' && o.paths) {
+    if (o.paths.has(`${b.x + 1},${b.y}`)) joins |= 1;
+    if (o.paths.has(`${b.x},${b.y + 1}`)) joins |= 2;
+    if (o.paths.has(`${b.x - 1},${b.y}`)) joins |= 4;
+    if (o.paths.has(`${b.x},${b.y - 1}`)) joins |= 8;
+  }
 
   c.save();
   if (o.ghost) c.globalAlpha = 0.85;
@@ -1219,7 +1268,7 @@ export function drawBuilding(c, b, def, P, o) {
   const art = ART[b.type];
   if (level > 0 && art?.live) art.live(c, local, P, level, o);
   if (level > 0 && art?.front) drawSprite(c, buildingSprite(b, def, P, level, bucket, joins, 'front'), 0, 0);
-  if (o.building && level > 0 && b.type !== 'wall') scaffold(c, local, P, heightOf(b.type, level) * 0.55);
+  if (o.building && level > 0 && b.type !== 'wall' && !art?.flat) scaffold(c, local, P, heightOf(b.type, level) * 0.55);
   if (o.building && level === 0) scaffold(c, local, P, 24);
   c.restore();
 }

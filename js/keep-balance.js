@@ -572,6 +572,8 @@ export const BALANCE = {
       size: 20, kidSize: 14,             // drawn height
       speed: 24, fleeSpeed: 2.1, sleepySpeed: 0.6,   // px a second; multipliers
     },
+    /** Stone paths: a step costs `onPath` instead of `step` when planning a walk, and is walked `speed` times as fast. */
+    paths: { step: 10, onPath: 5, speed: 1.35 },
     /** Who does what, in the order villagers are handed out. */
     roles: ['smith', 'farmer', 'miner', 'builder', 'villager', 'kid', 'kid', 'villager', 'miner', 'villager', 'builder', 'villager', 'villager', 'miner', 'villager'],
     /** The keep's real guards walk about too, by their posts: up to this many (fewer on Low). */

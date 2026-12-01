@@ -25,20 +25,21 @@
  * buildings, and taps add or remove them.
  */
 
-import { TILE, TILT, readKeepPalette } from './keep-art.js?v=62';
+import { TILE, TILT, readKeepPalette } from './keep-art.js?v=63';
 import {
-  drawBuilding, drawBuildingOverlay, drawRubble, footprint, heightOf, lightsOf, smokeOf,
-} from './keep-art-buildings.js?v=62';
+  drawBuilding, drawBuildingOverlay, drawRubble, footprint, heightOf, lightsOf, smokeOf, FLAT,
+} from './keep-art-buildings.js?v=63';
 import {
   WORLD_PX, drawGround, drawWater, treesInView, drawTree, villagers, drawCritters, drawSmoke, drawFireflies,
   drawFog, daylight, drawDaylight, drawGlows, drawHaze, obstacleItem, drawLandEdge,
-} from './keep-world.js?v=62';
-import { beginFrame, bucketFor, clearSprites, canvasScale, fitScale, graphics, rgba, rrect } from './keep-paint.js?v=62';
-import { villageClock } from './keep-life.js?v=62';
-import { rangeOf, drawRange } from './keep-ranges.js?v=62';
+} from './keep-world.js?v=63';
+import { beginFrame, bucketFor, clearSprites, canvasScale, fitScale, graphics, rgba, rrect } from './keep-paint.js?v=63';
+import { villageClock } from './keep-life.js?v=63';
+import { rangeOf, drawRange } from './keep-ranges.js?v=63';
+import { BALANCE } from './keep-balance.js?v=63';
 import {
   GRID, HIDDEN_FROM_SCOUTS, levelNow, isBuilding, buildProgress, secondsLeft, formatDuration, mineStock,
-} from './keep-data.js?v=62';
+} from './keep-data.js?v=63';
 
 const PLOT_W = GRID * TILE;
 const PLOT_D = GRID * TILE * TILT;
@@ -74,6 +75,7 @@ export function createBaseScene(canvas, hooks = {}) {
   let edit = null;
   let selection = new Set();
   let selectMode = false;
+  let moveMode = false;      // the build bar's Move: a tap or a drag on any building lifts it
   let rangesAll = false;
   let box = null;            // a selection box being drawn, in screen pixels
   const cam = { s: 1, ox: 0, oy: 0, min: 0.5, max: 3, fitted: false, vx: 0, vy: 0, glide: null };
@@ -242,7 +244,9 @@ export function createBaseScene(canvas, hooks = {}) {
       cam.fitted = true;
       return;
     }
-    const whole = Math.min(css.w / (PLOT_W + 40), (css.h - 30) / (PLOT_D + 130));
+    // The open middle of the plot fills the view (the land round it is a pan away).
+    const open = BALANCE.land.open;
+    const whole = Math.min(css.w / (open * TILE + 40), (css.h - 30) / (open * TILE * TILT + 130));
     const phone = css.w < 600;
     const s = phone ? Math.min(whole * 1.8, css.w / (11 * TILE)) : whole;
     // The furthest out: the world still fills the screen.
@@ -369,17 +373,26 @@ export function createBaseScene(canvas, hooks = {}) {
     const light = battle ? { tint: null, lights: 0 } : daylight(new Date(), hourOverride ?? hourNow);
     const dark = P.grass[1] < 150;
 
-    drawGround(c, P, v, bucket, { grid: Boolean(edit) || selectMode });
+    const building = Boolean(edit) || selectMode || moveMode || Boolean(hooks.showLandEdge?.());
+    drawGround(c, P, v, bucket, { grid: building && !battle });
     drawWater(c, P, v, tt, bucket);
     life?.drawGround(c, P, tt, v);
     hooks.groundDraw?.(c, { t, cam, view: v, P });
-    if (!battle && data.landEdge && (edit || selectMode || hooks.showLandEdge?.())) drawLandEdge(c, P, data.landEdge, 1 / cam.s);
-    if (!battle) drawMarks(c, v, t);
+    if (!battle && data.landEdge && building) drawLandEdge(c, P, data.landEdge, 1 / cam.s);
 
-    const walls = new Set(data.buildings
-      .filter((b) => b.type === 'wall' && !moved(b.id) && !(battle && battle.stateOf(b.id)?.destroyed))
-      .map((b) => `${b.x},${b.y}`));
-    if (edit) for (const it of edit.items) if (it.type === 'wall') walls.add(`${it.x},${it.y}`);
+    const walls = new Set();
+    const paths = new Set();
+    for (const b of data.buildings) {
+      if (moved(b.id)) continue;
+      if (b.type === 'wall' && !(battle && battle.stateOf(b.id)?.destroyed)) walls.add(`${b.x},${b.y}`);
+      else if (b.type === 'path') paths.add(`${b.x},${b.y}`);
+    }
+    if (edit) {
+      for (const it of edit.items) {
+        if (it.type === 'wall') walls.add(`${it.x},${it.y}`);
+        else if (it.type === 'path') paths.add(`${it.x},${it.y}`);
+      }
+    }
     const options = (b) => {
       const level = levelNow(b, now);
       let building = null;
@@ -395,10 +408,23 @@ export function createBaseScene(canvas, hooks = {}) {
       }
       return {
         // a tapped mine's wheel runs ahead for a moment (life.spin); flags go red in an alarm
-        t: tt + (life?.spin(b.id) ?? 0), level, building, stock, walls, flag: life?.flag() ?? data.flag,
+        t: tt + (life?.spin(b.id) ?? 0), level, building, stock, walls, paths, flag: life?.flag() ?? data.flag,
         scale: cam.s, dpr: css.dpr, selected: b.id === selectedId,
       };
     };
+
+    // Paths lie flat on the ground, under the ranges and everything that stands.
+    if (!battle) {
+      for (const b of data.buildings) {
+        if (!FLAT.has(b.type) || moved(b.id)) continue;
+        const d = def(b.type);
+        if (!d) continue;
+        const f = footprint(b, d);
+        if (f.x > v.right + 4 || f.x + f.w < v.left - 4 || f.y > v.bottom + 4 || f.y + f.d < v.top - 4) continue;
+        drawBuilding(c, b, d, P, options(b));
+      }
+      drawMarks(c, v, t);
+    }
 
     // Everything that stands up is drawn back to front: buildings, trees, villagers.
     const items = [];
@@ -406,7 +432,7 @@ export function createBaseScene(canvas, hooks = {}) {
     const smokePoints = [];
     for (const b of data.buildings) {
       const d = def(b.type);
-      if (!d || !visible(b) || moved(b.id)) continue;
+      if (!d || !visible(b) || moved(b.id) || FLAT.has(b.type)) continue;
       const f = footprint(b, d);
       if (f.x > v.right + 40 || f.x + f.w < v.left - 40 || f.y - 170 > v.bottom || f.y + f.d < v.top - 20) continue;
       if (battle) {
@@ -467,7 +493,7 @@ export function createBaseScene(canvas, hooks = {}) {
         const real = it.id ? data.buildings.find((b) => b.id === it.id) : null;
         const g = { ...(real ?? {}), type: it.type, x: it.x, y: it.y };
         const o = real ? options(real) : { t: tt, level: 1, walls, scale: cam.s, dpr: css.dpr };
-        drawBuilding(c, g, def(it.type), P, { ...o, walls, selected: false, ghost: { valid: it.valid }, lift: 6 });
+        drawBuilding(c, g, def(it.type), P, { ...o, walls, paths, selected: false, ghost: { valid: it.valid }, lift: FLAT.has(it.type) ? 0 : 6 });
       }
     }
 
@@ -809,7 +835,7 @@ export function createBaseScene(canvas, hooks = {}) {
       else { box = { x0: p.x, y0: p.y, x1: p.x, y1: p.y }; gesture = { kind: 'box', start, last: p, moved: false }; }
       return;
     }
-    if (own() && target && target.id === selectedId) {
+    if (own() && target && (target.id === selectedId || moveMode)) {
       gesture = { kind: 'pending-move', start, target, moved: false };
       return;
     }
@@ -945,6 +971,8 @@ export function createBaseScene(canvas, hooks = {}) {
     if (g.kind === 'toggle' || (g.kind === 'pending-group' && !g.fromPress)) { hooks.onSelectToggle?.(g.target); return; }
     if (g.kind === 'pending-group') return;
     if (selectMode) return;
+    // Move mode: a tap lifts the building, ready to drag.
+    if (moveMode && g.kind === 'pending-move') { beginMove([g.target.id]); return; }
     const mine = data.mode === 'own' ? bubbleAt(w) : null;
     if (mine) { hooks.onCollect?.(mine, { x: e.clientX, y: e.clientY }); return; }
     if (data.mode !== 'attack' && life?.tap(w.x, w.y)) return;
@@ -1075,6 +1103,8 @@ export function createBaseScene(canvas, hooks = {}) {
     get selection() { return selection; },
     /** Select mode: a drag draws a box, a tap adds or removes. */
     setSelectMode(on) { selectMode = Boolean(on); if (!on) box = null; lastInput = performance.now(); },
+    /** Move mode: any building lifts off with a tap or a drag. */
+    setMoveMode(on) { moveMode = Boolean(on); lastInput = performance.now(); },
     /** Every defence's range at once. */
     setRanges(on) { rangesAll = Boolean(on); lastInput = performance.now(); },
 

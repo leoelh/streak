@@ -13,7 +13,7 @@
  * imports nothing.
  */
 
-import { troopAt, BALANCE } from './keep-balance.js?v=62';
+import { troopAt, BALANCE } from './keep-balance.js?v=63';
 
 export const GAME_NAME = 'Kindlekeep';
 /** The plot, tiles across and down (BALANCE.land.grid). */
@@ -161,6 +161,7 @@ export const BUILDING_INFO = {
   cannon: { blurb: 'Hits hard, close and on the ground only.', icon: '💣' },
   magetower: { blurb: 'Splash damage: one spell hits a whole group, flyers included.', icon: '🔮' },
   wall: { blurb: 'Slows raiders down while your towers work. Walls next to each other join up.', icon: '🧱' },
+  path: { blurb: 'A stone path. Villagers go out of their way to walk on paths, and walk quicker on them. Draw a line of them between the places they go.', icon: '🪨' },
   trap: { blurb: 'Hidden spikes that hurt every troop on foot nearby. Raiders and scouts can’t see them until one goes off.', icon: '⚠️' },
 };
 
@@ -173,8 +174,11 @@ export const BUILD_CATEGORIES = [
   { key: 'resources', label: 'Resources', icon: '⛏️', types: ['goldmine', 'vault'] },
   { key: 'village', label: 'Village', icon: '🏡', types: [] },
   { key: 'army', label: 'Army', icon: '⚔️', types: ['guardpost'] },
-  { key: 'decor', label: 'Decor', icon: '🌷', types: [] },
+  { key: 'decor', label: 'Decor', icon: '🌷', types: ['path'] },
 ];
+
+/** Placed in a line: drag from one to draw more along the finger. */
+export const PAINTABLE = new Set(['wall', 'path']);
 
 /** Which build tab a type sits under. */
 export function categoryOf(type) {

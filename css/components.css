@@ -9165,6 +9165,13 @@ button.keep-chip:active { transform: scale(0.94); }
 /* An obstacle's popover: its emoji where a building's icon would be. */
 .keep-pop__emoji { display: grid; place-items: center; width: 44px; height: 44px; font-size: 30px; line-height: 1; }
 
+/* On a phone the build tabs show their word only on the open one; the others are icons (named for screen readers). */
+@media (max-width: 420px) {
+  .keep-build__cat:not([aria-selected='true']) span:last-child { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .keep-build__cat:not([aria-selected='true']) { padding: 0 9px; }
+  .keep-build__cat:not([aria-selected='true']) .keep-build__cat-icon { font-size: 18px; }
+}
+
 /* ==========================================================================
    Form fields on touch screens — keep this last in the file
    iPhone Safari zooms the whole page in on any field under 16px and leaves it

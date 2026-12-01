@@ -30,12 +30,12 @@
  * always happen. Reduced motion holds everything still.
  */
 
-import { TILE, TILT, drawCharacter } from './keep-art.js?v=62';
-import { footprint, heightOf } from './keep-art-buildings.js?v=62';
-import { rgba, mix, circle, ellipse, line, blob, rrect, paint, hash2, TAU } from './keep-paint.js?v=62';
-import { BALANCE } from './keep-balance.js?v=62';
-import { VILLAGER_LINES } from './keep-data.js?v=62';
-import { keepSound } from './keep-sound.js?v=62';
+import { TILE, TILT, drawCharacter } from './keep-art.js?v=63';
+import { footprint, heightOf } from './keep-art-buildings.js?v=63';
+import { rgba, mix, circle, ellipse, line, blob, rrect, paint, hash2, TAU } from './keep-paint.js?v=63';
+import { BALANCE } from './keep-balance.js?v=63';
+import { VILLAGER_LINES } from './keep-data.js?v=63';
+import { keepSound } from './keep-sound.js?v=63';
 
 const V = BALANCE.village;
 const D = TILE * TILT;
@@ -61,8 +61,15 @@ const prev = new Int16Array(CELLS);
 const seen = new Uint16Array(CELLS);
 const goal = new Uint16Array(CELLS);
 const queue = new Int16Array(CELLS);
+const dist = new Int32Array(CELLS);
+// A binary heap of (cost, tile) for the walking search; stale entries are skipped.
+const HEAP = CELLS * 8;
+const heapCost = new Int32Array(HEAP);
+const heapTile = new Int16Array(HEAP);
 let stamp = 1;
 let goalStamp = 1;
+const STEP = V.paths.step;
+const STEP_PATH = V.paths.onPath;
 
 /* ------------------------------------------------------------ the clock -- */
 
@@ -371,6 +378,7 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
   let mode = startMode;
   const raid = mode === 'raid';
   const blocked = new Uint8Array(CELLS);   // 1 building, 2 wall, 3 a prop
+  const onPath = new Uint8Array(CELLS);    // 1 where a stone path runs: cheaper to plan along, quicker to walk
   let buildings = [];
   let townHall = null;
   let mines = [];
@@ -480,17 +488,50 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
     }
   }
 
-  /** Breadth-first search from the villager's tile to any goal tile; fills its path. */
+  /**
+   * The cheapest walk from the villager's tile to any goal tile (Dijkstra on
+   * the grid, 8 directions): a step costs STEP on grass and STEP_PATH on a
+   * stone path, ×1.4 diagonally, so villagers go out of their way to use
+   * the paths. Fills its path.
+   */
   function route(v) {
     const sx = Math.max(-M, Math.min(PLOT + M - 1, Math.floor(v.x / TILE)));
     const sy = Math.max(-M, Math.min(PLOT + M - 1, Math.floor(v.y / D)));
     const start = idx(sx, sy);
     stamp += 1;
-    let head = 0; let tail = 0;
-    queue[tail++] = start; seen[start] = stamp; prev[start] = -1;
+    let hn = 0;
+    const push = (cost, tile) => {
+      if (hn >= HEAP) return;
+      let k = hn++;
+      while (k > 0) {
+        const up = (k - 1) >> 1;
+        if (heapCost[up] <= cost) break;
+        heapCost[k] = heapCost[up]; heapTile[k] = heapTile[up]; k = up;
+      }
+      heapCost[k] = cost; heapTile[k] = tile;
+    };
+    const pop = () => {
+      const tile = heapTile[0];
+      hn -= 1;
+      const cost = heapCost[hn]; const t = heapTile[hn];
+      let k = 0;
+      for (;;) {
+        let c = 2 * k + 1;
+        if (c >= hn) break;
+        if (c + 1 < hn && heapCost[c + 1] < heapCost[c]) c += 1;
+        if (heapCost[c] >= cost) break;
+        heapCost[k] = heapCost[c]; heapTile[k] = heapTile[c]; k = c;
+      }
+      heapCost[k] = cost; heapTile[k] = t;
+      return tile;
+    };
+    seen[start] = stamp; prev[start] = -1; dist[start] = 0;
+    push(0, start);
     let found = -1;
-    while (head < tail) {
-      const i = queue[head++];
+    while (hn > 0) {
+      const d0 = heapCost[0];
+      const i = pop();
+      if (d0 > dist[i]) continue;                 // a stale entry
       if (goal[i] === goalStamp) { found = i; break; }
       const x = txOf(i); const y = tyOf(i);
       for (let dx = -1; dx <= 1; dx += 1) for (let dy = -1; dy <= 1; dy += 1) {
@@ -498,10 +539,14 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
         const nx = x + dx; const ny = y + dy;
         if (!inGrid(nx, ny)) continue;
         const j = idx(nx, ny);
-        if (seen[j] === stamp || blocked[j]) continue;
+        if (blocked[j]) continue;
         // no cutting a corner between two blocked tiles
         if (dx && dy && (blocked[idx(x + dx, y)] || blocked[idx(x, y + dy)])) continue;
-        seen[j] = stamp; prev[j] = i; queue[tail++] = j;
+        const step = onPath[j] ? STEP_PATH : STEP;
+        const nd = d0 + (dx && dy ? Math.round(step * 1.4) : step);
+        if (seen[j] === stamp && nd >= dist[j]) continue;
+        seen[j] = stamp; dist[j] = nd; prev[j] = i;
+        push(nd, j);
       }
     }
     v.pathLen = 0; v.pathAt = 0;
@@ -532,8 +577,13 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
 
   /** obstacles: [{ x, y, w, h }] still covering the land (they block walking like a building). */
   function setLayout(list, obstacles = []) {
+    // paths are walked on, not round
+    const paths = list.filter((b) => b.type === 'path');
+    list = list.filter((b) => b.type !== 'path');
     buildings = list;
     blocked.fill(0);
+    onPath.fill(0);
+    for (const b of paths) if (inGrid(b.x, b.y)) onPath[idx(b.x, b.y)] = 1;
     for (const b of list) for (let x = b.x; x < b.x + b.w; x += 1) for (let y = b.y; y < b.y + b.h; y += 1) mark(x, y, b.type === 'wall' ? 2 : 1);
     for (const o of obstacles) for (let x = o.x; x < o.x + o.w; x += 1) for (let y = o.y; y < o.y + o.h; y += 1) mark(x, y, 1);
     if (list.length) {
@@ -842,7 +892,10 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
       const ty = cy(tyOf(i)) + v.oy;
       const dx = tx - v.x; const dy = (ty - v.y) / TILT;
       const dist = Math.hypot(dx, dy);
-      const move = V.villagers.speed * v.speedK * dt;
+      const here = Math.floor(v.x / TILE);
+      const hy = Math.floor(v.y / D);
+      const paved = inGrid(here, hy) && onPath[idx(here, hy)];
+      const move = V.villagers.speed * v.speedK * (paved ? V.paths.speed : 1) * dt;
       if (Math.abs(dx) > 0.5) v.facing = dx > 0 ? 1 : -1;
       if (dist <= move) { v.x = tx; v.y = ty; v.pathAt += 1; if (v.pathAt >= v.pathLen) arrive(v); }
       else { v.x += (dx / dist) * move; v.y += ((dy / dist) * move) * TILT; }
@@ -1257,6 +1310,15 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
     flag: () => (alarm && cur.P ? rgba(cur.P.btnRed) : null),
     /** 'own' or 'scout': the same village showing my keep or someone else's (no mood, statue or flame there). */
     setMode(m) { if (!raid) mode = m; },
+    /** For tests: the walk a villager would plan from one tile to another, and how much of it is on paths. */
+    plan(fx, fy, gx, gy) {
+      const v = { x: cx(fx), y: cy(fy), path: new Int16Array(PATH_MAX), pathLen: 0, pathAt: 0 };
+      beginGoals(); goalTile(idx(gx, gy));
+      if (!route(v)) return null;
+      let paved = 0;
+      for (let k = 0; k < v.pathLen; k += 1) paved += onPath[v.path[k]];
+      return { steps: v.pathLen, paved, tiles: Array.from(v.path.slice(0, v.pathLen), (i) => [txOf(i), tyOf(i)]) };
+    },
     /** For tests (?debug=1): who is out, where, and what they last said. */
     get villagers() {
       return pool.filter((v) => v.active && !v.hidden).map((v) => ({ role: v.role, x: Math.round(v.x), y: Math.round(v.y), doing: v.doing, bubble: now < v.bubbleUntil ? v.bubble : '' }));
