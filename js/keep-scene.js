@@ -632,7 +632,7 @@ export function createBaseScene(canvas, hooks = {}) {
     keep.update({
       t: tt, now, data, selectedId, selection, edit, rangesAll, moved,
       building: Boolean(edit) || selectMode || moveMode || Boolean(hooks.showLandEdge?.()),
-      visible, life, view: stage.view, night: stage.night,
+      visible, life, view: stage.view, night: stage.night, shield: Boolean(hooks.shielded?.()),
     });
     stage.render(tt);
 
@@ -655,7 +655,7 @@ export function createBaseScene(canvas, hooks = {}) {
     c.setTransform(css.dpr, 0, 0, css.dpr, 0, 0);
     if (box) drawBox(c, P);
     c.restore();
-    hooks.afterDraw?.(c, { t, cam, view: v, P });
+    hooks.afterDraw?.(c, { t, cam, view: v, P, three: true });
   }
 
   /** What a building's overlay (timer, coin bubble) needs. */

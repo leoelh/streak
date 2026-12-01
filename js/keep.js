@@ -3439,6 +3439,12 @@ function pushScene() {
 }
 
 /** The outer edge of the rings this town hall may clear (tiles), for the dashed line while building. */
+/** Is the keep on screen (yours, or the one being scouted) under a shield right now? */
+function shielded() {
+  const until = state.scouting ? (state.scouting.revenge ? null : state.scouting.wallet?.shield_until) : state.wallet.shield_until;
+  return Boolean(shieldLeft(until));
+}
+
 function landEdge() {
   if (state.land.missing) return null;
   const L = BALANCE.land;
@@ -3791,10 +3797,11 @@ export async function initKeepPage() {
     editInset: () => (refs.tool.hidden ? 0 : refs.tool.offsetHeight + 20),
     topInset: () => refs.keep.querySelector('.keep-hud')?.offsetHeight ?? 0,
     // A shield is a glass dome over the keep: yours, or the one you're scouting.
-    afterDraw(c, { t }) {
-      const until = state.scouting ? (state.scouting.revenge ? null : state.scouting.wallet?.shield_until) : state.wallet.shield_until;
-      if (shieldLeft(until)) drawShieldDome(c, P, t, { still: reducedMotion(), low: graphics() === 'low' });
+    // (in 3D the dome is a glass hemisphere in the scene: keep-world3d.js)
+    afterDraw(c, { t, three }) {
+      if (!three && shielded()) drawShieldDome(c, P, t, { still: reducedMotion(), low: graphics() === 'low' });
     },
+    shielded: () => shielded(),
   });
   pushScene();
   renderHud();

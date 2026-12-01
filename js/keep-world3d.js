@@ -544,6 +544,21 @@ export async function createKeep3d(stage, P, { life = null } = {}) {
   const valley = buildValley(THREE, kit, root, P, { high: stage.high });
   const obstacles = createObstacles(THREE, kit, root, valley);
   const marks = createMarks(THREE, root);
+  // a shield: a glass dome over the keep, and a glowing ring where it meets the ground
+  const shieldCol = new THREE.Color().setRGB(P.shield[0] / 255, P.shield[1] / 255, P.shield[2] / 255, THREE.SRGBColorSpace);
+  const dome = new THREE.Group();
+  const glass = new THREE.MeshBasicMaterial({ color: shieldCol, transparent: true, opacity: 0.1, depthWrite: false, side: THREE.DoubleSide });
+  const shell = new THREE.Mesh(new THREE.SphereGeometry(1, 40, 16, 0, Math.PI * 2, 0, Math.PI / 2), glass);
+  shell.scale.set(19, 11, 19);
+  shell.renderOrder = 8;
+  const rimMat = new THREE.MeshBasicMaterial({ color: shieldCol, transparent: true, opacity: 0.55, depthWrite: false });
+  const rim = new THREE.Mesh(new THREE.RingGeometry(18.6, 19, 96).rotateX(-Math.PI / 2), rimMat);
+  rim.position.y = 0.06;
+  rim.renderOrder = 8;
+  dome.add(shell, rim);
+  dome.position.set(16, 0, 16);
+  dome.visible = false;
+  root.add(dome);
   const { createBuildings } = await import('./keep-buildings3d.js?v=75');
   const buildings = createBuildings(THREE, kit, root, valley, P);
   const { createVillage3d } = await import('./keep-village3d.js?v=75');
@@ -553,6 +568,8 @@ export async function createKeep3d(stage, P, { life = null } = {}) {
     update(f) {
       obstacles.update(f.data.obstacles, f.data.mode);
       marks.update(f);
+      dome.visible = Boolean(f.shield) && f.data.mode !== 'attack';
+      if (dome.visible) { const k = 0.5 + 0.5 * Math.sin(f.t * 1.7); glass.opacity = 0.08 + k * 0.04; rimMat.opacity = 0.4 + k * 0.25; }
       buildings.update(f);
       village.update(f);
     },
