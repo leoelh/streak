@@ -6413,6 +6413,13 @@ button.game-chip:active { transform: scale(0.92); }
 .keep-canvas:focus-visible { outline: 3px solid var(--focus); outline-offset: -3px; border-radius: 0; }
 /* The 3D keep's WebGL canvas, under the 2D one (which takes the touches and draws the overlays). */
 .keep-gl { pointer-events: none; cursor: default; }
+/* While the 3D keep loads: a quiet screen with a bar, instead of the painted keep showing then switching. */
+.keep-loading { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: var(--space-3, 12px); background: var(--keep-hud); color: var(--keep-hud-text); pointer-events: none; transition: opacity 0.35s ease; }
+.keep-loading.is-done { opacity: 0; }
+.keep-loading__text { margin: 0; font-family: var(--font-game); font-size: 1.15rem; letter-spacing: 0.01em; }
+.keep-loading__bar { width: min(60vw, 240px); height: 8px; border-radius: 999px; background: color-mix(in srgb, var(--keep-hud-text) 18%, transparent); overflow: hidden; }
+.keep-loading__bar span { display: block; width: 10%; height: 100%; border-radius: inherit; background: var(--keep-btn-gold); transition: width 0.25s ease; }
+@media (prefers-reduced-motion: reduce) { .keep-loading, .keep-loading__bar span { transition: none; } }
 .keep-empty { position: absolute; inset: 0; display: grid; place-items: center; padding: var(--space-5); background: var(--bg); }
 .keep.is-empty .keep-hud__res { display: none; }
 

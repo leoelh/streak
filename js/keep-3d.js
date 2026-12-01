@@ -23,7 +23,7 @@
  * geometry, material, texture and the GL context when the page goes.
  */
 
-import { TILE, TILT } from './keep-art.js?v=75';
+import { TILE, TILT } from './keep-art.js?v=76';
 
 export const THREE_VERSION = '0.170.0';
 const CDN = `https://cdn.jsdelivr.net/npm/three@${THREE_VERSION}`;
@@ -43,21 +43,43 @@ export function loadThree() {
       import(`${CDN}/examples/jsm/loaders/GLTFLoader.js/+esm`),
       import(`${CDN}/examples/jsm/utils/SkeletonUtils.js/+esm`),
       import(`${CDN}/examples/jsm/utils/BufferGeometryUtils.js/+esm`),
-    ]).then(([THREE, G, SU, BGU]) => ({ THREE, GLTFLoader: G.GLTFLoader, SkeletonUtils: SU, BufferGeometryUtils: BGU }))
+    ]).then(([THREE, G, SU, BGU]) => { threeLoaded = true; return { THREE, GLTFLoader: G.GLTFLoader, SkeletonUtils: SU, BufferGeometryUtils: BGU }; })
       .catch((error) => { libPromise = null; throw error; });
   }
   return libPromise;
 }
 
-/** A glTF/GLB file from the game's assets, loaded once and shared. */
+/**
+ * A glTF/GLB file from the game's assets, loaded once and shared. Its bytes
+ * are fetched straight away, alongside Three.js (not after it), and parsed
+ * once both are in.
+ */
 const gltfCache = new Map();
-export async function loadModel(file) {
+const progress = { done: 0, total: 0 };
+export function loadModel(file) {
   if (!gltfCache.has(file)) {
-    gltfCache.set(file, loadThree().then(({ GLTFLoader }) => new Promise((resolve, reject) => {
-      new GLTFLoader().load(`${ASSETS}${file}?v=${ASSET_VERSION}`, resolve, undefined, reject);
-    })).catch((error) => { gltfCache.delete(file); throw error; }));
+    progress.total += 1;
+    const bytes = fetch(`${ASSETS}${file}?v=${ASSET_VERSION}`).then((r) => {
+      if (!r.ok) throw new Error(`${file}: ${r.status}`);
+      return r.arrayBuffer();
+    });
+    gltfCache.set(file, Promise.all([loadThree(), bytes]).then(([{ GLTFLoader }, buffer]) => new Promise((resolve, reject) => {
+      new GLTFLoader().parse(buffer, ASSETS, resolve, reject);
+    })).then((gltf) => { progress.done += 1; return gltf; }).catch((error) => { gltfCache.delete(file); progress.total -= 1; throw error; }));
   }
   return gltfCache.get(file);
+}
+
+/** How much of the 3D keep has arrived: files done of files asked for (Three.js counts as one). */
+export function loadProgress() {
+  return { done: progress.done + (threeLoaded ? 1 : 0), total: progress.total + 1 };
+}
+let threeLoaded = false;
+
+/** The files the 3D keep needs, asked for as early as possible (the page calls this before its data). */
+export function prefetch3d() {
+  loadThree().catch(() => {});
+  for (const f of ['kit.glb', 'anims.glb', 'Knight.glb', 'Barbarian.glb', 'Mage.glb', 'Ranger.glb', 'Rogue.glb', 'Rogue_Hooded.glb']) loadModel(f).catch(() => {});
 }
 
 /** Ground (2D world pixels) to 3D units. */

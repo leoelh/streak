@@ -25,21 +25,21 @@
  * buildings, and taps add or remove them.
  */
 
-import { TILE, TILT, readKeepPalette } from './keep-art.js?v=75';
+import { TILE, TILT, readKeepPalette } from './keep-art.js?v=76';
 import {
   drawBuilding, drawBuildingOverlay, drawRubble, footprint, heightOf, lightsOf, smokeOf, FLAT,
-} from './keep-art-buildings.js?v=75';
+} from './keep-art-buildings.js?v=76';
 import {
   WORLD_PX, drawGround, drawWater, treesInView, drawTree, villagers, drawCritters, drawSmoke, drawFireflies,
   drawFog, daylight, drawDaylight, drawGlows, drawHaze, obstacleItem, drawLandEdge,
-} from './keep-world.js?v=75';
-import { beginFrame, bucketFor, clearSprites, canvasScale, fitScale, graphics, rgba, rrect } from './keep-paint.js?v=75';
-import { villageClock } from './keep-life.js?v=75';
-import { rangeOf, drawRange } from './keep-ranges.js?v=75';
-import { BALANCE } from './keep-balance.js?v=75';
+} from './keep-world.js?v=76';
+import { beginFrame, bucketFor, clearSprites, canvasScale, fitScale, graphics, rgba, rrect } from './keep-paint.js?v=76';
+import { villageClock } from './keep-life.js?v=76';
+import { rangeOf, drawRange } from './keep-ranges.js?v=76';
+import { BALANCE } from './keep-balance.js?v=76';
 import {
   GRID, HIDDEN_FROM_SCOUTS, levelNow, isBuilding, buildProgress, secondsLeft, formatDuration, mineStock,
-} from './keep-data.js?v=75';
+} from './keep-data.js?v=76';
 
 const PLOT_W = GRID * TILE;
 const PLOT_D = GRID * TILE * TILT;
@@ -107,6 +107,38 @@ export function createBaseScene(canvas, hooks = {}) {
   let glCanvas = hooks.three ? newGlCanvas() : null;
   let three = null;          // { stage, keep } once loaded
   let threeLoading = null;
+  // While the 3D keep loads, a loading screen, not the painted keep (which
+  // would show for a moment then switch). The painted keep is drawn only if
+  // 3D fails, or takes longer than WAIT_3D.
+  const WAIT_3D = 25000;
+  let waiting3d = Boolean(glCanvas);
+  const loader = glCanvas ? (() => {
+    const box = document.createElement('div');
+    box.className = 'keep-loading';
+    box.setAttribute('role', 'status');
+    box.innerHTML = '<p class="keep-loading__text">Building your keep…</p><div class="keep-loading__bar"><span></span></div>';
+    canvas.parentNode.append(box);
+    return box;
+  })() : null;
+  let loaderTimer = 0;
+  function stopWaiting() {
+    waiting3d = false;
+    clearInterval(loaderTimer);
+    loader?.classList.add('is-done');
+    setTimeout(() => loader?.remove(), 400);
+  }
+  if (loader) {
+    const started = performance.now();
+    loaderTimer = setInterval(async () => {
+      if (three || !waiting3d) { stopWaiting(); return; }
+      if (performance.now() - started > WAIT_3D) { stopWaiting(); return; }
+      try {
+        const { loadProgress } = await import('./keep-3d.js?v=76');
+        const p = loadProgress();
+        loader.querySelector('span').style.width = `${Math.round(10 + 90 * (p.done / Math.max(1, p.total)))}%`;
+      } catch { /* not there yet */ }
+    }, 200);
+  }
   const scratch = [];        // the village's draw list, unused in 3D (it still steps the village)
   const still = () => document.documentElement.dataset.motion === 'system' && motionQuery.matches;
 
@@ -371,6 +403,12 @@ export function createBaseScene(canvas, hooks = {}) {
 
   function draw(t) {
     if (three) { draw3d(t); return; }
+    if (waiting3d) {
+      // the loading screen is up: draw nothing yet
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      return;
+    }
     const c = ctx;
     beginFrame(6);
     c.setTransform(1, 0, 0, 1, 0, 0);
@@ -573,9 +611,11 @@ export function createBaseScene(canvas, hooks = {}) {
 
   function startThree() {
     if (!glCanvas || three || threeLoading || suspended) return;
+    // a rebuild (back from a raid, High/Low): a blank moment, never the painted keep
+    waiting3d = true;
     threeLoading = (async () => {
-      const { loadThree, createStage } = await import('./keep-3d.js?v=75');
-      const { createKeep3d } = await import('./keep-world3d.js?v=75');
+      const { loadThree, createStage } = await import('./keep-3d.js?v=76');
+      const { createKeep3d } = await import('./keep-world3d.js?v=76');
       const lib = await loadThree();
       if (suspended || destroyed) return;
       const stage = createStage(glCanvas, lib, { quality: graphics() });
@@ -583,6 +623,7 @@ export function createBaseScene(canvas, hooks = {}) {
         const keep = await createKeep3d(stage, P, { life });
         if (suspended || destroyed) { keep.dispose(); stage.dispose(); return; }
         three = { stage, keep };
+        stopWaiting();
         // the painted keep's sprites aren't drawn any more: give their memory back
         clearSprites();
         if (new URLSearchParams(window.location.search).get('debug') === '1') window.__three = three;
@@ -594,6 +635,7 @@ export function createBaseScene(canvas, hooks = {}) {
     })().catch((error) => {
       // no 3D on this device (or the models didn't load): the painted keep carries on
       console.warn('Kindlekeep 3D unavailable', error);
+      stopWaiting();
     }).finally(() => { threeLoading = null; });
   }
 
@@ -1400,6 +1442,8 @@ export function createBaseScene(canvas, hooks = {}) {
       destroyed = true;
       stopThree();
       glCanvas?.remove();
+      clearInterval(loaderTimer);
+      loader?.remove();
       removeEventListener('kindlekeep:graphics', onGraphics);
       canvas.width = 0;
       canvas.height = 0;

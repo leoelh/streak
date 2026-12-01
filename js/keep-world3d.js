@@ -17,9 +17,9 @@
  * to tiles.
  */
 
-import { loadModel, toX, toZ, disposeTree } from './keep-3d.js?v=75';
-import { worldLayout } from './keep-world.js?v=75';
-import { TILE } from './keep-art.js?v=75';
+import { loadModel, toX, toZ, disposeTree } from './keep-3d.js?v=76';
+import { worldLayout } from './keep-world.js?v=76';
+import { TILE } from './keep-art.js?v=76';
 
 /** Seeded random numbers (the same valley on every phone). */
 function seeded(seed) {
@@ -559,22 +559,28 @@ export async function createKeep3d(stage, P, { life = null } = {}) {
   dome.position.set(16, 0, 16);
   dome.visible = false;
   root.add(dome);
-  const { createBuildings } = await import('./keep-buildings3d.js?v=75');
+  const { createBuildings } = await import('./keep-buildings3d.js?v=76');
   const buildings = createBuildings(THREE, kit, root, valley, P);
-  const { createVillage3d } = await import('./keep-village3d.js?v=75');
-  const village = await createVillage3d(stage, P);
+  // the people come in a moment later: the keep shows as soon as it's built
+  let village = null;
+  let gone = false;
+  import('./keep-village3d.js?v=76').then((m) => m.createVillage3d(stage, P)).then((v) => {
+    if (gone) v.dispose(); else village = v;
+  }).catch((error) => console.warn('Kindlekeep 3D: the village could not load', error));
   return {
-    kit, valley, root, life, village,
+    kit, valley, root, life,
+    get village() { return village; },
     update(f) {
       obstacles.update(f.data.obstacles, f.data.mode);
       marks.update(f);
       dome.visible = Boolean(f.shield) && f.data.mode !== 'attack';
       if (dome.visible) { const k = 0.5 + 0.5 * Math.sin(f.t * 1.7); glass.opacity = 0.08 + k * 0.04; rimMat.opacity = 0.4 + k * 0.25; }
       buildings.update(f);
-      village.update(f);
+      village?.update(f);
     },
     dispose() {
-      village.dispose();
+      gone = true;
+      village?.dispose();
       scene.remove(root);
       disposeTree(root);
     },
