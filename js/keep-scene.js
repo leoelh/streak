@@ -25,21 +25,21 @@
  * buildings, and taps add or remove them.
  */
 
-import { TILE, TILT, readKeepPalette } from './keep-art.js?v=66';
+import { TILE, TILT, readKeepPalette } from './keep-art.js?v=67';
 import {
   drawBuilding, drawBuildingOverlay, drawRubble, footprint, heightOf, lightsOf, smokeOf, FLAT,
-} from './keep-art-buildings.js?v=66';
+} from './keep-art-buildings.js?v=67';
 import {
   WORLD_PX, drawGround, drawWater, treesInView, drawTree, villagers, drawCritters, drawSmoke, drawFireflies,
   drawFog, daylight, drawDaylight, drawGlows, drawHaze, obstacleItem, drawLandEdge,
-} from './keep-world.js?v=66';
-import { beginFrame, bucketFor, clearSprites, canvasScale, fitScale, graphics, rgba, rrect } from './keep-paint.js?v=66';
-import { villageClock } from './keep-life.js?v=66';
-import { rangeOf, drawRange } from './keep-ranges.js?v=66';
-import { BALANCE } from './keep-balance.js?v=66';
+} from './keep-world.js?v=67';
+import { beginFrame, bucketFor, clearSprites, canvasScale, fitScale, graphics, rgba, rrect } from './keep-paint.js?v=67';
+import { villageClock } from './keep-life.js?v=67';
+import { rangeOf, drawRange } from './keep-ranges.js?v=67';
+import { BALANCE } from './keep-balance.js?v=67';
 import {
   GRID, HIDDEN_FROM_SCOUTS, levelNow, isBuilding, buildProgress, secondsLeft, formatDuration, mineStock,
-} from './keep-data.js?v=66';
+} from './keep-data.js?v=67';
 
 const PLOT_W = GRID * TILE;
 const PLOT_D = GRID * TILE * TILT;
@@ -460,6 +460,10 @@ export function createBaseScene(canvas, hooks = {}) {
       }
       const o = options(b);
       const sq = life?.squash(b.id);
+      if (o.building && !calm) {
+        // dust drifting up from a building site, in front of it
+        items.push({ y: f.y + f.d + 0.5, draw: () => siteDust(c, f, tt, b.x * 7 + b.y) });
+      }
       items.push({
         y: f.y + f.d,
         draw: sq
@@ -595,11 +599,72 @@ export function createBaseScene(canvas, hooks = {}) {
     }
   }
 
-  /** Dust, leaves and a glint where an obstacle was cleared. */
+  /** Soft dust rising round a building site's foot: three puffs on a loop, nothing kept between frames. */
+  function siteDust(c, f, t, seed) {
+    for (let k = 0; k < 3; k += 1) {
+      const a = (t * 0.45 + k / 3 + (seed % 7) * 0.13) % 1;
+      const x = f.x + f.w * (0.2 + ((k * 0.37 + seed * 0.11) % 0.6));
+      const y = f.y + f.d - 4 - a * 26;
+      c.beginPath(); c.ellipse(x + Math.sin(a * 6 + k) * 4, y, 6 + a * 9, 4 + a * 6, 0, 0, Math.PI * 2);
+      c.fillStyle = rgba(P.dirtLight, 0.42 * (1 - a));
+      c.fill();
+    }
+  }
+
+  /** A finished build: dust at its foot, sparkles, confetti, and "Level N!" rising over it. */
+  function drawParty(c, p, k) {
+    const fade = 1 - k;
+    if (k < 0.45) {
+      for (let j = 0; j < 8; j += 1) {
+        const a = (j / 8) * Math.PI * 2;
+        c.beginPath(); c.ellipse(p.x + Math.cos(a) * (12 + k * 60), p.foot + Math.sin(a) * (4 + k * 18), 8 + k * 14, 5 + k * 8, 0, 0, Math.PI * 2);
+        c.fillStyle = rgba(P.dirtLight, 0.5 * (1 - k / 0.45)); c.fill();
+      }
+    }
+    const colours = [P.btnGold, P.btnRed, P.btnBlue, P.leafLight, P.flower2, P.magic];
+    for (let j = 0; j < 18; j += 1) {
+      const a = (j / 18) * Math.PI * 2 + p.seed;
+      const sp = 40 + (j % 5) * 12;
+      const x = p.x + Math.cos(a) * sp * k;
+      const y = p.top + Math.sin(a) * sp * k * 0.6 + k * k * 90 - Math.sin(k * Math.PI) * 30;
+      c.save(); c.translate(x, y); c.rotate(k * 12 + j);
+      c.fillStyle = rgba(colours[j % colours.length], fade);
+      c.fillRect(-2.6, -1.4, 5.2, 2.8);
+      c.restore();
+    }
+    for (let j = 0; j < 5; j += 1) {
+      const a = p.seed * 3 + j * 1.3;
+      const r = 3 + Math.sin(k * 12 + j) * 1.5;
+      const x = p.x + Math.cos(a) * 26;
+      const y = p.top + 10 + Math.sin(a) * 18;
+      c.beginPath();
+      c.moveTo(x, y - r * 2); c.lineTo(x + r * 0.5, y - r * 0.5); c.lineTo(x + r * 2, y); c.lineTo(x + r * 0.5, y + r * 0.5);
+      c.lineTo(x, y + r * 2); c.lineTo(x - r * 0.5, y + r * 0.5); c.lineTo(x - r * 2, y); c.lineTo(x - r * 0.5, y - r * 0.5); c.closePath();
+      c.fillStyle = rgba(P.white, fade * 0.9); c.fill();
+    }
+    const size = 19 / Math.max(0.7, cam.s);
+    const ty = p.top - 8 - k * 30;
+    c.font = `${size}px ${P.game}`;
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.lineWidth = size * 0.28;
+    c.strokeStyle = rgba(P.outline, fade);
+    c.strokeText(p.label, p.x, ty);
+    c.fillStyle = rgba(P.btnGold, fade);
+    c.fillText(p.label, p.x, ty);
+  }
+
+  /** Dust, leaves and a glint where an obstacle was cleared; a party where a build finished. */
   function drawPuffs(c) {
     const now = performance.now();
     for (let i = puffs.length - 1; i >= 0; i -= 1) {
       const p = puffs[i];
+      if (p.party) {
+        const kk = (now - p.t0) / 1800;
+        if (kk >= 1) { puffs.splice(i, 1); continue; }
+        drawParty(c, p, kk);
+        continue;
+      }
       const k = (now - p.t0) / 900;
       if (k >= 1) { puffs.splice(i, 1); continue; }
       const fade = 1 - k;
@@ -1140,6 +1205,18 @@ export function createBaseScene(canvas, hooks = {}) {
     puff(o) {
       if (puffs.length > 6) puffs.shift();
       puffs.push({ x: (o.x + OB / 2) * TILE, y: (o.y + OB * 0.7) * TILE * TILT, t0: performance.now(), seed: (o.x * 7 + o.y) % 6, rock: /rock|boulder/.test(o.kind) });
+      lastInput = performance.now();
+    },
+    /** A build that just finished: dust, confetti, sparkles and "Level N!" over it. */
+    celebrate(b, level) {
+      const d = def(b.type);
+      if (!d) return;
+      const f = footprint(b, d);
+      if (puffs.length > 6) puffs.shift();
+      puffs.push({
+        party: true, t0: performance.now(), seed: (b.x * 7 + b.y) % 6, label: level > 1 ? `Level ${level}!` : 'Built!',
+        x: f.x + f.w / 2, foot: f.y + f.d - 2, top: f.y - heightOf(b.type, level) + 8,
+      });
       lastInput = performance.now();
     },
     /** Centres the camera on a tile (fractional), at the zoom it has now. */

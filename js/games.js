@@ -21,20 +21,20 @@
  * rather than a dimmed copy.
  */
 
-import { supabase, describeError } from './supabase.js?v=66';
-import { requireSession, signOut, goTo, PICKER_PAGE } from './auth.js?v=66';
-import { requireActiveProfile, listProfiles } from './profiles.js?v=66';
+import { supabase, describeError } from './supabase.js?v=67';
+import { requireSession, signOut, goTo, PICKER_PAGE } from './auth.js?v=67';
+import { requireActiveProfile, listProfiles } from './profiles.js?v=67';
 import {
   el, clear, toast, topbar, emptyState, skeletonList, setBusy,
   todayISO, formatDate, initials, applyProfileTheme, prefersReducedMotion,
   fireConfetti, streakMark, countUp,
-} from './ui.js?v=66';
-import { refreshTurnDot } from './turns.js?v=66';
-import { notify } from './notifications.js?v=66';
-import { mountGreeting } from './greetings.js?v=66';
-import { GAME_NAME as KEEP_NAME, CHARACTERS } from './keep-data.js?v=66';
-import { readKeepPalette, drawCharacter, coin } from './keep-art.js?v=66';
-import { drawBuilding } from './keep-art-buildings.js?v=66';
+} from './ui.js?v=67';
+import { refreshTurnDot } from './turns.js?v=67';
+import { notify } from './notifications.js?v=67';
+import { mountGreeting } from './greetings.js?v=67';
+import { GAME_NAME as KEEP_NAME, CHARACTERS } from './keep-data.js?v=67';
+import { readKeepPalette, drawCharacter, coin } from './keep-art.js?v=67';
+import { drawBuilding } from './keep-art-buildings.js?v=67';
 
 /* ------------------------------------------------------------- catalogue -- */
 

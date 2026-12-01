@@ -17,11 +17,11 @@
  * bigger and grander than the one before.
  */
 
-import { TILE, TILT, drawCharacter, coin } from './keep-art.js?v=66';
+import { TILE, TILT, drawCharacter, coin } from './keep-art.js?v=67';
 import {
   TAU, rgba, mix, shade, rrect, circle, ellipse, poly, pathOf, line, paint, litGrad, texture,
   blob, sprite, drawSprite, bucketFor, seeded, gameText, canvasScale,
-} from './keep-paint.js?v=66';
+} from './keep-paint.js?v=67';
 
 const LW = 1.4;   // outline width in world pixels
 
@@ -345,6 +345,60 @@ function groundPatch(c, P, f, { tone = P.dirt, inset = 1, seed = 1 } = {}) {
     const a = rnd() * TAU;
     ellipse(c, f.x + f.w / 2 + Math.cos(a) * f.w * 0.46, f.y + f.d / 2 + Math.sin(a) * f.d * 0.5, 1.6, 1.1, rgba(P.stoneDark, 0.8));
   }
+}
+
+/* ========================================================== the stages == */
+
+/*
+ * Every building goes through three looks as it levels: rough wood, then
+ * dressed stone, then a fine finish with banners and gold. The village's
+ * cottages and the town hall draw their own; the defences, the mine and the
+ * vault get theirs from this dressing round their foot, drawn into the same
+ * sprite: wooden stakes and a crate at first, a paved stone apron and a
+ * lantern next, gold-edged paving and two banners at the top.
+ */
+const DRESSED = new Set(['goldmine', 'vault', 'archer', 'cannon', 'magetower', 'crossbow', 'watchtower', 'guardpost']);
+const MAX_LEVEL = { magetower: 3, crossbow: 3, watchtower: 3 };
+
+/** 1 wood, 2 stone, 3 fine: by thirds of the type's levels. */
+export function stageFor(type, level) {
+  if ((MAX_LEVEL[type] ?? 5) <= 3) return Math.max(1, Math.min(3, level));
+  return level >= 5 ? 3 : level >= 3 ? 2 : 1;
+}
+
+/** Under the building: what it stands on. */
+function dressGround(c, P, f, stage) {
+  if (stage === 1) return;
+  const { x, y, w, d } = f;
+  // a paved apron along the front
+  c.beginPath(); rrect(c, x + 3, y + d - 9, w - 6, 8, 3);
+  c.fillStyle = rgba(stage === 3 ? P.stoneLight : P.stone); c.fill();
+  c.lineWidth = stage === 3 ? 1.6 : 1;
+  c.strokeStyle = rgba(stage === 3 ? P.gold : P.outline, stage === 3 ? 0.95 : 0.5);
+  c.stroke();
+  for (let k = 1; k < 4; k += 1) line(c, x + 3 + k * ((w - 6) / 4), y + d - 9, x + 3 + k * ((w - 6) / 4), y + d - 1, rgba(P.outline, 0.3), 0.8);
+}
+
+/** In front of it: stakes and a crate, a lantern, or two banners. */
+function dressFront(c, P, f, stage) {
+  const { x, y, w, d } = f;
+  if (stage === 1) {
+    for (const sx of [x + 4, x + 8]) {
+      line(c, sx, y + d - 2, sx + 0.6, y + d - 11, rgba(P.outline), 2.6);
+      line(c, sx, y + d - 2, sx + 0.6, y + d - 11, rgba(P.wood), 1.4);
+    }
+    box(c, P, x + w - 12, y + d - 8, 7, 5, 6, P.woodLight, { face: 'plank', seed: 201, lw: 1 });
+    return;
+  }
+  if (stage === 2) {
+    const lx = x + w - 6;
+    line(c, lx, y + d - 2, lx, y + d - 20, rgba(P.outline), 2.6);
+    line(c, lx, y + d - 2, lx, y + d - 20, rgba(P.woodDark), 1.4);
+    c.beginPath(); rrect(c, lx - 2.6, y + d - 26, 5.2, 6, 1.4); paint(c, rgba(P.fireCore), P, 0.9);
+    return;
+  }
+  banner(c, P, x + 2, y + d - 26, 6, 15, P.roofAlt);
+  banner(c, P, x + w - 8, y + d - 26, 6, 15, P.roofAlt);
 }
 
 /* ============================================================== the art == */
@@ -1503,7 +1557,10 @@ export function heightOf(type, level) {
 /** Where a building's windows glow at night, and chimney tops. */
 export function lightsOf(b, def, level) {
   if (level === 0) return [];
-  return ART[b.type]?.lights(footprint(b, def), level) ?? [];
+  const f = footprint(b, def);
+  const own = ART[b.type]?.lights(f, level) ?? [];
+  if (DRESSED.has(b.type) && stageFor(b.type, level) === 2) return [...own, { x: f.x + f.w - 6, y: f.y + f.d - 23, r: 5 }];
+  return own;
 }
 export function smokeOf(b, def, level) {
   if (level === 0) return [];
@@ -1557,8 +1614,11 @@ function buildingSprite(b, def, P, level, bucket, joins, layer = 'body') {
   return sprite(key, bucket, boundsFor(b.type, def, level), (c) => {
     const f = { x: 0, y: 0, w: def.width * TILE, d: def.height * TILE * TILT };
     if (layer === 'front') { art?.front?.(c, f, P, level); return; }
-    if (level === 0) site(c, f, P);
-    else art?.draw(c, f, P, level, b, joins);
+    if (level === 0) { site(c, f, P); return; }
+    const stage = DRESSED.has(b.type) ? stageFor(b.type, level) : 0;
+    if (stage) dressGround(c, P, f, stage);
+    art?.draw(c, f, P, level, b, joins);
+    if (stage) dressFront(c, P, f, stage);
   });
 }
 

@@ -7,11 +7,11 @@
  * size (paintMapGround) and everything else is drawn over it each frame.
  */
 
-import { TILE, TILT, coin } from './keep-art.js?v=66';
+import { TILE, TILT, coin } from './keep-art.js?v=67';
 import {
   TAU, rgba, mix, shade, rrect, circle, ellipse, paint, texture, blob, seeded, hash2, gameText, line,
-} from './keep-paint.js?v=66';
-import { distToPolyline } from './keep-maps.js?v=66';
+} from './keep-paint.js?v=67';
+import { distToPolyline } from './keep-maps.js?v=67';
 
 /* ============================================================== ground == */
 
