@@ -56,6 +56,10 @@
 --   game_habit_links   which habit each listens to
 --   game_habit_buildings, game_link_habit, game_build_habit
 --
+-- Step 9, visitors:
+--   a travelling merchant (game_keep_rules version 4): game_merchant,
+--   game_buy_from_merchant; the reward ledger's sources gain 'merchant'
+--
 -- Like every game function: security definer, granted to authenticated
 -- only, the client never sends an amount.
 
@@ -1396,6 +1400,113 @@ begin
 end;
 $$;
 
+-- ====================================================================
+-- Step 9, a travelling merchant: on some days (merchant.chance, picked
+-- from the date, the same for everyone) he sets up at a keep's market and
+-- sells a few heroes' cards for gold, each once a day (game_keep_rules
+-- version 4). Purchases are rows in the reward ledger (source 'merchant').
+-- ====================================================================
+
+insert into public.game_keep_rules (id, rules) values (1, '{
+  "version": 4,
+  "builders": { "start": 2, "max": 4, "gems": [60, 150] },
+  "blacksmith": { "discount": [5, 6, 7, 8, 10] },
+  "villagers": { "start": 8, "min": 4, "base": 8, "perTownHall": 2 },
+  "happiness": {
+    "streak": 25, "streakFull": 14, "habits": 30, "noHabits": 15, "bakery": 10, "tavern": 10,
+    "decor": 3, "fountain": 9, "decorMax": 25,
+    "decorTypes": ["flowerbed", "lantern", "bench", "tree", "banner", "fountain"],
+    "happy": 70, "unhappy": 30, "mineBonus": 10
+  },
+  "habitBuildings": { "streak": 7, "kinds": ["library", "training", "mosque", "scribe"] },
+  "merchant": {
+    "chance": 0.35, "items": 3,
+    "price": { "common": 250, "rare": 700, "epic": 1800, "legendary": 4500 },
+    "cards": { "common": 6, "rare": 4, "epic": 2, "legendary": 1 }
+  }
+}'::jsonb)
+on conflict (id) do update set rules = excluded.rules, updated_at = now();
+
+alter table public.game_rewards drop constraint if exists game_rewards_source_check;
+alter table public.game_rewards add constraint game_rewards_source_check
+  check (source in ('habit', 'task', 'daily_chest', 'streak_chest', 'starter', 'campaign',
+                    'habit_shield', 'season_chest', 'achievement', 'merchant'));
+
+-- Today's merchant at this keep: whether he's here (a market, and the
+-- day's draw) and what he sells, with what's already been bought.
+create or replace function public.game_merchant(p_profile uuid)
+returns jsonb
+language plpgsql stable security definer set search_path = public, pg_temp
+as $$
+declare
+  m jsonb := (select rules->'merchant' from public.game_keep_rules where id = 1);
+  v_today date := public.game__today(p_profile);
+  v_roll numeric;
+  v_market boolean;
+begin
+  if m is null then
+    return jsonb_build_object('here', false);
+  end if;
+  v_roll := mod(abs(('x' || substr(md5('merchant:' || v_today::text), 1, 8))::bit(32)::integer), 1000) / 1000.0;
+  v_market := exists (select 1 from public.game_buildings where profile_id = p_profile and type = 'market' and level >= 1);
+  if v_roll >= (m->>'chance')::numeric then
+    return jsonb_build_object('here', false, 'market', v_market);
+  end if;
+  return jsonb_build_object(
+    'here', v_market,
+    'market', v_market,
+    'day', v_today,
+    'items', (select coalesce(jsonb_agg(jsonb_build_object(
+        'character', ct.key, 'rarity', ct.rarity,
+        'price', (m->'price'->>ct.rarity)::integer,
+        'cards', (m->'cards'->>ct.rarity)::integer,
+        'bought', exists (select 1 from public.game_rewards r
+                           where r.profile_id = p_profile and r.source = 'merchant' and r.source_id = ct.key and r.date = v_today)
+      ) order by md5(ct.key || v_today::text)), '[]'::jsonb)
+      from (select key, rarity from public.game_character_types order by md5(key || v_today::text) limit (m->>'items')::integer) ct));
+end;
+$$;
+
+-- Buys one of today's offers: the merchant must be here, it must be on
+-- his cart, once a day each, for its gold. The cards land like a chest's.
+create or replace function public.game_buy_from_merchant(p_profile uuid, p_character text)
+returns jsonb
+language plpgsql security definer set search_path = public, pg_temp
+as $$
+declare
+  v_offer jsonb;
+  v_item jsonb;
+  v_gold integer;
+  v_cards jsonb;
+begin
+  perform public.game__ensure(p_profile, null);
+  select gold into v_gold from public.game_profiles where profile_id = p_profile for update;
+  v_offer := public.game_merchant(p_profile);
+  if not coalesce((v_offer->>'here')::boolean, false) then
+    raise exception 'The merchant isn''t at your market today.';
+  end if;
+  select value into v_item from jsonb_array_elements(v_offer->'items') where value->>'character' = p_character;
+  if v_item is null then
+    raise exception 'He isn''t selling that today.';
+  end if;
+  if (v_item->>'bought')::boolean then
+    raise exception 'You''ve bought those today already. He''ll have more next time.';
+  end if;
+  if v_gold < (v_item->>'price')::integer then
+    raise exception 'Not enough gold: those cards cost %, you have %.', v_item->>'price', v_gold;
+  end if;
+  update public.game_profiles set gold = gold - (v_item->>'price')::integer, updated_at = now() where profile_id = p_profile;
+  v_cards := public.game__add_cards(p_profile, p_character, (v_item->>'cards')::integer);
+  insert into public.game_rewards (profile_id, source, source_id, date, gold, gems, contents)
+  values (p_profile, 'merchant', p_character, (v_offer->>'day')::date, 0, 0,
+          jsonb_build_object('character', p_character, 'cards', (v_item->>'cards')::integer, 'price', (v_item->>'price')::integer));
+  return jsonb_build_object(
+    'cards', v_cards,
+    'character', (select to_jsonb(c) from public.game_characters c where c.profile_id = p_profile and c.character = p_character),
+    'wallet', public.game__wallet(p_profile));
+end;
+$$;
+
 -- --------------------------------------------------------------------
 -- Who may call what.
 -- --------------------------------------------------------------------
@@ -1426,6 +1537,10 @@ revoke execute on function public.game_build_habit(uuid, text, integer, integer)
 grant execute on function public.game_habit_buildings(uuid) to authenticated;
 grant execute on function public.game_link_habit(uuid, text, uuid) to authenticated;
 grant execute on function public.game_build_habit(uuid, text, integer, integer) to authenticated;
+revoke execute on function public.game_merchant(uuid) from public, anon;
+revoke execute on function public.game_buy_from_merchant(uuid, text) from public, anon;
+grant execute on function public.game_merchant(uuid) to authenticated;
+grant execute on function public.game_buy_from_merchant(uuid, text) to authenticated;
 grant execute on function public.game_clear_obstacle(uuid, integer) to authenticated;
 revoke execute on function public.game__fits(uuid, text, integer, integer, uuid) from public, anon, authenticated;
 revoke execute on function public.game_build_many(uuid, text, jsonb) from public, anon;

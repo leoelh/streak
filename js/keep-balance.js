@@ -581,7 +581,7 @@ export const BALANCE = {
    * change both together and bump `version`.
    */
   keep: {
-    version: 3,
+    version: 4,
     builders: { start: 2, max: 4, gems: [60, 150] },
     blacksmith: { discount: [5, 6, 7, 8, 10] },
     /**
@@ -604,6 +604,16 @@ export const BALANCE = {
     },
     /** Built free, once, when the habit linked to it reaches a `streak`-day streak of its own. */
     habitBuildings: { streak: 7, kinds: ['library', 'training', 'mosque', 'scribe'] },
+    /**
+     * A travelling merchant at the market on `chance` of days (the same days
+     * for everyone): `items` heroes' cards, `cards` of each for `price`
+     * gold by rarity, each once a day.
+     */
+    merchant: {
+      chance: 0.35, items: 3,
+      price: { common: 250, rare: 700, epic: 1800, legendary: 4500 },
+      cards: { common: 6, rare: 4, epic: 2, legendary: 1 },
+    },
   },
 
   village: {
@@ -639,6 +649,12 @@ export const BALANCE = {
      * time, 'HH:MM'). Prayer times move through the year: edit these to
      * match the season. Villagers walk over for a moment then too.
      */
+    /** New animals in the village as the streak grows (days). */
+    pets: { dog: 7, goat: 14, horse: 30 },
+    /** A guest from the other keep wanders over on `chance` of days, for `stay` seconds. */
+    guest: { chance: 0.4, stay: 70 },
+    /** Rain: this share of the village heads home; the rest open umbrellas and hurry. Wind makes the trees sway harder. */
+    rain: { homeShare: 0.35, hurry: 1.3, wind: 2.2, snowWind: 1.5 },
     prayer: { times: ['06:50', '13:25', '16:00', '18:20', '19:45'], glowMinutes: 25 },
     /** Personalities that change what a villager does: a lazy one naps now and then, a chatty one talks to itself. */
     personality: { napChance: 0.25, napSeconds: [6, 12], chattyEvery: 14 },

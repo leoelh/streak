@@ -30,12 +30,12 @@
  * always happen. Reduced motion holds everything still.
  */
 
-import { TILE, TILT, drawCharacter } from './keep-art.js?v=71';
-import { footprint, heightOf } from './keep-art-buildings.js?v=71';
-import { rgba, mix, circle, ellipse, line, blob, rrect, paint, hash2, TAU } from './keep-paint.js?v=71';
-import { BALANCE } from './keep-balance.js?v=71';
-import { VILLAGER_LINES, VILLAGERS, GUARD_NAMES, PERSONALITY_LINES, TIME_LINES, CAT_LINES } from './keep-data.js?v=71';
-import { keepSound } from './keep-sound.js?v=71';
+import { TILE, TILT, drawCharacter } from './keep-art.js?v=72';
+import { footprint, heightOf } from './keep-art-buildings.js?v=72';
+import { rgba, mix, circle, ellipse, line, blob, rrect, paint, hash2, TAU } from './keep-paint.js?v=72';
+import { BALANCE } from './keep-balance.js?v=72';
+import { VILLAGER_LINES, VILLAGERS, GUARD_NAMES, PERSONALITY_LINES, TIME_LINES, CAT_LINES } from './keep-data.js?v=72';
+import { keepSound } from './keep-sound.js?v=72';
 
 const V = BALANCE.village;
 const D = TILE * TILT;
@@ -133,6 +133,17 @@ function drawCart(c, x, y, facing, full, P) {
   for (const wx of [-4.5, 4.5]) { circle(c, wx, -1.5, 2.6, rgba(P.outline)); circle(c, wx, -1.5, 1.6, rgba(P.woodDark)); }
   line(c, -facing * 7, -7, -facing * 12, -10, rgba(P.woodDark), 1.4);
   c.restore();
+}
+
+/** An umbrella over a villager in the rain, in one of the palette's bright colours. */
+function drawUmbrella(c, v, P) {
+  const x = v.x - v.facing * 2;
+  const y = v.y - v.lift - v.size * 1.08;
+  const col = [P.btnRed, P.btnBlue, P.btnGold, P.flower2][v.i % 4];
+  line(c, x, y, x, y + v.size * 0.55, rgba(P.outline), 1.2);
+  c.beginPath(); c.moveTo(x - 9, y + 1); c.quadraticCurveTo(x, y - 10, x + 9, y + 1);
+  c.quadraticCurveTo(x + 4.5, y - 1, x, y + 1); c.quadraticCurveTo(x - 4.5, y - 1, x - 9, y + 1); c.closePath();
+  paint(c, rgba(col), P, 0.9);
 }
 
 function drawTool(c, v, P, t) {
@@ -487,6 +498,56 @@ function drawPetCat(c, cat, P, t) {
   }
 }
 
+/* ------------------------------------------------- pets and the merchant -- */
+
+/** A dog, a goat or a horse: simple shapes on the scene's canvas, by kind. */
+function drawPet(c, pet, P, t) {
+  const walking = pet.moving;
+  const step = walking ? Math.sin(t * 12 + pet.i) : 0;
+  c.save();
+  c.translate(pet.x, pet.y);
+  if (pet.facing < 0) c.scale(-1, 1);
+  const s = pet.kind === 'horse' ? 1.7 : pet.kind === 'goat' ? 1.05 : 1;
+  c.scale(s, s);
+  ellipse(c, 1, 0.6, 8, 2, rgba(P.outline, 0.22));
+  const coat = pet.kind === 'dog' ? P.dirtLight : pet.kind === 'goat' ? P.white : P.woodDark;
+  const dark = pet.kind === 'dog' ? P.woodDark : pet.kind === 'goat' ? P.stone : P.outline;
+  for (const [lx, k] of [[-4, 1], [4, -1]]) {
+    line(c, lx, -4, lx + step * k * 1.5, 0, rgba(P.outline), 2.4);
+    line(c, lx, -4, lx + step * k * 1.5, 0, rgba(coat), 1.3);
+  }
+  // tail
+  const wag = pet.kind === 'dog' ? Math.sin(t * 14) * 2 : Math.sin(t * 3) * 0.8;
+  line(c, -6, -6, -9, -9 + wag * 0.4, rgba(P.outline), 2.4);
+  line(c, -6, -6, -9, -9 + wag * 0.4, rgba(pet.kind === 'horse' ? P.outline : coat), 1.3);
+  c.beginPath(); c.ellipse(0, -6.5, 7, 3.8, 0, 0, TAU); paint(c, rgba(coat), P, 1);
+  // head on a neck
+  const hx = pet.kind === 'horse' ? 7 : 6;
+  const hy = pet.kind === 'horse' ? -12 : -9.5;
+  if (pet.kind === 'horse') { line(c, 5, -8, hx, hy, rgba(P.outline), 4.2); line(c, 5, -8, hx, hy, rgba(coat), 3); }
+  c.beginPath(); c.ellipse(hx + 1, hy, pet.kind === 'horse' ? 3.6 : 3.2, 2.6, 0.2, 0, TAU); paint(c, rgba(coat), P, 1);
+  if (pet.kind === 'dog') { c.beginPath(); c.ellipse(hx - 0.5, hy - 1, 1.4, 2.6, -0.4, 0, TAU); c.fillStyle = rgba(dark); c.fill(); }
+  if (pet.kind === 'goat') { line(c, hx, hy - 2, hx - 2, hy - 5, rgba(P.stoneDark), 1.2); line(c, hx + 2.6, hy + 2, hx + 2.6, hy + 4, rgba(P.stone), 1); }
+  if (pet.kind === 'horse') { line(c, 4, -10, 6.5, -14, rgba(P.outline), 1.6); }   // a mane
+  circle(c, hx + 2, hy - 0.6, 0.7, rgba(P.outline));
+  c.restore();
+}
+
+/** The travelling merchant's wagon: a striped canvas top on wheels, crates on the step. */
+function drawWagon(c, x, y, P, t) {
+  ellipse(c, x + 3, y + 2, 24, 5, rgba(P.outline, 0.22));
+  c.beginPath(); rrect(c, x - 20, y - 14, 40, 10, 2); paint(c, rgba(P.wood), P, 1.1);
+  c.beginPath(); c.moveTo(x - 20, y - 14); c.quadraticCurveTo(x, y - 40, x + 20, y - 14); c.closePath();
+  paint(c, rgba(P.btnBlue), P, 1.1);
+  for (let k = -1; k <= 1; k += 2) { c.beginPath(); c.moveTo(x + k * 7, y - 14); c.quadraticCurveTo(x + k * 7, y - 30, x + k * 3, y - 33); c.lineWidth = 2.4; c.strokeStyle = rgba(P.white, 0.9); c.stroke(); }
+  for (const wx of [x - 12, x + 12]) { circle(c, wx, y - 2, 5, rgba(P.outline)); circle(c, wx, y - 2, 3.6, rgba(P.woodDark)); circle(c, wx, y - 2, 1, rgba(P.outline)); }
+  c.beginPath(); rrect(c, x + 14, y - 10, 9, 7, 1.4); paint(c, rgba(P.woodLight), P, 0.9);
+  circle(c, x + 16, y - 11.5, 1.8, rgba(P.btnRed)); circle(c, x + 20, y - 11.5, 1.8, rgba(P.btnGold));
+  // a pennant that flutters
+  line(c, x - 18, y - 22, x - 18, y - 34, rgba(P.woodDark), 1.2);
+  c.beginPath(); c.moveTo(x - 18, y - 34); c.lineTo(x - 9 + Math.sin(t * 6) * 1.5, y - 32); c.lineTo(x - 18, y - 30); c.closePath(); c.fillStyle = rgba(P.btnGold); c.fill();
+}
+
 /* ------------------------------------------------------------ the village -- */
 
 /**
@@ -551,8 +612,9 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
   /* --- the pool --- */
 
   // The villagers (the last is the messenger's), then a slot for each guard shown.
-  const GUARD_FROM = V.villagers.max + 1;
-  const MESSENGER = GUARD_FROM - 1;
+  const GUARD_FROM = V.villagers.max + 2;
+  const MESSENGER = V.villagers.max;
+  const GUEST = V.villagers.max + 1;
   let guardList = [];
   const pool = [];
   for (let i = 0; i < GUARD_FROM + V.guards.shown; i += 1) {
@@ -571,6 +633,12 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
     v.draw = (c) => drawVillager(c, v);
     pool.push(v);
   }
+  // Pets that come with the streak (BALANCE.village.pets), and the merchant's wagon
+  const pets = ['dog', 'goat', 'horse'].map((kind, i) => ({ kind, i, x: cx(PLOT / 2 + i * 2), y: cy(PLOT / 2 + 5), tx: 0, ty: 0, facing: 1, wait: i, moving: false, y0: 0, draw: null, on: false }));
+  for (const pet of pets) pet.draw = (c) => drawPet(c, pet, cur.P, cur.t);
+  let merchantHere = false;
+  let onMerchant = null;
+  let guestLeaves = 0;
   // Rio and Leah: only in the owner's keep (setCats)
   let catsOn = false;
   let population = null;   // how many live here (game_village), or null to count by the buildings
@@ -845,6 +913,14 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
         },
       });
     }
+    if (market && merchantHere && !raid) {
+      const f = footprint(market, { width: market.w, height: market.h });
+      const wx = f.x + f.w + 26;
+      const wy = f.y + f.d + 6;
+      props.wagon = { x: wx, y: wy };
+      propItems.push({ y: wy, draw: (c) => drawWagon(c, wx, wy, P(), cur.t) });
+      propItems.push({ y: wy + 0.5, draw: (c) => drawCharacter(c, 'villager', wx - 26, wy + 2, V.villagers.size, P(), { t: cur.t, anim: 'idle', seed: 7.7, facing: 1, variant: 2 }) });
+    } else props.wagon = null;
     if (hall && !raid) {
       const f = footprint(hall, { width: hall.w, height: hall.h });
       const list = heroes.slice(0, V.heroes.shown + 1);
@@ -903,8 +979,8 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
       }
     }
     for (const v of pool) {
-      if (v.messenger || v.i >= GUARD_FROM) continue;
-      const on = v.i < n && v.i !== MESSENGER;
+      if (v.messenger || v.guest || v.i >= MESSENGER) continue;
+      const on = v.i < n && v.i < MESSENGER;
       if (on && !v.active) {
         v.active = true;
         v.role = V.roles[v.i % V.roles.length];
@@ -941,6 +1017,8 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
   function plan(v) {
     v.lift = 0; v.liftTo = 0; v.free = false; v.speedK = 1;
     const guard = v.role === 'guard';
+    // a guest on the road out: gone
+    if (v.guest && v.leg === 2) { v.active = false; v.guest = false; v.leg = 0; return; }
     if (v.messenger) {
       // in from the road with a heart, a word at the town hall, then back out
       if (v.leg === 0) { v.leg = 1; goTile(v, props.door, 'deliver'); }
@@ -966,8 +1044,10 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
       goHome(v); return;
     }
     if (staysHome(v)) { goHome(v); return; }
+    if (weather.kind === 'rain' && !guard && hash2(v.i, 91) < V.rain.homeShare && mode === 'own') { goHome(v); return; }
     if (v.role === 'villager' || v.role === 'kid') v.item = null;   // a broom from the repairs goes back
     if (sleepy()) v.speedK = V.villagers.sleepySpeed;
+    else if (weather.kind === 'rain' && mode === 'own') v.speedK = V.rain.hurry;
     else if (mode === 'own' && happiness < BALANCE.keep.happiness.unhappy) v.speedK = V.villagers.sleepySpeed;
     else if (mode === 'own' && happiness >= BALANCE.keep.happiness.happy) v.speedK = 1.15;
     if (guard) v.item = null;
@@ -1134,7 +1214,7 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
     if (!v.active) return;
     if (v.hidden) {
       if (v.where === 'hall' && !alarm && now >= v.emergeAt) emerge(v, props.door);
-      else if (v.where === 'home' && !night && dayPart !== 'sunset' && !staysHome(v) && now >= v.emergeAt) {
+      else if (v.where === 'home' && !night && dayPart !== 'sunset' && !staysHome(v) && !(weather.kind === 'rain' && hash2(v.i, 91) < V.rain.homeShare) && now >= v.emergeAt) {
         if (houses.length) {
           const h = houses[v.i % houses.length];
           emerge(v, nearestFree(h.x + Math.floor(h.w / 2), h.y + h.h));
@@ -1303,6 +1383,34 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
     catGo(cat, 'sit', 'ground');
   }
 
+  /** Where a pet hangs about: the dog round the square, the goat by the farm, the horse by the road. */
+  function petHome(pet) {
+    if (pet.kind === 'dog' && props.square) return [props.square.x, props.square.y + 10, 70];
+    if (pet.kind === 'goat') { const f = farms[0]; if (f) { const fp = footprint(f, { width: f.w, height: f.h }); return [fp.x + fp.w / 2, fp.y + fp.d + 10, 40]; } }
+    return [(ROAD + 3) * TILE, (PLOT + 1.6) * D, 50];
+  }
+
+  function stepPet(pet, dt) {
+    const dx = pet.tx - pet.x; const dy = pet.ty - pet.y;
+    const d = Math.hypot(dx, dy);
+    if (d < 1 || !pet.tx) {
+      pet.moving = false;
+      pet.wait -= dt;
+      if (pet.wait <= 0) {
+        const [hx, hy, r] = petHome(pet);
+        pet.tx = hx + (hash2(pet.i, now) - 0.5) * r * 2;
+        pet.ty = hy + (hash2(now, pet.i + 3) - 0.5) * r * 0.8;
+        pet.wait = 1.5 + hash2(pet.i + 9, now) * 4;
+      }
+      return;
+    }
+    const sp = (pet.kind === 'dog' ? 34 : pet.kind === 'horse' ? 16 : 12) * dt;
+    const m = Math.min(d, sp);
+    pet.x += (dx / d) * m; pet.y += (dy / d) * m;
+    pet.facing = dx >= 0 ? 1 : -1;
+    pet.moving = true;
+  }
+
   function stepChicken(h, dt) {
     if (h.peck > 0) { h.peck -= dt; return; }
     const dx = h.tx - h.x; const dy = h.ty - h.y;
@@ -1387,6 +1495,12 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
       if (chatty.length) { const v = chatty[Math.floor(hash2(now, 52) * chatty.length) % chatty.length]; say(v, lineFor(v)); }
     }
     if (catsOn && !raid) for (const cat of cats) stepCat(cat, dt);
+    if (!raid && mode === 'own') {
+      for (const pet of pets) { pet.on = mood.streak >= (V.pets[pet.kind] ?? Infinity); if (pet.on) stepPet(pet, dt); }
+    }
+    // the guest goes home when the visit's over
+    const g = pool[GUEST];
+    if (g.active && g.guest && now >= guestLeaves && g.leg < 2) { g.leg = 2; g.pathLen = 0; g.timer = 0; goTile(g, idx(Math.round(ROAD), PLOT + 2), 'leave'); }
     // the bell, festival notes, confetti, ambient sound
     if ((alarm || now < bellUntil) && now >= nextBell) { nextBell = now + V.reactions.bellEvery; keepSound.play('bell', { gap: 1, volume: 0.6 }); }
     if (evening && tavern && now >= nextTavernNote) {
@@ -1411,6 +1525,7 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
   function drawVillager(c, v) {
     const P = cur.P;
     const t = cur.t;
+    if (weather.kind === 'rain' && !raid && v.role !== 'guard' && !v.hidden) drawUmbrella(c, v, P);
     if (v.item === 'cart') drawCart(c, v.x, v.y, v.facing, v.full, P);
     drawCharacter(c, v.key, v.x, v.y - v.lift, v.size, P, {
       t: v.free || v.anim === 'walk' ? t * (v.speedK > 1.5 ? 1.6 : 1) : t, anim: v.anim, phase: v.phase, seed: v.i * 1.7, facing: v.facing, variant: v.variant,
@@ -1440,6 +1555,9 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
         cat.y0 = cat.roof ? cat.roof.sortY : cat.y;
         items.push(proxy(cat));
       }
+    }
+    if (!raid && mode === 'own') {
+      for (const pet of pets) if (pet.on && pet.x > view.left - 30 && pet.x < view.right + 30 && pet.y > view.top && pet.y < view.bottom + 30) items.push(proxy(pet));
     }
     if (!raid) for (const h of chickens) { if (h.x > view.left - 20 && h.x < view.right + 20 && h.y > view.top && h.y < view.bottom + 20) items.push(proxy(h)); }
     for (const p of propItems) items.push(p);
@@ -1586,6 +1704,7 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
       else day.push(`${greet ? `${greet} ` : ''}Every habit done. Party in the square!`);
     } else if (greet) day.push(greet);
     if (v.doing === 'nap') return 'Zzz… huh? I wasn’t asleep!';
+    if (v.guest) return v.guestLine;
     if (mode === 'own' && happiness < BALANCE.keep.happiness.unhappy) day.push('Everyone’s a bit glum lately.', 'Could do with some cheering up.', 'A bakery would be nice…');
     if (mode === 'own' && happiness >= BALANCE.keep.happiness.happy) day.push('Best village in the valley!', 'Never been happier.');
     day.push(...(PERSONALITY_LINES[v.personality] ?? []));
@@ -1610,6 +1729,11 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
       best.named = true;
       if (best.role === 'kid') spawn(HEART, best.x, best.y - best.size, 0, -14, 1);
       keepSound.play('click', { volume: 0.5 });
+      return true;
+    }
+    if (props.wagon && Math.abs(wx - props.wagon.x + 8) < 34 && wy > props.wagon.y - 40 && wy < props.wagon.y + 6) {
+      spot.x = props.wagon.x; spot.y = props.wagon.y - 42; spot.text = 'Fine wares from far away!'; spot.until = now + V.bubbleSeconds;
+      onMerchant?.();
       return true;
     }
     if (catsOn) {
@@ -1713,6 +1837,23 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
     setGuards(list) { guardList = list ?? []; populate(); },
     /** Rio and Leah live in this keep (the owner's: setCats(true)), and come along when it's scouted. */
     setCats(on) { catsOn = Boolean(on) && !raid; },
+    /** The travelling merchant is at the market today; `onTap` opens his wares. */
+    setMerchant(on, onTap = null) { merchantHere = Boolean(on); onMerchant = onTap; buildPropItems(); },
+    /** A villager from another keep comes to visit for a while. */
+    guest(name, from) {
+      const v = pool[GUEST];
+      if (v.active || raid) return false;
+      Object.assign(v, {
+        active: true, guest: true, role: 'villager', key: 'villager', variant: 3, size: V.villagers.size, name, personality: 'chatty',
+        item: null, hidden: false, leg: 0, x: ROAD * TILE, y: (PLOT + 2.6) * D, pathLen: 0, timer: 0, free: false, speedK: 1,
+        guestLine: `Just visiting from ${from}’s keep! Lovely place.`,
+      });
+      guestLeaves = now + V.guest.stay;
+      say(v, `Hello! I’m from ${from}’s keep.`);
+      return true;
+    },
+    /** How hard the wind blows: the trees sway with it. */
+    wind: () => (raid ? 1 : weather.kind === 'rain' ? V.rain.wind : weather.kind === 'snow' ? V.rain.snowWind : 1),
     /** How many live here (the server decides, by the habits). */
     setPopulation(n) { const next = Number.isFinite(n) ? n : null; if (next !== population) { population = next; populate(); } },
     /** The village's happiness, 0–100. */
@@ -1756,7 +1897,7 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
     },
     /** For tests (?debug=1): who is out, where, and what they last said. */
     get villagers() {
-      return pool.filter((v) => v.active && !v.hidden).map((v) => ({ name: v.name, personality: v.personality, role: v.role, x: Math.round(v.x), y: Math.round(v.y), doing: v.doing, bubble: now < v.bubbleUntil ? v.bubble : '' }));
+      return pool.filter((v) => v.active && !v.hidden).map((v) => ({ guest: Boolean(v.guest), umbrella: weather.kind === 'rain' && v.role !== 'guard', name: v.name, personality: v.personality, role: v.role, x: Math.round(v.x), y: Math.round(v.y), doing: v.doing, bubble: now < v.bubbleUntil ? v.bubble : '' }));
     },
     get state() {
       return {
@@ -1765,6 +1906,7 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
         home: pool.filter((v) => v.active && v.hidden && v.where === 'home').length, active: pool.filter((v) => v.active).length,
         reaction: reaction && now < reaction.until ? reaction.kind : null, particles: parts.filter((p) => p.alive).length,
         statue: statueTier(), flame: flameScale(), evening, friday, dayPart, happiness, population,
+        pets: pets.filter((p) => p.on).map((p) => p.kind), merchant: Boolean(props.wagon),
         at: Object.fromEntries(['tavern', 'shop', 'sell', 'farm', 'bake', 'home', 'lunch', 'stretch', 'read', 'lift', 'write', 'pray'].map((k) => [k, pool.filter((v) => v.active && v.doing === k).length])),
       };
     },

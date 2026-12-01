@@ -25,38 +25,38 @@
  * hero's raid special, and a tip in the defence log on where raids came from.
  */
 
-import './keep-debug.js?v=71';   // ?debug=1 only: the memory overlay; first, to see every canvas
-import { supabase, describeError } from './supabase.js?v=71';
-import { requireSession } from './auth.js?v=71';
-import { requireActiveProfile, listProfiles } from './profiles.js?v=71';
-import { el, clear, toast, setBusy, applyProfileTheme, emptyState, initials, skeletonList, fireConfetti } from './ui.js?v=71';
-import { announceWallet, COIN_SVG } from './gold.js?v=71';
-import { deviceTimezone, openChest } from './rewards.js?v=71';
-import { initNotifications, refreshNotifications, notify } from './notifications.js?v=71';
-import { createVillage } from './keep-life.js?v=71';
-import { leagueBadge, leagueOf, nextLeague, spanText, shieldLeft, seasonName, LEAGUES } from './keep-league.js?v=71';
-import { drawShieldDome } from './keep-world.js?v=71';
+import './keep-debug.js?v=72';   // ?debug=1 only: the memory overlay; first, to see every canvas
+import { supabase, describeError } from './supabase.js?v=72';
+import { requireSession } from './auth.js?v=72';
+import { requireActiveProfile, listProfiles } from './profiles.js?v=72';
+import { el, clear, toast, setBusy, applyProfileTheme, emptyState, initials, skeletonList, fireConfetti } from './ui.js?v=72';
+import { announceWallet, COIN_SVG } from './gold.js?v=72';
+import { deviceTimezone, openChest } from './rewards.js?v=72';
+import { initNotifications, refreshNotifications, notify } from './notifications.js?v=72';
+import { createVillage } from './keep-life.js?v=72';
+import { leagueBadge, leagueOf, nextLeague, spanText, shieldLeft, seasonName, LEAGUES } from './keep-league.js?v=72';
+import { drawShieldDome } from './keep-world.js?v=72';
 import {
   GAME_NAME, CHARACTERS, RARITIES, BUILDING_INFO, BUILDERS, MAX_CHARACTER_LEVEL, GRID, GUARDS, BUILD_CATEGORIES, categoryOf, PAINTABLE,
   characterInfo, statsAt, levelNow, isBuilding, secondsLeft, formatDuration, gemsToFinish,
   mineStock, formatNumber,
-} from './keep-data.js?v=71';
-import { readKeepPalette, characterCanvas, paintPortrait, TILE, TILT } from './keep-art.js?v=71';
-import { buildingIcon } from './keep-art-buildings.js?v=71';
-import { createBaseScene } from './keep-scene.js?v=71';
+} from './keep-data.js?v=72';
+import { readKeepPalette, characterCanvas, paintPortrait, TILE, TILT } from './keep-art.js?v=72';
+import { buildingIcon } from './keep-art-buildings.js?v=72';
+import { createBaseScene } from './keep-scene.js?v=72';
 import {
   BALANCE, buildingAt, troopAt, rulesMatch, rulesBehind, DEFENSES, TRAPS, wallMaterial, clearCost, landRulesMatch,
   upgradeCost, smithDiscount,
   campaignRulesMatch, rivalryRulesMatch, trophyPreview, achievementInfo,
-} from './keep-balance.js?v=71';
-import { openRaid, shortName } from './keep-battle.js?v=71';
-import { openCampaign, mapThumbnail } from './keep-campaign.js?v=71';
-import { openWorldMap } from './keep-worldmap.js?v=71';
-import { WORLDS, levelSpec, dailySpec, endlessSpec, weeklySpec, fromIndex, indexOf } from './keep-levels.js?v=71';
-import { heroStats, heroLevelFor } from './keep-td.js?v=71';
-import { keepSound } from './keep-sound.js?v=71';
-import { releaseCanvases, graphics, setGraphics } from './keep-paint.js?v=71';
-import { rangeOf, heroReach } from './keep-ranges.js?v=71';
+} from './keep-balance.js?v=72';
+import { openRaid, shortName } from './keep-battle.js?v=72';
+import { openCampaign, mapThumbnail } from './keep-campaign.js?v=72';
+import { openWorldMap } from './keep-worldmap.js?v=72';
+import { WORLDS, levelSpec, dailySpec, endlessSpec, weeklySpec, fromIndex, indexOf } from './keep-levels.js?v=72';
+import { heroStats, heroLevelFor } from './keep-td.js?v=72';
+import { keepSound } from './keep-sound.js?v=72';
+import { releaseCanvases, graphics, setGraphics } from './keep-paint.js?v=72';
+import { rangeOf, heroReach } from './keep-ranges.js?v=72';
 
 const NOT_SET_UP = new Set(['PGRST202', '42883', '42P01', 'PGRST205']);
 
@@ -107,6 +107,8 @@ const state = {
   // Habit buildings (game_habit_buildings): { needed, kinds: [{ kind, habit, streak, built }] }, and the habits to link.
   habitBuildings: null,
   habits: [],
+  // The travelling merchant today (game_merchant): { here, items: [{ character, rarity, price, cards, bought }] }.
+  merchant: null,
 };
 
 let refs = {};
@@ -549,6 +551,7 @@ function renderSheet() {
   else if (state.sheet === 'campaign') renderCampaignSheet();
   else if (state.sheet === 'rivalry') renderRivalrySheet();
   else if (state.sheet === 'help') renderHelpSheet();
+  else if (state.sheet === 'merchant') renderMerchantSheet();
   const body = refs.sheet.querySelector('.keep-sheet__body');
   if (body) body.scrollTop = scroll;
 }
@@ -626,6 +629,10 @@ function renderBuildingSheet() {
     statRows(b.type, level, scouting ? null : next),
     b.type === 'guardpost' && level >= 1 ? guardSection(b, scouting) : null,
     b.type === 'builderhut' && level >= 1 && !scouting ? builderSection() : null,
+    b.type === 'market' && level >= 1 && !scouting && state.merchant?.here ? el('div', { class: 'guard-box' }, [
+      el('p', { class: 'guard-box__title' }, [el('b', { text: 'The travelling merchant is here today.' })]),
+      el('button', { class: 'btn btn-game btn-game--gold btn-game--small', type: 'button', onclick: () => openSheet('merchant') }, ['See his wares']),
+    ]) : null,
     b.type === 'herohall' && level >= 1 && !scouting ? el('div', { class: 'guard-box' }, [
       el('p', { class: 'guard-box__title' }, [el('b', { text: `${state.characters.length} heroes` }), state.homeHero ? ` · ${characterInfo(state.homeHero)?.name ?? ''} lives here, guarding the keep` : ' · keep one home to guard the keep']),
       el('button', { class: 'btn btn-game btn-game--gold btn-game--small', type: 'button', onclick: () => { exitBuildMode(); openSheet('heroes'); renderTabs(); } }, ['See and upgrade heroes']),
@@ -1129,6 +1136,7 @@ async function startRaid(button) {
 
 function beginRaid(attack, target) {
   const th = townHall(state.scouting?.buildings ?? []);
+  let wonStars = 0;
   renderRaidBar();
   refs.place.hidden = true;
   scene.suspend(true);
@@ -1153,11 +1161,14 @@ function beginRaid(attack, target) {
         p_fallen: record.fallen ?? [],
       }, 'Couldn’t save the raid.');
       if (res?.wallet) setWallet(res.wallet);
+      wonStars = res?.attack?.stars ?? res?.stars ?? 0;
       return res;
     },
     onClose() {
       state.raid = null;
       scene.suspend(false);
+      // home from a raid that took a star: the village throws a party
+      if (wonStars > 0) setTimeout(() => life?.react('celebrate'), 600);
       stopScouting();
       renderTabs();
       refreshRaids();
@@ -2115,6 +2126,7 @@ function renderHelpSheet() {
       'Villagers live round your keep: miners cart gold to the vault, builders climb the scaffolding, and your guards keep watch by their post. When a raid comes they run into the town hall, and afterwards they repair, or celebrate if the keep held.',
       `A day with every habit done brings a new villager (if the houses have room); a day with none sends one away. The face in the top bar is the village’s happiness: your streak, today’s habits, a bakery, a tavern and decorations. From ${BALANCE.keep.happiness.happy} the mines pay ${BALANCE.keep.happiness.mineBonus}% more; under ${BALANCE.keep.happiness.unhappy} the sky turns grey.`,
       `The Habits tab has four buildings you can’t buy: a library, a training ground, a mosque and a scribe’s desk. Link one of your habits to each; a ${BALANCE.keep.habitBuildings.streak}-day streak of it builds it for free. The mosque lights up at the five prayer times.`,
+      'On some days a travelling merchant sets up by your market with heroes’ cards for gold: tap his wagon. Friday is market day. Now and then someone from the other keep comes to visit. A long streak brings pets: a dog, then a goat, then a horse. When it rains, out come the umbrellas.',
       'Every villager has a name and a personality: tap one to hear what they think. Rio and Leah, the two cats, live in the keep too; tap them for a hello.',
       'They keep Morocco time: out of the houses with a stretch at sunrise, lunch together in the square at noon, the tavern in the evening, home at sunset, asleep at night with torches on the walls.',
       'Finish every habit for a festival in the square; with none done yet, the village is sleepy. Your streak raises a statue and feeds a flame on the town hall. Tap a villager to hear what’s on their mind, and tap a mine’s coin bubble to collect.'),
@@ -2488,6 +2500,89 @@ function toggleRanges() {
   scene.setRanges(state.ranges);
   renderBuildBar();
   toast(state.ranges ? 'Every defence’s range is showing. Darker ground is covered twice; clear ground isn’t covered at all.' : 'Ranges hidden.', { type: 'info', duration: 2600 });
+}
+
+/* ============================================================ visitors == */
+
+/** Is the travelling merchant at the market today? His wagon goes up by it, and a word says so. */
+async function loadMerchant() {
+  try {
+    state.merchant = await call('game_merchant', { p_profile: state.profile.id }, 'Couldn’t check on the merchant.', T);
+  } catch (error) {
+    if (!NOT_SET_UP.has(error.code)) console.warn(error);
+    return;
+  }
+  life?.setMerchant(Boolean(state.merchant?.here), () => { exitBuildMode(); openSheet('merchant'); renderTabs(); });
+  if (state.merchant?.here && state.merchant.items.some((i) => !i.bought)) {
+    toast('A travelling merchant has set up at your market today, with heroes’ cards to sell.', { type: 'info', duration: 5000 });
+  }
+}
+
+function renderMerchantSheet() {
+  const m = state.merchant;
+  const body = el('div', { class: 'keep-sheet__body' });
+  if (!m?.here) {
+    body.append(el('p', { class: 'faint', text: m?.market ? 'He isn’t here today. He comes by every few days.' : 'He only stops at keeps with a market.' }));
+  } else {
+    const list = el('ul', { class: 'build-list merchant-list' });
+    for (const item of m.items) {
+      const info = characterInfo(item.character);
+      const rarity = RARITIES[item.rarity];
+      const owned = state.characters.find((c) => c.character === item.character);
+      list.append(el('li', { class: `build-item${item.bought ? ' is-blocked' : ''}` }, [
+        el('span', { class: 'build-item__art' }, characterCanvas(item.character, 56, P)),
+        el('div', { class: 'build-item__text' }, [
+          el('span', { class: 'build-item__name', text: info?.name ?? item.character }),
+          el('span', { class: 'build-item__meta', text: `${rarity?.label ?? item.rarity} · ${item.cards} cards${owned ? '' : ' · a new hero!'}` }),
+          item.bought ? el('span', { class: 'build-item__why', text: 'Bought today' }) : null,
+        ]),
+        el('button', {
+          class: 'btn btn--primary', type: 'button', disabled: item.bought || state.wallet.gold < item.price,
+          'aria-label': `Buy ${item.cards} ${info?.name ?? item.character} cards for ${item.price} gold`,
+          onclick: (e) => buyFromMerchant(item, e.currentTarget),
+        }, [coinIcon(), ` ${formatNumber(item.price)}`]),
+      ]));
+    }
+    body.append(el('p', { class: 'keep-sheet__blurb', text: 'Fine wares from far away: heroes’ cards, a few of each, for gold. Each once today.' }), list);
+  }
+  refs.sheet.append(sheetHead('🛒 Travelling merchant', m?.here ? 'At your market today' : 'Not here today'), body);
+}
+
+async function buyFromMerchant(item, button) {
+  setBusy(button, true, 'Buying…');
+  try {
+    const r = await call('game_buy_from_merchant', { p_profile: state.profile.id, p_character: item.character }, 'Couldn’t buy those.');
+    setWallet(r.wallet);
+    if (r.character) {
+      const i = state.characters.findIndex((c) => c.character === item.character);
+      if (i >= 0) state.characters[i] = r.character; else state.characters.push(r.character);
+    }
+    item.bought = true;
+    keepSound.play('coin', { volume: 0.6 });
+    toast(r.cards?.new ? `${characterInfo(item.character)?.name} joined your heroes!` : `${item.cards} ${characterInfo(item.character)?.name} cards added.`, { type: 'success' });
+    renderSheet();
+  } catch (error) {
+    if (button.isConnected) setBusy(button, false);
+    toast(error.message, { type: 'error' });
+  }
+}
+
+/** Now and then someone from the other keep wanders over (the same days on both phones), once a visit. */
+const GUEST_KEY = 'streak.keep.guest';
+function maybeGuest() {
+  if (!life || !state.others.length || state.scouting) return;
+  const day = new Date().toISOString().slice(0, 10);
+  let seen = '';
+  try { seen = sessionStorage.getItem(GUEST_KEY) ?? ''; } catch { /* only for this visit */ }
+  if (seen === day) return;
+  const other = state.others[0];
+  let h = 0;
+  for (const ch of `${day}:${state.profile.id}`) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  if ((h % 1000) / 1000 >= BALANCE.village.guest.chance && !new URLSearchParams(location.search).has('guest')) return;
+  const names = ['Fatima', 'Yassine', 'Meryem', 'Ismail', 'Houda', 'Adam'];
+  if (life.guest(names[h % names.length], other.name)) {
+    try { sessionStorage.setItem(GUEST_KEY, day); } catch { /* only for this visit */ }
+  }
 }
 
 /* ========================================================== happiness == */
@@ -3770,7 +3865,7 @@ export async function initKeepPage() {
   const linked = ['raid', 'revenge', 'replay', 'season', 'open'].some((k) => new URLSearchParams(window.location.search).has(k));
   loadLeague().then(async () => {
     leagueMonth = new Date().getMonth();
-    loadVillage();
+    loadVillage().then(() => { loadMerchant(); maybeGuest(); });
     await refreshRaids({ announce: !linked && recall(PLACE_KEY) !== 'campaign' });
     if (linked) {
       openFromLink(window.location.search);

@@ -18,12 +18,12 @@
  * Positions are in tiles (TILE across, TILE×TILT deep), like the buildings.
  */
 
-import { TILE, TILT, drawCharacter } from './keep-art.js?v=71';
-import { BALANCE } from './keep-balance.js?v=71';
+import { TILE, TILT, drawCharacter } from './keep-art.js?v=72';
+import { BALANCE } from './keep-balance.js?v=72';
 import {
   TAU, rgba, mix, shade, rrect, circle, ellipse, paint, texture, blob,
   sprite, drawSprite, seeded, hash2,
-} from './keep-paint.js?v=71';
+} from './keep-paint.js?v=72';
 
 const D = TILE * TILT;           // world pixels per tile, going down
 export const PLOT = BALANCE.land.grid;
@@ -670,7 +670,7 @@ export function treesInView(view, attack) {
   return out;
 }
 
-export function drawTree(c, P, tr, t, bucket, still) {
+export function drawTree(c, P, tr, t, bucket, still, wind = 1) {
   // bucket null: a one-off painting (a world map section, a thumbnail) that
   // is drawn once and kept, so a sprite per tree would only be churn.
   if (bucket === null) {
@@ -683,7 +683,8 @@ export function drawTree(c, P, tr, t, bucket, still) {
   const e = sprite(`tree:${P.id}:${tr.kind}:${tr.variant}:${tr.size.toFixed(2)}`, bucket, { x: -34 * tr.size, y: -62 * tr.size, w: 76 * tr.size, h: 76 * tr.size }, (g) => paintTree(g, P, tr.kind, tr.size, tr.variant));
   if (still) { drawSprite(c, e, tr.x, tr.y); return; }
   // Sway: lean the crown from the foot of the trunk.
-  const sway = Math.sin(t * 1.3 + tr.phase) * 0.035 + Math.sin(t * 2.9 + tr.phase * 2) * 0.012;
+  // a stronger wind (rain, snow) bends them further and quicker
+  const sway = (Math.sin(t * 1.3 * Math.sqrt(wind) + tr.phase) * 0.035 + Math.sin(t * 2.9 * wind + tr.phase * 2) * 0.012) * wind;
   c.save();
   c.translate(tr.x, tr.y);
   c.transform(1, 0, sway, 1, 0, 0);

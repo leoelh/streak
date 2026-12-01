@@ -25,21 +25,21 @@
  * buildings, and taps add or remove them.
  */
 
-import { TILE, TILT, readKeepPalette } from './keep-art.js?v=71';
+import { TILE, TILT, readKeepPalette } from './keep-art.js?v=72';
 import {
   drawBuilding, drawBuildingOverlay, drawRubble, footprint, heightOf, lightsOf, smokeOf, FLAT,
-} from './keep-art-buildings.js?v=71';
+} from './keep-art-buildings.js?v=72';
 import {
   WORLD_PX, drawGround, drawWater, treesInView, drawTree, villagers, drawCritters, drawSmoke, drawFireflies,
   drawFog, daylight, drawDaylight, drawGlows, drawHaze, obstacleItem, drawLandEdge,
-} from './keep-world.js?v=71';
-import { beginFrame, bucketFor, clearSprites, canvasScale, fitScale, graphics, rgba, rrect } from './keep-paint.js?v=71';
-import { villageClock } from './keep-life.js?v=71';
-import { rangeOf, drawRange } from './keep-ranges.js?v=71';
-import { BALANCE } from './keep-balance.js?v=71';
+} from './keep-world.js?v=72';
+import { beginFrame, bucketFor, clearSprites, canvasScale, fitScale, graphics, rgba, rrect } from './keep-paint.js?v=72';
+import { villageClock } from './keep-life.js?v=72';
+import { rangeOf, drawRange } from './keep-ranges.js?v=72';
+import { BALANCE } from './keep-balance.js?v=72';
 import {
   GRID, HIDDEN_FROM_SCOUTS, levelNow, isBuilding, buildProgress, secondsLeft, formatDuration, mineStock,
-} from './keep-data.js?v=71';
+} from './keep-data.js?v=72';
 
 const PLOT_W = GRID * TILE;
 const PLOT_D = GRID * TILE * TILT;
@@ -482,7 +482,8 @@ export function createBaseScene(canvas, hooks = {}) {
       if (light.lights > 0) glowPoints.push(...lightsOf(b, d, o.level));
       if (!calm) smokePoints.push(...smokeOf(b, d, o.level));
     }
-    for (const tr of treesInView(v, Boolean(battle))) items.push({ y: tr.y, draw: () => drawTree(c, P, tr, tt, bucket, calm) });
+    const wind = battle ? 1 : (life?.wind?.() ?? 1);
+    for (const tr of treesInView(v, Boolean(battle))) items.push({ y: tr.y, draw: () => drawTree(c, P, tr, tt, bucket, calm, wind) });
     if (!battle) {
       for (const o of data.obstacles) {
         const x0 = o.x * TILE;
