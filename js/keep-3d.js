@@ -23,7 +23,7 @@
  * geometry, material, texture and the GL context when the page goes.
  */
 
-import { TILE, TILT } from './keep-art.js?v=74';
+import { TILE, TILT } from './keep-art.js?v=75';
 
 export const THREE_VERSION = '0.170.0';
 const CDN = `https://cdn.jsdelivr.net/npm/three@${THREE_VERSION}`;
@@ -75,16 +75,16 @@ function lerpColor(THREE, out, a, b, t) { return out.copy(a).lerp(b, t); }
  */
 const KEYS = [
   // hour, sun colour, sun strength, sky (hemisphere top), ground bounce, fog/background
-  [0, 0x6f86c9, 0.35, 0x1c2a52, 0x10151f, 0x141c33],
-  [5, 0x7f8fd0, 0.4, 0x2a3866, 0x161b26, 0x1d2744],
+  [0, 0xa9bbf0, 1.25, 0x7c90c8, 0x3f4860, 0x3a4a78],
+  [5, 0xb0bff0, 1.3, 0x8296cc, 0x434c62, 0x40507e],
   [6.3, 0xffa36b, 1.2, 0xf2b08f, 0x4a3b2c, 0xe8b39a],
   [8, 0xffe1b0, 2.4, 0xbfd8f2, 0x5a5136, 0xcfe0ee],
   [12, 0xfff1d8, 2.8, 0xc6e0fb, 0x5f5a3c, 0xd6e6f3],
   [17, 0xffdca8, 2.5, 0xc0d6ee, 0x5a5036, 0xd2dfea],
   [19, 0xff9a5c, 1.6, 0xf0a880, 0x4b3828, 0xe9ad8d],
-  [20.3, 0x8a7fd0, 0.6, 0x3b3f72, 0x1a1a28, 0x2b2f52],
-  [21.5, 0x6f86c9, 0.38, 0x1c2a52, 0x10151f, 0x141c33],
-  [24, 0x6f86c9, 0.35, 0x1c2a52, 0x10151f, 0x141c33],
+  [20.3, 0xb6a8e6, 1.35, 0x8a88c4, 0x464660, 0x4a4c7c],
+  [21.5, 0xa9bbf0, 1.25, 0x7c90c8, 0x3f4860, 0x3a4a78],
+  [24, 0xa9bbf0, 1.25, 0x7c90c8, 0x3f4860, 0x3a4a78],
 ];
 
 /* =============================================================== stage == */

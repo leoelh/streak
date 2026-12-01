@@ -30,13 +30,13 @@
  * always happen. Reduced motion holds everything still.
  */
 
-import { TILE, TILT, drawCharacter } from './keep-art.js?v=74';
-import { villagerLook } from './keep-rig.js?v=74';
-import { footprint, heightOf } from './keep-art-buildings.js?v=74';
-import { rgba, mix, circle, ellipse, line, blob, rrect, paint, hash2, TAU } from './keep-paint.js?v=74';
-import { BALANCE } from './keep-balance.js?v=74';
-import { VILLAGER_LINES, VILLAGERS, GUARD_NAMES, PERSONALITY_LINES, TIME_LINES, CAT_LINES } from './keep-data.js?v=74';
-import { keepSound } from './keep-sound.js?v=74';
+import { TILE, TILT, drawCharacter } from './keep-art.js?v=75';
+import { villagerLook } from './keep-rig.js?v=75';
+import { footprint, heightOf } from './keep-art-buildings.js?v=75';
+import { rgba, mix, circle, ellipse, line, blob, rrect, paint, hash2, TAU } from './keep-paint.js?v=75';
+import { BALANCE } from './keep-balance.js?v=75';
+import { VILLAGER_LINES, VILLAGERS, GUARD_NAMES, PERSONALITY_LINES, TIME_LINES, CAT_LINES } from './keep-data.js?v=75';
+import { keepSound } from './keep-sound.js?v=75';
 
 const V = BALANCE.village;
 const D = TILE * TILT;
@@ -94,8 +94,9 @@ const params = typeof location === 'undefined' ? new URLSearchParams() : new URL
 
 /** The weather now: changes every slotHours, the same on every device. ?weather= previews one. */
 export function weatherAt(date = new Date()) {
+  // No rain in the keep (only clear skies, and snow in winter): ?weather=rain shows a clear day
   const forced = params.get('weather');
-  if (forced) return { kind: forced };
+  if (forced) return { kind: forced === 'rain' ? 'clear' : forced };
   const W = V.weather;
   const slotMs = W.slotHours * 3600000;
   const slot = Math.floor(date.getTime() / slotMs);
@@ -103,7 +104,7 @@ export function weatherAt(date = new Date()) {
   const kindOf = (s) => {
     const r = hash2(s, 77);
     if (r >= W.rain) return 'clear';
-    return W.snowMonths.includes(month) && hash2(s, 78) < W.snow ? 'snow' : 'rain';
+    return W.snowMonths.includes(month) && hash2(s, 78) < W.snow ? 'snow' : 'clear';
   };
   return { kind: kindOf(slot) };
 }

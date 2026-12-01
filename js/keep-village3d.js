@@ -10,7 +10,7 @@
  * its name, so it's the same person every visit.
  */
 
-import { loadCast, villagerLook, BODY, createAnimal, animalMaterials, groundOf } from './keep-actors.js?v=74';
+import { loadCast, villagerLook, BODY, createAnimal, animalMaterials, groundOf } from './keep-actors.js?v=75';
 
 /** The clip for what a person is doing (keep-life's anim and doing). */
 function clipFor(v) {

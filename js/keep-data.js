@@ -13,7 +13,7 @@
  * imports nothing.
  */
 
-import { troopAt, BALANCE } from './keep-balance.js?v=74';
+import { troopAt, BALANCE } from './keep-balance.js?v=75';
 
 export const GAME_NAME = 'Kindlekeep';
 /** The plot, tiles across and down (BALANCE.land.grid). */

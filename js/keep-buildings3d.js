@@ -14,9 +14,9 @@
  * palette, shared.
  */
 
-import { HIDDEN_FROM_SCOUTS, levelNow, isBuilding, buildProgress } from './keep-data.js?v=74';
-import { rangeOf } from './keep-ranges.js?v=74';
-import { instanced } from './keep-world3d.js?v=74';
+import { HIDDEN_FROM_SCOUTS, levelNow, isBuilding, buildProgress } from './keep-data.js?v=75';
+import { rangeOf } from './keep-ranges.js?v=75';
+import { instanced } from './keep-world3d.js?v=75';
 
 const rgb = (THREE, c) => new THREE.Color().setRGB(c[0] / 255, c[1] / 255, c[2] / 255, THREE.SRGBColorSpace);
 
@@ -359,6 +359,33 @@ export function createBuildings(THREE, kit, root, valley, P) {
     return m;
   }
 
+  /* --- at night: a warm glow at lit doors and windows --- */
+  const LIT = new Set(['house', 'tavern', 'bakery', 'market', 'blacksmith', 'townhall', 'library', 'mosque', 'herohall', 'guardpost', 'builderhut', 'lantern', 'scribe']);
+  const glowTex = (() => {
+    const cv = document.createElement('canvas');
+    cv.width = 64; cv.height = 64;
+    const c = cv.getContext('2d');
+    const g = c.createRadialGradient(32, 32, 0, 32, 32, 32);
+    g.addColorStop(0, 'rgba(255,255,255,1)');
+    g.addColorStop(0.35, 'rgba(255,255,255,0.45)');
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    c.fillStyle = g;
+    c.fillRect(0, 0, 64, 64);
+    const tex = new THREE.CanvasTexture(cv);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  })();
+  const glowMat = new THREE.SpriteMaterial({ map: glowTex, color: rgb(THREE, P.glow), blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, opacity: 0 });
+  const glows = [];
+  const glowAt = (i, x, y, z, s) => {
+    let sp = glows[i];
+    if (!sp) { sp = new THREE.Sprite(glowMat); sp.renderOrder = 6; group.add(sp); glows.push(sp); }
+    sp.position.set(x, y, z);
+    sp.scale.set(s, s, 1);
+    sp.visible = true;
+    return sp;
+  };
+
   const m4 = new THREE.Matrix4();
   const def = (f, type) => f.data.defs.get(type);
 
@@ -403,6 +430,19 @@ export function createBuildings(THREE, kit, root, valley, P) {
       }
     }
     pads.count = padN;
+    // lit windows: only once the light's going
+    let gi = 0;
+    if (f.night > 0.05) {
+      glowMat.opacity = Math.min(1, f.night) * 0.9;
+      for (const b of data.buildings) {
+        if (!LIT.has(b.type) || !objects.has(b.id)) continue;
+        const d = def(f, b.type);
+        const lamp = b.type === 'lantern';
+        glowAt(gi, b.x + d.width / 2, lamp ? 1.2 : 0.55, b.y + d.height - (lamp ? 0.5 : 0.15), lamp ? 1.6 : 1.2 + d.width * 0.35);
+        gi += 1;
+      }
+    }
+    for (let i = gi; i < glows.length; i += 1) glows[i].visible = false;
     pads.instanceMatrix.needsUpdate = true;
     for (const [id, e] of objects) if (!seen.has(id)) { group.remove(e.obj); objects.delete(id); }
     ctx.lampMat.emissiveIntensity = 0.2 + f.night * 2.2;

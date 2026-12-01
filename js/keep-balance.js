@@ -688,7 +688,7 @@ export const BALANCE = {
     particles: { high: 110, low: 36 },   // dust, sparks, confetti, notes, hearts, z's
     weather: {
       slotHours: 3,                      // the weather changes every 3 hours
-      rain: 0.3, snow: 0.55,             // chance of rain; in winter, the share of that which is snow
+      rain: 0.3, snow: 0.55,             // chance of a weather change; in winter, the share of that which is snow (it never rains: the rest stays clear)
       snowMonths: [11, 0, 1],            // December, January, February (0-based)
       drops: 90, flakes: 70, puddles: 8, // particles drawn (none on Low)
     },

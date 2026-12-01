@@ -17,11 +17,11 @@
  * Shared by three section pages, so it lives outside all of them.
  */
 
-import { supabase, describeError } from './supabase.js?v=74';
-import { el, toast, prefersReducedMotion, fireConfetti } from './ui.js?v=74';
-import { announceWallet, goldTarget, COIN_SVG } from './gold.js?v=74';
-import { characterInfo, RARITIES } from './keep-data.js?v=74';
-import { characterCanvas, readKeepPalette } from './keep-art.js?v=74';
+import { supabase, describeError } from './supabase.js?v=75';
+import { el, toast, prefersReducedMotion, fireConfetti } from './ui.js?v=75';
+import { announceWallet, goldTarget, COIN_SVG } from './gold.js?v=75';
+import { characterInfo, RARITIES } from './keep-data.js?v=75';
+import { characterCanvas, readKeepPalette } from './keep-art.js?v=75';
 
 /* The game migration hasn't been run: there's nothing to pay out yet, and a
    toast on every tick would only nag. */

@@ -25,38 +25,38 @@
  * hero's raid special, and a tip in the defence log on where raids came from.
  */
 
-import './keep-debug.js?v=74';   // ?debug=1 only: the memory overlay; first, to see every canvas
-import { supabase, describeError } from './supabase.js?v=74';
-import { requireSession } from './auth.js?v=74';
-import { requireActiveProfile, listProfiles } from './profiles.js?v=74';
-import { el, clear, toast, setBusy, applyProfileTheme, emptyState, initials, skeletonList, fireConfetti } from './ui.js?v=74';
-import { announceWallet, COIN_SVG } from './gold.js?v=74';
-import { deviceTimezone, openChest } from './rewards.js?v=74';
-import { initNotifications, refreshNotifications, notify } from './notifications.js?v=74';
-import { createVillage } from './keep-life.js?v=74';
-import { leagueBadge, leagueOf, nextLeague, spanText, shieldLeft, seasonName, LEAGUES } from './keep-league.js?v=74';
-import { drawShieldDome } from './keep-world.js?v=74';
+import './keep-debug.js?v=75';   // ?debug=1 only: the memory overlay; first, to see every canvas
+import { supabase, describeError } from './supabase.js?v=75';
+import { requireSession } from './auth.js?v=75';
+import { requireActiveProfile, listProfiles } from './profiles.js?v=75';
+import { el, clear, toast, setBusy, applyProfileTheme, emptyState, initials, skeletonList, fireConfetti } from './ui.js?v=75';
+import { announceWallet, COIN_SVG } from './gold.js?v=75';
+import { deviceTimezone, openChest } from './rewards.js?v=75';
+import { initNotifications, refreshNotifications, notify } from './notifications.js?v=75';
+import { createVillage } from './keep-life.js?v=75';
+import { leagueBadge, leagueOf, nextLeague, spanText, shieldLeft, seasonName, LEAGUES } from './keep-league.js?v=75';
+import { drawShieldDome } from './keep-world.js?v=75';
 import {
   GAME_NAME, CHARACTERS, RARITIES, BUILDING_INFO, BUILDERS, MAX_CHARACTER_LEVEL, GRID, GUARDS, BUILD_CATEGORIES, categoryOf, PAINTABLE,
   characterInfo, statsAt, levelNow, isBuilding, secondsLeft, formatDuration, gemsToFinish,
   mineStock, formatNumber,
-} from './keep-data.js?v=74';
-import { readKeepPalette, characterCanvas, paintPortrait, TILE, TILT } from './keep-art.js?v=74';
-import { buildingIcon } from './keep-art-buildings.js?v=74';
-import { createBaseScene } from './keep-scene.js?v=74';
+} from './keep-data.js?v=75';
+import { readKeepPalette, characterCanvas, paintPortrait, TILE, TILT } from './keep-art.js?v=75';
+import { buildingIcon } from './keep-art-buildings.js?v=75';
+import { createBaseScene } from './keep-scene.js?v=75';
 import {
   BALANCE, buildingAt, troopAt, rulesMatch, rulesBehind, DEFENSES, TRAPS, wallMaterial, clearCost, landRulesMatch,
   upgradeCost, smithDiscount,
   campaignRulesMatch, rivalryRulesMatch, trophyPreview, achievementInfo,
-} from './keep-balance.js?v=74';
-import { openRaid, shortName } from './keep-battle.js?v=74';
-import { openCampaign, mapThumbnail } from './keep-campaign.js?v=74';
-import { openWorldMap } from './keep-worldmap.js?v=74';
-import { WORLDS, levelSpec, dailySpec, endlessSpec, weeklySpec, fromIndex, indexOf } from './keep-levels.js?v=74';
-import { heroStats, heroLevelFor } from './keep-td.js?v=74';
-import { keepSound } from './keep-sound.js?v=74';
-import { releaseCanvases, graphics, setGraphics } from './keep-paint.js?v=74';
-import { rangeOf, heroReach } from './keep-ranges.js?v=74';
+} from './keep-balance.js?v=75';
+import { openRaid, shortName } from './keep-battle.js?v=75';
+import { openCampaign, mapThumbnail } from './keep-campaign.js?v=75';
+import { openWorldMap } from './keep-worldmap.js?v=75';
+import { WORLDS, levelSpec, dailySpec, endlessSpec, weeklySpec, fromIndex, indexOf } from './keep-levels.js?v=75';
+import { heroStats, heroLevelFor } from './keep-td.js?v=75';
+import { keepSound } from './keep-sound.js?v=75';
+import { releaseCanvases, graphics, setGraphics } from './keep-paint.js?v=75';
+import { rangeOf, heroReach } from './keep-ranges.js?v=75';
 
 const NOT_SET_UP = new Set(['PGRST202', '42883', '42P01', 'PGRST205']);
 
@@ -2134,6 +2134,8 @@ function renderHelpSheet() {
       `${R.achievements.length} of them, from a first raid won to level 100. Each one opens a chest on the Rivalry sheet.`),
     section('🔔', 'Notifications',
       'Raids, revenge, shields, seasons and achievements, and the other games’ moves and scores, go to the bell. The chat stays for what you write to each other.'),
+    section('🎨', 'Credits',
+      'The keep’s 3D buildings, trees, people and their animations are from the KayKit Medieval Hexagon, Adventurers, Skeletons and Character Animations packs by Kay Lousberg (kaylousberg.com), shared under CC0. 3D drawing by Three.js.'),
   ]);
   refs.sheet.append(sheetHead('How the game works', 'Everything in one place. The numbers are the ones the game uses.'), body);
 }
@@ -3732,8 +3734,8 @@ export async function initKeepPage() {
   }
   scene = createBaseScene(refs.canvas, {
     life,
-    // the keep in 3D (keep-3d.js): opt-in with ?3d=1 while it's being built
-    three: new URLSearchParams(window.location.search).get('3d') === '1',
+    // the keep in 3D (keep-3d.js); ?2d=1 shows the painted keep instead
+    three: new URLSearchParams(window.location.search).get('2d') !== '1',
     onTap(b) {
       keepSound.wake();
       closePop();

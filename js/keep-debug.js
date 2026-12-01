@@ -12,7 +12,7 @@
  * so counting them never keeps one alive.
  */
 
-import { spriteStats } from './keep-paint.js?v=74';
+import { spriteStats } from './keep-paint.js?v=75';
 
 const ON = typeof location !== 'undefined' && new URLSearchParams(location.search).get('debug') === '1';
 
@@ -71,6 +71,8 @@ export function memorySnapshot() {
     levels: read('streak.keep.debug.levels'),
     loads: read('streak.keep.debug.loads'),
     heapMb: performance.memory ? +(performance.memory.usedJSHeapSize / 1e6).toFixed(1) : null,
+    // the 3D keep (keep-3d.js), when it's up: draw calls, triangles, what the GPU holds, who's in it
+    three: window.__three ? { ...window.__three.stage.stats(), ...(window.__three.keep.village?.counts ?? {}) } : null,
   };
 }
 
@@ -123,7 +125,9 @@ if (ON) {
       `blank: failed ${m.canvasFailed} lost ${m.canvasLost}${m.ground ? `  ground ${m.ground}` : ''}`,
       `entities ${m.entities}  particles ${m.particles}`,
       `levels ${m.levels}  loads ${m.loads}${m.heapMb !== null ? `  heap ${m.heapMb} MB` : ''}`,
-    ].join('\n');
+      m.three ? `3d calls ${m.three.calls}  tris ${Math.round(m.three.triangles / 1000)}k  geo ${m.three.geometries}  tex ${m.three.textures}` : '',
+      m.three ? `3d people ${m.three.people ?? 0}  animals ${m.three.animals ?? 0}` : '',
+    ].filter(Boolean).join('\n');
   };
   setInterval(show, 500);
 }

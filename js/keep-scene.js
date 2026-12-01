@@ -25,21 +25,21 @@
  * buildings, and taps add or remove them.
  */
 
-import { TILE, TILT, readKeepPalette } from './keep-art.js?v=74';
+import { TILE, TILT, readKeepPalette } from './keep-art.js?v=75';
 import {
   drawBuilding, drawBuildingOverlay, drawRubble, footprint, heightOf, lightsOf, smokeOf, FLAT,
-} from './keep-art-buildings.js?v=74';
+} from './keep-art-buildings.js?v=75';
 import {
   WORLD_PX, drawGround, drawWater, treesInView, drawTree, villagers, drawCritters, drawSmoke, drawFireflies,
   drawFog, daylight, drawDaylight, drawGlows, drawHaze, obstacleItem, drawLandEdge,
-} from './keep-world.js?v=74';
-import { beginFrame, bucketFor, clearSprites, canvasScale, fitScale, graphics, rgba, rrect } from './keep-paint.js?v=74';
-import { villageClock } from './keep-life.js?v=74';
-import { rangeOf, drawRange } from './keep-ranges.js?v=74';
-import { BALANCE } from './keep-balance.js?v=74';
+} from './keep-world.js?v=75';
+import { beginFrame, bucketFor, clearSprites, canvasScale, fitScale, graphics, rgba, rrect } from './keep-paint.js?v=75';
+import { villageClock } from './keep-life.js?v=75';
+import { rangeOf, drawRange } from './keep-ranges.js?v=75';
+import { BALANCE } from './keep-balance.js?v=75';
 import {
   GRID, HIDDEN_FROM_SCOUTS, levelNow, isBuilding, buildProgress, secondsLeft, formatDuration, mineStock,
-} from './keep-data.js?v=74';
+} from './keep-data.js?v=75';
 
 const PLOT_W = GRID * TILE;
 const PLOT_D = GRID * TILE * TILT;
@@ -95,13 +95,16 @@ export function createBaseScene(canvas, hooks = {}) {
   // what reads as UI: timers, coin bubbles, speech bubbles, the selection
   // box. Until Three.js and the models have loaded (or if they can't), the
   // painted 2D keep is drawn as before.
-  const glCanvas = hooks.three ? (() => {
+  // A stage that's been disposed has lost its GL context for good, so each
+  // new stage gets a canvas of its own.
+  const newGlCanvas = () => {
     const g = document.createElement('canvas');
     g.className = 'keep-canvas keep-gl';
     g.setAttribute('aria-hidden', 'true');
     canvas.parentNode.insertBefore(g, canvas);
     return g;
-  })() : null;
+  };
+  let glCanvas = hooks.three ? newGlCanvas() : null;
   let three = null;          // { stage, keep } once loaded
   let threeLoading = null;
   const scratch = [];        // the village's draw list, unused in 3D (it still steps the village)
@@ -571,8 +574,8 @@ export function createBaseScene(canvas, hooks = {}) {
   function startThree() {
     if (!glCanvas || three || threeLoading || suspended) return;
     threeLoading = (async () => {
-      const { loadThree, createStage } = await import('./keep-3d.js?v=74');
-      const { createKeep3d } = await import('./keep-world3d.js?v=74');
+      const { loadThree, createStage } = await import('./keep-3d.js?v=75');
+      const { createKeep3d } = await import('./keep-world3d.js?v=75');
       const lib = await loadThree();
       if (suspended || destroyed) return;
       const stage = createStage(glCanvas, lib, { quality: graphics() });
@@ -580,6 +583,8 @@ export function createBaseScene(canvas, hooks = {}) {
         const keep = await createKeep3d(stage, P, { life });
         if (suspended || destroyed) { keep.dispose(); stage.dispose(); return; }
         three = { stage, keep };
+        // the painted keep's sprites aren't drawn any more: give their memory back
+        clearSprites();
         if (new URLSearchParams(window.location.search).get('debug') === '1') window.__three = three;
         lastInput = performance.now();
       } catch (error) {
@@ -597,6 +602,8 @@ export function createBaseScene(canvas, hooks = {}) {
     three.keep.dispose();
     three.stage.dispose();
     three = null;
+    glCanvas.remove();
+    glCanvas = newGlCanvas();
     if (window.__three) delete window.__three;
   }
 

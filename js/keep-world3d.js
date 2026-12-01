@@ -17,9 +17,9 @@
  * to tiles.
  */
 
-import { loadModel, toX, toZ, disposeTree } from './keep-3d.js?v=74';
-import { worldLayout } from './keep-world.js?v=74';
-import { TILE } from './keep-art.js?v=74';
+import { loadModel, toX, toZ, disposeTree } from './keep-3d.js?v=75';
+import { worldLayout } from './keep-world.js?v=75';
+import { TILE } from './keep-art.js?v=75';
 
 /** Seeded random numbers (the same valley on every phone). */
 function seeded(seed) {
@@ -544,9 +544,9 @@ export async function createKeep3d(stage, P, { life = null } = {}) {
   const valley = buildValley(THREE, kit, root, P, { high: stage.high });
   const obstacles = createObstacles(THREE, kit, root, valley);
   const marks = createMarks(THREE, root);
-  const { createBuildings } = await import('./keep-buildings3d.js?v=74');
+  const { createBuildings } = await import('./keep-buildings3d.js?v=75');
   const buildings = createBuildings(THREE, kit, root, valley, P);
-  const { createVillage3d } = await import('./keep-village3d.js?v=74');
+  const { createVillage3d } = await import('./keep-village3d.js?v=75');
   const village = await createVillage3d(stage, P);
   return {
     kit, valley, root, life, village,
