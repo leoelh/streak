@@ -15,18 +15,18 @@
  * own randomness is the sim's seeded generator, so a replay is exact.
  */
 
-import { el, clear, prefersReducedMotion, fireConfetti, countUp } from './ui.js?v=61';
-import { COIN_SVG } from './gold.js?v=61';
-import { BALANCE, DEFENSES, TRAPS, buildingAt } from './keep-balance.js?v=61';
-import { createBattle, createReplay, roundPos } from './keep-sim.js?v=61';
-import { releaseCanvases } from './keep-paint.js?v=61';
-import { createBaseScene } from './keep-scene.js?v=61';
-import { TILE, TILT, drawCharacter, characterCanvas, rgba, mix, readKeepPalette } from './keep-art.js?v=61';
-import { HEIGHTS } from './keep-art-buildings.js?v=61';
-import { characterInfo, formatNumber, GUARDS } from './keep-data.js?v=61';
-import { leagueOf, leagueBadge } from './keep-league.js?v=61';
-import { createVillage } from './keep-life.js?v=61';
-import { heroReach, drawRange as drawRangeRing } from './keep-ranges.js?v=61';
+import { el, clear, prefersReducedMotion, fireConfetti, countUp } from './ui.js?v=62';
+import { COIN_SVG } from './gold.js?v=62';
+import { BALANCE, DEFENSES, TRAPS, buildingAt } from './keep-balance.js?v=62';
+import { createBattle, createReplay, roundPos } from './keep-sim.js?v=62';
+import { releaseCanvases } from './keep-paint.js?v=62';
+import { createBaseScene } from './keep-scene.js?v=62';
+import { TILE, TILT, drawCharacter, characterCanvas, rgba, mix, readKeepPalette } from './keep-art.js?v=62';
+import { HEIGHTS } from './keep-art-buildings.js?v=62';
+import { characterInfo, formatNumber, GUARDS } from './keep-data.js?v=62';
+import { leagueOf, leagueBadge } from './keep-league.js?v=62';
+import { createVillage } from './keep-life.js?v=62';
+import { heroReach, drawRange as drawRangeRing } from './keep-ranges.js?v=62';
 
 /** How tall each troop is drawn, in world pixels (a tile is 32 across). */
 const SIZE = {
@@ -273,6 +273,17 @@ export function openRaid(opts) {
     levels: opts.levels,
     mode: 'attack',
     margin: M,
+    // the camera fits what's built and the drop band round it, not the whole plot
+    focus: (() => {
+      const pad = (R.no_drop ?? 2) + 2;
+      const xs = attack.layout.length ? attack.layout : [{ x: PLOT / 2 - 2, y: PLOT / 2 - 2, w: 4, h: 4 }];
+      return {
+        x0: Math.max(-M, Math.min(...xs.map((b) => b.x)) - pad),
+        y0: Math.max(-M, Math.min(...xs.map((b) => b.y)) - pad),
+        x1: Math.min(PLOT + M, Math.max(...xs.map((b) => b.x + b.w)) + pad),
+        y1: Math.min(PLOT + M, Math.max(...xs.map((b) => b.y + b.h)) + pad),
+      };
+    })(),
     flag: opts.flag,
     battle: {
       // Called for every building every frame: one object, reused.

@@ -19,8 +19,11 @@
  * differently; a replay recorded under another version says so.
  */
 
+/** The keep's plot, in tiles: the raid's field is this plus a margin all round. */
+const LAND_GRID = 32;
+
 export const BALANCE = {
-  version: 2,
+  version: 3,
 
   battle: {
     ticksPerSecond: 20,
@@ -30,7 +33,7 @@ export const BALANCE = {
     energyPerSecond: 0.2,     // one point every 5s: you can't drop everything at once
     handSize: 4,
     deckMax: 8,
-    plot: 20,                 // the defender's grid
+    plot: LAND_GRID,          // the defender's grid (BALANCE.land.grid)
     margin: 3,                // the grass round it
     noDrop: 2,                // nothing lands closer than this to a building (hidden traps aside)
     starPercent: 60,          // one star for this much destroyed
@@ -534,6 +537,34 @@ export const BALANCE = {
    * nothing here is mirrored on the server. Times in seconds, distances in
    * world pixels (a tile is 32 across) unless named otherwise.
    */
+  /**
+   * The land: a 32 × 32 plot. The middle 20 × 20 is open from the start;
+   * the rest is covered by 2 × 2 obstacles (bushes, groves, pines, rocks,
+   * boulders, stumps) in three rings round it, nearest first. Clearing one
+   * costs gold, by its kind and ring, and opens its tiles for building; a
+   * ring can only be cleared once the town hall reaches its level. A road
+   * stays open through the south of the plot, `road.x` to `road.x + road.w`
+   * tiles across, so the village can come and go.
+   * MIRRORED in game_land_rules (sql/2026-12-kindlekeep-village.sql): the
+   * server charges from its copy, so change both together and bump `version`.
+   */
+  land: {
+    version: 1,
+    grid: LAND_GRID,
+    open: 20,
+    obstacle: 2,
+    road: { x: 14, w: 4 },
+    rings: [{ town_hall: 1 }, { town_hall: 2 }, { town_hall: 4 }],
+    kinds: {
+      bush: { name: 'Bramble thicket', cost: [40, 90, 180], weight: 3 },
+      grove: { name: 'Oak grove', cost: [80, 160, 320], weight: 3 },
+      pines: { name: 'Stand of pines', cost: [90, 180, 360], weight: 2 },
+      rocks: { name: 'Mossy rocks', cost: [120, 240, 480], weight: 2 },
+      boulder: { name: 'Great boulder', cost: [200, 400, 800], weight: 1 },
+      stump: { name: 'Old stump and logs', cost: [50, 110, 220], weight: 1 },
+    },
+  },
+
   village: {
     villagers: {
       base: 8, perTownHall: 2, max: 15,   // 8 at town hall 1, 15 at the most
@@ -722,6 +753,23 @@ export function campaignRules(b = BALANCE) {
 export function campaignRulesMatch(server, local = campaignRules()) {
   const stable = (o) => JSON.stringify(Object.keys(o ?? {}).sort().map((k) => [k, o[k]]));
   return stable(server) === stable(local);
+}
+
+/** The land, as game_land_rules stores it. */
+export function landRules(b = BALANCE) {
+  return b.land;
+}
+
+/** True when the server's land rules are this app's. */
+export function landRulesMatch(server, local = landRules()) {
+  return Boolean(server) && deepStable(server) === deepStable(local);
+}
+
+/** What clearing an obstacle costs, and the town hall its ring needs. */
+export function clearCost(kind, ring) {
+  const k = BALANCE.land.kinds[kind];
+  const r = Math.max(1, Math.min(ring, BALANCE.land.rings.length));
+  return { cost: k ? k.cost[r - 1] : 0, townHall: BALANCE.land.rings[r - 1].town_hall, name: k?.name ?? 'Overgrowth' };
 }
 
 /** Real life and the rivalry, as game_rivalry_rules stores them. */

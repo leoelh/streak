@@ -25,37 +25,37 @@
  * hero's raid special, and a tip in the defence log on where raids came from.
  */
 
-import './keep-debug.js?v=61';   // ?debug=1 only: the memory overlay; first, to see every canvas
-import { supabase, describeError } from './supabase.js?v=61';
-import { requireSession } from './auth.js?v=61';
-import { requireActiveProfile, listProfiles } from './profiles.js?v=61';
-import { el, clear, toast, setBusy, applyProfileTheme, emptyState, initials, skeletonList, fireConfetti } from './ui.js?v=61';
-import { announceWallet, COIN_SVG } from './gold.js?v=61';
-import { deviceTimezone, openChest } from './rewards.js?v=61';
-import { initNotifications, refreshNotifications, notify } from './notifications.js?v=61';
-import { createVillage } from './keep-life.js?v=61';
-import { leagueBadge, leagueOf, nextLeague, spanText, shieldLeft, seasonName, LEAGUES } from './keep-league.js?v=61';
-import { drawShieldDome } from './keep-world.js?v=61';
+import './keep-debug.js?v=62';   // ?debug=1 only: the memory overlay; first, to see every canvas
+import { supabase, describeError } from './supabase.js?v=62';
+import { requireSession } from './auth.js?v=62';
+import { requireActiveProfile, listProfiles } from './profiles.js?v=62';
+import { el, clear, toast, setBusy, applyProfileTheme, emptyState, initials, skeletonList, fireConfetti } from './ui.js?v=62';
+import { announceWallet, COIN_SVG } from './gold.js?v=62';
+import { deviceTimezone, openChest } from './rewards.js?v=62';
+import { initNotifications, refreshNotifications, notify } from './notifications.js?v=62';
+import { createVillage } from './keep-life.js?v=62';
+import { leagueBadge, leagueOf, nextLeague, spanText, shieldLeft, seasonName, LEAGUES } from './keep-league.js?v=62';
+import { drawShieldDome } from './keep-world.js?v=62';
 import {
   GAME_NAME, CHARACTERS, RARITIES, BUILDING_INFO, BUILDERS, MAX_CHARACTER_LEVEL, GRID, GUARDS, BUILD_CATEGORIES, categoryOf,
   characterInfo, statsAt, levelNow, isBuilding, secondsLeft, formatDuration, gemsToFinish,
   mineStock, formatNumber,
-} from './keep-data.js?v=61';
-import { readKeepPalette, characterCanvas, paintPortrait, TILE, TILT } from './keep-art.js?v=61';
-import { buildingIcon } from './keep-art-buildings.js?v=61';
-import { createBaseScene } from './keep-scene.js?v=61';
+} from './keep-data.js?v=62';
+import { readKeepPalette, characterCanvas, paintPortrait, TILE, TILT } from './keep-art.js?v=62';
+import { buildingIcon } from './keep-art-buildings.js?v=62';
+import { createBaseScene } from './keep-scene.js?v=62';
 import {
-  BALANCE, buildingAt, troopAt, rulesMatch, rulesBehind, DEFENSES, TRAPS, wallMaterial,
+  BALANCE, buildingAt, troopAt, rulesMatch, rulesBehind, DEFENSES, TRAPS, wallMaterial, clearCost, landRulesMatch,
   campaignRulesMatch, rivalryRulesMatch, trophyPreview, achievementInfo,
-} from './keep-balance.js?v=61';
-import { openRaid, shortName } from './keep-battle.js?v=61';
-import { openCampaign, mapThumbnail } from './keep-campaign.js?v=61';
-import { openWorldMap } from './keep-worldmap.js?v=61';
-import { WORLDS, levelSpec, dailySpec, endlessSpec, weeklySpec, fromIndex, indexOf } from './keep-levels.js?v=61';
-import { heroStats, heroLevelFor } from './keep-td.js?v=61';
-import { keepSound } from './keep-sound.js?v=61';
-import { releaseCanvases, graphics, setGraphics } from './keep-paint.js?v=61';
-import { rangeOf, heroReach } from './keep-ranges.js?v=61';
+} from './keep-balance.js?v=62';
+import { openRaid, shortName } from './keep-battle.js?v=62';
+import { openCampaign, mapThumbnail } from './keep-campaign.js?v=62';
+import { openWorldMap } from './keep-worldmap.js?v=62';
+import { WORLDS, levelSpec, dailySpec, endlessSpec, weeklySpec, fromIndex, indexOf } from './keep-levels.js?v=62';
+import { heroStats, heroLevelFor } from './keep-td.js?v=62';
+import { keepSound } from './keep-sound.js?v=62';
+import { releaseCanvases, graphics, setGraphics } from './keep-paint.js?v=62';
+import { rangeOf, heroReach } from './keep-ranges.js?v=62';
 
 const NOT_SET_UP = new Set(['PGRST202', '42883', '42P01', 'PGRST205']);
 
@@ -95,6 +95,10 @@ const state = {
   guards: [],
   homeHero: null,
   defenders: { missing: false },
+  // The land outside the open middle: what still covers it (game_obstacles),
+  // and the server's copy of BALANCE.land (game_land_rules).
+  obstacles: [],
+  land: { missing: false, rules: null },
 };
 
 let refs = {};
@@ -170,13 +174,40 @@ async function loadCatalogue() {
 }
 
 async function loadKeep(profileId) {
-  const [buildings, characters, wallets, defenders] = await Promise.all([
+  const [buildings, characters, wallets, defenders, obstacles] = await Promise.all([
     read(supabase.from('game_buildings').select('*').eq('profile_id', profileId), 'Couldn’t load the keep.'),
     read(supabase.from('game_characters').select('*').eq('profile_id', profileId), 'Couldn’t load the heroes.'),
     read(supabase.from('game_profiles').select('gold, gems, trophies').eq('profile_id', profileId), 'Couldn’t load the gold.'),
     loadDefenders(profileId),
+    loadObstacles(profileId),
   ]);
-  return { buildings, characters, wallet: wallets[0] ?? null, guards: defenders.guards, home: defenders.home };
+  return { buildings, characters, wallet: wallets[0] ?? null, guards: defenders.guards, home: defenders.home, obstacles };
+}
+
+/**
+ * What still covers a keep's land: a small row each (id, kind, x, y, ring).
+ * Before the village migration there's no such table; the plot is then the
+ * old 20 × 20 and nothing covers it.
+ */
+async function loadObstacles(profileId) {
+  if (state.land.missing) return [];
+  try {
+    return await read(supabase.from('game_obstacles').select('id, kind, x, y, ring').eq('profile_id', profileId).is('cleared_at', null), 'Couldn’t load the land.');
+  } catch (error) {
+    if (NOT_SET_UP.has(error.code) || error.code === '42703') { state.land.missing = true; return []; }
+    throw error;
+  }
+}
+
+async function loadLandRules() {
+  if (state.land.missing) return;
+  try {
+    const rows = await read(supabase.from('game_land_rules').select('rules').eq('id', 1), 'Couldn’t load the land rules.');
+    state.land.rules = rows[0]?.rules ?? null;
+  } catch (error) {
+    if (NOT_SET_UP.has(error.code)) state.land.missing = true;
+    else throw error;
+  }
 }
 
 /**
@@ -858,7 +889,7 @@ async function startScouting(other, { revenge = null } = {}) {
       toast(`${other.name} hasn’t started a keep yet. It appears the first time they open ${GAME_NAME} or earn a reward.`, { type: 'info' });
       return;
     }
-    state.scouting = { profile: other, buildings: keep.buildings, wallet: keep.wallet, guards: keep.guards, loot: lootFor(keep.buildings, keep.wallet, revenge), revenge };
+    state.scouting = { profile: other, buildings: keep.buildings, wallet: keep.wallet, guards: keep.guards, obstacles: keep.obstacles, loot: lootFor(keep.buildings, keep.wallet, revenge), revenge };
     const day = new Date().toISOString().slice(0, 10);
     notify(other.id, 'visit', { by: state.profile.id }, { key: `visit:${state.profile.id}:${day}` }).catch(() => {});
     closeSheet();
@@ -1943,6 +1974,7 @@ function renderHelpSheet() {
       'Unticking and ticking again never pays twice. Habits stay the main source of gold.'),
     section('🔨', 'Build your keep',
       `Spend gold on buildings. Two builders work at once. Gold mines fill by the hour; tap one to collect, up to what your town hall and vaults can store.`,
+      `Your plot is ${BALANCE.land.grid} tiles square. The middle ${BALANCE.land.open} is open; the rest is covered by brambles, groves, pines and rocks. Tap one to clear it for gold: the further out, the more it costs, and the outer rings open at town hall ${BALANCE.land.rings.map((r) => r.town_hall).join(', ')}. While building, a dashed line shows how far you can clear now.`,
       'Build opens a row of cards along the bottom, by kind. Tap a card for its details; drag it up onto the map to place it. One finger moves the building, two fingers move the map, and dragging near the edge of the screen scrolls that way. ✓ builds it, ✕ puts it back.',
       'Walls, traps and anything else that goes up at once can be placed again and again before you press ✓: tap to add one, tap one to take it away. With walls, drag from one to draw a whole line. The total cost is in the toolbar.',
       'Select (or a long press on the map) picks several buildings: drag a box round them or tap them. Drag one of them to move them all together, keeping their shape. A selection of walls can be upgraded in one go.',
@@ -2232,6 +2264,59 @@ function toggleRanges() {
   scene.setRanges(state.ranges);
   renderBuildBar();
   toast(state.ranges ? 'Every defence’s range is showing. Darker ground is covered twice; clear ground isn’t covered at all.' : 'Ranges hidden.', { type: 'info', duration: 2600 });
+}
+
+/* =========================================================== the land == */
+
+const OBSTACLE_ICON = { bush: '🌿', grove: '🌳', pines: '🌲', rocks: '🪨', boulder: '⛰️', stump: '🪵' };
+
+/** A tap on what covers the land: what it is, and Clear for its price (or the town hall it needs). */
+function openObstacle(o) {
+  state.pop = `obstacle:${o.id}`;
+  releaseCanvases(refs.pop);
+  clear(refs.pop);
+  const { cost, townHall: need, name } = clearCost(o.kind, o.ring);
+  const th = townHall();
+  const stale = !state.land.rules || !landRulesMatch(state.land.rules);
+  let why = null;
+  if (stale) why = 'The game was updated: reload, or run the latest Kindlekeep migration.';
+  else if (need > th) why = `Needs a level ${need} town hall. More land opens as the town hall grows.`;
+  else if (state.wallet.gold < cost) why = `You need ${formatNumber(cost - state.wallet.gold)} more gold.`;
+  const tiles = BALANCE.land.obstacle * BALANCE.land.obstacle;
+  refs.pop.append(...[
+    el('div', { class: 'keep-pop__head' }, [
+      el('span', { class: 'keep-pop__art keep-pop__emoji', 'aria-hidden': 'true', text: OBSTACLE_ICON[o.kind] ?? '🌿' }),
+      el('h2', { class: 'keep-pop__title', id: 'pop-title', tabindex: '-1', text: name }),
+      el('button', { class: 'btn btn--icon keep-pop__close', type: 'button', 'aria-label': 'Close', text: '×', onclick: closePop }),
+    ]),
+    el('p', { class: 'keep-pop__blurb', text: `Clearing it opens ${tiles} tiles of land to build on. Ring ${o.ring} of ${BALANCE.land.rings.length}: the further out, the more it costs.` }),
+    why ? el('p', { class: 'keep-reason', text: why }) : null,
+    el('div', { class: 'keep-pop__actions' }, [
+      el('button', {
+        class: 'btn btn--primary', type: 'button', disabled: Boolean(why),
+        onclick: (e) => clearObstacle(o, e.currentTarget),
+      }, ['Clear · ', coinIcon(), ` ${formatNumber(cost)}`]),
+    ]),
+  ].filter(Boolean));
+  refs.pop.hidden = false;
+  requestAnimationFrame(() => refs.pop.querySelector('h2')?.focus({ preventScroll: true }));
+}
+
+async function clearObstacle(o, button) {
+  setBusy(button, true, 'Clearing…');
+  try {
+    const r = await call('game_clear_obstacle', { p_profile: state.profile.id, p_obstacle: o.id }, 'Couldn’t clear that.');
+    state.obstacles = state.obstacles.filter((x) => x.id !== o.id);
+    closePop();
+    scene.puff(o);
+    keepSound.play('boom', { volume: 0.35 });
+    setWallet(r.wallet);
+    pushScene();
+    toast(`${clearCost(o.kind, o.ring).name} cleared: ${BALANCE.land.obstacle * BALANCE.land.obstacle} more tiles to build on.`, { type: 'success', duration: 2400 });
+  } catch (error) {
+    if (button.isConnected) setBusy(button, false);
+    toast(error.message, { type: 'error' });
+  }
 }
 
 /* ============================================================= placing == */
@@ -2987,8 +3072,21 @@ function pushScene() {
     levels: state.levels,
     mode: scouting ? 'scout' : 'own',
     flag: scouting ? scouting.profile.avatar_color : state.profile.avatar_color,
+    obstacles: scouting ? (scouting.obstacles ?? []) : state.obstacles,
+    landEdge: scouting ? null : landEdge(),
   });
   refreshLife();
+}
+
+/** The outer edge of the rings this town hall may clear (tiles), for the dashed line while building. */
+function landEdge() {
+  if (state.land.missing) return null;
+  const L = BALANCE.land;
+  const th = townHall();
+  const rings = L.rings.filter((r) => r.town_hall <= th).length;
+  const mid = (L.grid - L.open) / 2;
+  const a = Math.max(0, mid - rings * L.obstacle);
+  return { x0: a, y0: a, x1: L.grid - a, y1: L.grid - a };
 }
 
 /* ============================================================== village == */
@@ -2998,10 +3096,11 @@ function refreshLife() {
   if (!life) return;
   const list = state.scouting ? state.scouting.buildings : state.buildings;
   life.setMode(state.scouting ? 'scout' : 'own');
+  const obstacles = (state.scouting ? state.scouting.obstacles : state.obstacles) ?? [];
   life.setLayout(list.filter((b) => state.types.get(b.type)).map((b) => ({
     id: b.id, type: b.type, x: b.x, y: b.y, w: state.types.get(b.type).width, h: state.types.get(b.type).height,
     level: levelNow(b), building: isBuilding(b),
-  })));
+  })), obstacles.map((o) => ({ x: o.x, y: o.y, w: BALANCE.land.obstacle, h: BALANCE.land.obstacle })));
   if (!state.scouting) life.setWallet({ gold: state.wallet.gold, cap: capacity() });
   const guards = (state.scouting ? state.scouting.guards : state.guards) ?? [];
   life.setGuards(guards.filter((g) => guardReady(g)).map((g) => ({ kind: g.kind, post: g.post })));
@@ -3212,8 +3311,9 @@ export async function initKeepPage() {
 
   try {
     state.wallet = await call('game_open', { p_profile: profile.id, p_timezone: deviceTimezone() }, `Couldn’t open ${GAME_NAME}.`);
-    const [keep, profiles] = await Promise.all([loadKeep(profile.id), listProfiles(), loadCatalogue(), loadGuardTypes()]);
+    const [keep, profiles] = await Promise.all([loadKeep(profile.id), listProfiles(), loadCatalogue(), loadGuardTypes(), loadLandRules()]);
     state.buildings = keep.buildings;
+    state.obstacles = keep.obstacles;
     state.characters = keep.characters;
     state.guards = keep.guards;
     state.homeHero = keep.home;
@@ -3239,6 +3339,8 @@ export async function initKeepPage() {
         return { x: r.left + cam.ox + tx * TILE * cam.s, y: r.top + cam.oy + ty * TILE * TILT * cam.s };
       },
       get edit() { return scene.edit; },
+      obstacles: () => state.obstacles.map((o) => ({ ...o })),
+      tapObstacle: (id) => { const o = state.obstacles.find((x) => x.id === id); if (o) openObstacle(o); },
       get selection() { return [...state.selection]; },
       get camera() { return scene.camera; },
       lookAt: (tx, ty) => scene.lookAt(tx, ty),
@@ -3255,6 +3357,15 @@ export async function initKeepPage() {
       select(b.id);
     },
     onCollect: (b, at) => collectFromBubble(b, at),
+    onObstacle(o) {
+      keepSound.wake();
+      if (state.scouting) { toast(`${clearCost(o.kind, o.ring).name}: ${state.scouting.profile.name} hasn’t cleared it yet.`, { type: 'info', duration: 2000 }); return; }
+      closeSheet();
+      openObstacle(o);
+    },
+    showLandEdge: () => state.buildMode,
+    // Before the village migration the server's plot is the old 20 × 20.
+    landOk: (x, y, w, h) => !state.land.missing || (x + w <= 20 && y + h <= 20),
     // Something lifted off as a ghost (a building dragged, a card dropped): the toolbar takes over.
     onEdit(edit) {
       if (!edit) return;
@@ -3323,6 +3434,7 @@ export async function initKeepPage() {
       state.wallet = await call('game_open', { p_profile: profile.id, p_timezone: deviceTimezone() }, `Couldn’t refresh ${GAME_NAME}.`);
       const keep = await loadKeep(profile.id);
       state.buildings = keep.buildings;
+      state.obstacles = keep.obstacles;
       state.characters = keep.characters;
       state.guards = keep.guards;
       state.homeHero = keep.home;

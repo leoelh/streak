@@ -15,36 +15,24 @@
 --                      final layout, so a row of walls can slide along itself
 --   game_upgrade_many  several instant upgrades (walls) in one go
 --
+-- Step 1, more land:
+--   game_land_rules    BALANCE.land, mirrored (the server charges from it)
+--   game_obstacles     what covers each keep's land, 2 x 2 patches in rings
+--   plot_size          every keep on the old 20 x 20 moves into the middle
+--                      of the 32 x 32 plot, once
+--   game_clear_obstacle  clears one for gold, if the town hall allows its ring
+--   game__ensure, game__starter_defenses  replaced: the town hall in the
+--                      middle of the bigger plot, the land laid out
+--   game_battle_rules  version 3, plot 32 (the raid's field grows with it)
+--
 -- Like every game function: security definer, granted to authenticated
 -- only, the client never sends an amount.
 
 -- --------------------------------------------------------------------
 -- The plot.
 -- --------------------------------------------------------------------
-create or replace function public.game__land_ok(p_profile uuid, p_x integer, p_y integer, p_w integer, p_h integer)
-returns boolean
-language sql stable security definer set search_path = public, pg_temp
-as $$
-  select p_x >= 0 and p_y >= 0 and p_x + p_w <= 20 and p_y + p_h <= 20;
-$$;
-
-create or replace function public.game__fits(p_profile uuid, p_type text, p_x integer, p_y integer, p_ignore uuid default null)
-returns boolean
-language sql stable security definer set search_path = public, pg_temp
-as $$
-  select public.game__land_ok(p_profile, p_x, p_y, t.width, t.height)
-     and not exists (
-       select 1
-       from public.game_buildings b
-       join public.game_building_types bt on bt.type = b.type
-       where b.profile_id = p_profile
-         and (p_ignore is null or b.id <> p_ignore)
-         and p_x < b.x + bt.width and b.x < p_x + t.width
-         and p_y < b.y + bt.height and b.y < p_y + t.height
-     )
-  from public.game_building_types t
-  where t.type = p_type;
-$$;
+-- game__land_ok and game__fits are in the land section below (a sql
+-- function needs what it calls to exist first).
 
 -- --------------------------------------------------------------------
 -- Several copies of one building, for walls and traps (instant builds
@@ -285,10 +273,365 @@ begin
 end;
 $$;
 
+-- ====================================================================
+-- Step 1, the land: a 32 x 32 plot. The middle 20 x 20 is open; the rest
+-- is covered by 2 x 2 obstacles in three rings, cleared for gold once the
+-- town hall reaches the ring's level. Every number is BALANCE.land in
+-- js/keep-balance.js, MIRRORED in game_land_rules below: change both.
+-- ====================================================================
+
+create table if not exists public.game_land_rules (
+  id          integer primary key check (id = 1),
+  rules       jsonb not null,
+  updated_at  timestamptz not null default now()
+);
+
+insert into public.game_land_rules (id, rules) values (1, '{
+  "version": 1,
+  "grid": 32,
+  "open": 20,
+  "obstacle": 2,
+  "road": { "x": 14, "w": 4 },
+  "rings": [{ "town_hall": 1 }, { "town_hall": 2 }, { "town_hall": 4 }],
+  "kinds": {
+    "bush":    { "name": "Bramble thicket",    "cost": [40, 90, 180],   "weight": 3 },
+    "grove":   { "name": "Oak grove",          "cost": [80, 160, 320],  "weight": 3 },
+    "pines":   { "name": "Stand of pines",     "cost": [90, 180, 360],  "weight": 2 },
+    "rocks":   { "name": "Mossy rocks",        "cost": [120, 240, 480], "weight": 2 },
+    "boulder": { "name": "Great boulder",      "cost": [200, 400, 800], "weight": 1 },
+    "stump":   { "name": "Old stump and logs", "cost": [50, 110, 220],  "weight": 1 }
+  }
+}'::jsonb)
+on conflict (id) do update set rules = excluded.rules, updated_at = now();
+
+-- What covers each keep's land. A row per 2 x 2 patch; cleared_at set
+-- when it's cleared (kept, so a patch is never generated twice).
+create table if not exists public.game_obstacles (
+  profile_id  uuid not null references public.profiles(id) on delete cascade,
+  id          smallint not null,
+  kind        text not null,
+  x           integer not null,
+  y           integer not null,
+  ring        integer not null check (ring between 1 and 9),
+  cleared_at  timestamptz,
+  primary key (profile_id, id)
+);
+
+alter table public.game_land_rules enable row level security;
+alter table public.game_obstacles enable row level security;
+drop policy if exists game_land_rules_read on public.game_land_rules;
+create policy game_land_rules_read on public.game_land_rules for select to authenticated using (true);
+drop policy if exists game_obstacles_read on public.game_obstacles;
+create policy game_obstacles_read on public.game_obstacles for select to authenticated using (true);
+
+-- Every keep built on the old 20 x 20 plot moves into the middle of the new
+-- one, once (plot_size says which it's on; new keeps start at 32).
+-- the first file allowed 0..19; the plot is 0..31 now (BALANCE.land.grid)
+alter table public.game_buildings drop constraint if exists game_buildings_x_check;
+alter table public.game_buildings drop constraint if exists game_buildings_y_check;
+alter table public.game_buildings add constraint game_buildings_x_check check (x between 0 and 31);
+alter table public.game_buildings add constraint game_buildings_y_check check (y between 0 and 31);
+alter table public.game_profiles add column if not exists plot_size integer not null default 20;
+update public.game_buildings b
+   set x = b.x + 6, y = b.y + 6
+  from public.game_profiles p
+ where p.profile_id = b.profile_id and p.plot_size = 20;
+update public.game_profiles set plot_size = 32 where plot_size = 20;
+alter table public.game_profiles alter column plot_size set default 32;
+
+-- Covers a keep's land, the first time it's needed: every 2 x 2 patch
+-- outside the open middle, except the road in from the south and anything
+-- already built. Its kind is picked by weight from a hash of the keep and
+-- the spot, so it never changes.
+create or replace function public.game__ensure_land(p_profile uuid)
+returns void
+language plpgsql security definer set search_path = public, pg_temp
+as $$
+declare
+  r jsonb;
+  g integer;
+  ob integer;
+  mid integer;
+  rx integer;
+  rw integer;
+  total integer;
+begin
+  if exists (select 1 from public.game_obstacles where profile_id = p_profile) then
+    return;
+  end if;
+  select rules into r from public.game_land_rules where id = 1;
+  if r is null then
+    return;
+  end if;
+  g := (r->>'grid')::integer;
+  ob := (r->>'obstacle')::integer;
+  mid := (g - (r->>'open')::integer) / 2;
+  rx := (r #>> '{road,x}')::integer;
+  rw := (r #>> '{road,w}')::integer;
+  select sum((value->>'weight')::integer) into total from jsonb_each(r->'kinds');
+
+  insert into public.game_obstacles (profile_id, id, kind, x, y, ring)
+  select p_profile, (row_number() over (order by c.gy, c.gx))::smallint, k.kind, c.gx, c.gy, c.ring
+  from (
+    select gx, gy,
+      greatest(
+        case when gx < mid then (mid - gx + ob - 1) / ob when gx >= g - mid then (gx - (g - mid)) / ob + 1 else 0 end,
+        case when gy < mid then (mid - gy + ob - 1) / ob when gy >= g - mid then (gy - (g - mid)) / ob + 1 else 0 end
+      ) as ring,
+      mod(abs(hashtext(p_profile::text || ':' || gx || ':' || gy)), total) as h
+    from generate_series(0, g - ob, ob) gx cross join generate_series(0, g - ob, ob) gy
+  ) c
+  cross join lateral (
+    select w.kind from (
+      select key as kind, sum((value->>'weight')::integer) over (order by key) as hi
+      from jsonb_each(r->'kinds')
+    ) w
+    where c.h < w.hi
+    order by w.hi
+    limit 1
+  ) k
+  where c.ring > 0
+    and not (c.gy >= g - mid and c.gx + ob > rx and c.gx < rx + rw)
+    and not exists (
+      select 1 from public.game_buildings b join public.game_building_types t on t.type = b.type
+      where b.profile_id = p_profile
+        and c.gx < b.x + t.width and b.x < c.gx + ob
+        and c.gy < b.y + t.height and b.y < c.gy + ob
+    )
+  on conflict do nothing;
+end;
+$$;
+
+-- Inside the plot, and off every obstacle still standing.
+create or replace function public.game__land_ok(p_profile uuid, p_x integer, p_y integer, p_w integer, p_h integer)
+returns boolean
+language sql stable security definer set search_path = public, pg_temp
+as $$
+  select coalesce((
+    select p_x >= 0 and p_y >= 0 and p_x + p_w <= (r.rules->>'grid')::integer and p_y + p_h <= (r.rules->>'grid')::integer
+       and not exists (
+         select 1 from public.game_obstacles o
+         where o.profile_id = p_profile and o.cleared_at is null
+           and p_x < o.x + (r.rules->>'obstacle')::integer and o.x < p_x + p_w
+           and p_y < o.y + (r.rules->>'obstacle')::integer and o.y < p_y + p_h
+       )
+    from public.game_land_rules r where r.id = 1
+  ), p_x >= 0 and p_y >= 0 and p_x + p_w <= 20 and p_y + p_h <= 20);
+$$;
+
+-- Fits: on open land and clear of every building.
+create or replace function public.game__fits(p_profile uuid, p_type text, p_x integer, p_y integer, p_ignore uuid default null)
+returns boolean
+language sql stable security definer set search_path = public, pg_temp
+as $$
+  select public.game__land_ok(p_profile, p_x, p_y, t.width, t.height)
+     and not exists (
+       select 1
+       from public.game_buildings b
+       join public.game_building_types bt on bt.type = b.type
+       where b.profile_id = p_profile
+         and (p_ignore is null or b.id <> p_ignore)
+         and p_x < b.x + bt.width and b.x < p_x + t.width
+         and p_y < b.y + bt.height and b.y < p_y + t.height
+     )
+  from public.game_building_types t
+  where t.type = p_type;
+$$;
+
+-- Clears one obstacle: its ring must be open to this town hall, and it
+-- costs gold by its kind and ring (game_land_rules). The land is open at once.
+create or replace function public.game_clear_obstacle(p_profile uuid, p_obstacle integer)
+returns jsonb
+language plpgsql security definer set search_path = public, pg_temp
+as $$
+declare
+  v_gold integer;
+  o public.game_obstacles%rowtype;
+  r jsonb;
+  v_name text;
+  v_cost integer;
+  v_need integer;
+  v_th integer;
+begin
+  perform public.game__ensure(p_profile, null);
+  select gold into v_gold from public.game_profiles where profile_id = p_profile for update;
+  select * into o from public.game_obstacles where profile_id = p_profile and id = p_obstacle for update;
+  if o.profile_id is null then
+    raise exception 'That isn''t on your land. Reload and try again.';
+  end if;
+  if o.cleared_at is not null then
+    raise exception 'That''s already cleared.';
+  end if;
+  select rules into r from public.game_land_rules where id = 1;
+  v_name := coalesce(r #>> array['kinds', o.kind, 'name'], 'Overgrowth');
+  v_cost := (r #> array['kinds', o.kind, 'cost'] ->> (o.ring - 1))::integer;
+  v_need := (r -> 'rings' -> (o.ring - 1) ->> 'town_hall')::integer;
+  if v_cost is null or v_need is null then
+    raise exception 'That can''t be cleared yet.';
+  end if;
+  v_th := public.game__town_hall(p_profile);
+  if v_need > v_th then
+    raise exception 'Clearing the % needs a level % town hall: more land opens as the town hall grows.', lower(v_name), v_need;
+  end if;
+  if v_gold < v_cost then
+    raise exception 'Not enough gold: clearing the % costs %, you have %.', lower(v_name), v_cost, v_gold;
+  end if;
+  update public.game_obstacles set cleared_at = now() where profile_id = p_profile and id = p_obstacle;
+  update public.game_profiles set gold = gold - v_cost, updated_at = now() where profile_id = p_profile;
+  return jsonb_build_object('obstacle', o.id, 'cost', v_cost, 'wallet', public.game__wallet(p_profile));
+end;
+$$;
+
+-- Starter defences, as before but on the bigger plot: an archer tower, a
+-- cannon and a guard post next to the town hall, three spearmen, a ring of
+-- walls. Once per keep (the ledger row 'starter' / 'defenses').
+create or replace function public.game__starter_defenses(p_profile uuid)
+returns void
+language plpgsql security definer set search_path = public, pg_temp
+as $$
+declare
+  v_th public.game_buildings%rowtype;
+  v_grid integer := coalesce((select (rules->>'grid')::integer from public.game_land_rules where id = 1), 20);
+  v_level integer;
+  v_new integer;
+  v_type text;
+  v_dx integer;
+  v_dy integer;
+  v_x integer;
+  v_y integer;
+  v_post uuid;
+  v_minx integer;
+  v_miny integer;
+  v_maxx integer;
+  v_maxy integer;
+  v_walls integer;
+  v_limit integer;
+  v_tile record;
+begin
+  select * into v_th from public.game_buildings where profile_id = p_profile and type = 'townhall' limit 1;
+  if v_th.id is null then
+    return;
+  end if;
+  insert into public.game_rewards (profile_id, source, source_id, date, gold, gems, contents)
+  values (p_profile, 'starter', 'defenses', date '2000-01-01', 0, 0,
+          jsonb_build_object('buildings', jsonb_build_array('archer', 'cannon', 'guardpost'), 'guards', 3))
+  on conflict do nothing;
+  get diagnostics v_new = row_count;
+  if v_new = 0 then
+    return;
+  end if;
+  v_level := greatest(v_th.level, 1);
+  v_minx := v_th.x; v_miny := v_th.y; v_maxx := v_th.x + 3; v_maxy := v_th.y + 3;
+
+  foreach v_type in array array['archer', 'cannon', 'guardpost'] loop
+    if not exists (select 1 from public.game_buildings where profile_id = p_profile and type = v_type) then
+      v_dx := case v_type when 'cannon' then 4 else -2 end;
+      v_dy := case v_type when 'guardpost' then 4 else -2 end;
+      select gx, gy into v_x, v_y
+      from generate_series(0, v_grid - 2) gx cross join generate_series(0, v_grid - 2) gy
+      where public.game__fits(p_profile, v_type, gx, gy)
+      order by abs(gx - (v_th.x + v_dx)) + abs(gy - (v_th.y + v_dy)), gy, gx
+      limit 1;
+      if v_x is not null then
+        insert into public.game_buildings (profile_id, type, level, x, y)
+        values (p_profile, v_type, 1, v_x, v_y);
+        v_minx := least(v_minx, v_x); v_miny := least(v_miny, v_y);
+        v_maxx := greatest(v_maxx, v_x + 1); v_maxy := greatest(v_maxy, v_y + 1);
+      end if;
+    end if;
+  end loop;
+
+  select id into v_post from public.game_buildings
+   where profile_id = p_profile and type = 'guardpost' order by created_at, id limit 1;
+  if v_post is not null then
+    insert into public.game_guards (profile_id, post, kind, ready_at)
+    select p_profile, v_post, 'spearman', now() from generate_series(1, 3);
+  end if;
+
+  v_minx := greatest(v_minx - 1, 0); v_miny := greatest(v_miny - 1, 0);
+  v_maxx := least(v_maxx + 1, v_grid - 1); v_maxy := least(v_maxy + 1, v_grid - 1);
+  select count(*) into v_walls from public.game_buildings where profile_id = p_profile and type = 'wall';
+  select max_count into v_limit from public.game_building_limits where type = 'wall' and town_hall = v_level;
+  for v_tile in
+    select gx as x, gy as y
+    from generate_series(v_minx, v_maxx) gx cross join generate_series(v_miny, v_maxy) gy
+    where gx in (v_minx, v_maxx) or gy in (v_miny, v_maxy)
+    order by gy, gx
+  loop
+    exit when v_walls >= coalesce(v_limit, 0);
+    if public.game__fits(p_profile, 'wall', v_tile.x, v_tile.y) then
+      insert into public.game_buildings (profile_id, type, level, x, y) values (p_profile, 'wall', 1, v_tile.x, v_tile.y);
+      v_walls := v_walls + 1;
+    end if;
+  end loop;
+end;
+$$;
+
+-- The wallet, the town hall in the middle of the plot, the two starter
+-- heroes, the land and the starter defences, the first time a profile
+-- plays. On every later call it only makes sure the land is laid out.
+create or replace function public.game__ensure(p_profile uuid, p_timezone text default null)
+returns void
+language plpgsql security definer set search_path = public, pg_temp
+as $$
+declare
+  v_tz text := 'Africa/Casablanca';
+  v_created integer;
+  v_grid integer := coalesce((select (rules->>'grid')::integer from public.game_land_rules where id = 1), 20);
+begin
+  if p_timezone is not null then
+    begin
+      perform now() at time zone p_timezone;   -- throws for a name Postgres doesn't know
+      v_tz := p_timezone;
+    exception when others then
+      v_tz := 'Africa/Casablanca';
+    end;
+  end if;
+
+  insert into public.game_profiles (profile_id, gold, gems, timezone)
+  values (p_profile, 500, 20, v_tz)
+  on conflict (profile_id) do nothing;
+  get diagnostics v_created = row_count;
+  if v_created = 0 then
+    perform public.game__ensure_land(p_profile);
+    return;
+  end if;
+
+  insert into public.game_buildings (profile_id, type, level, x, y)
+  values (p_profile, 'townhall', 1, v_grid / 2 - 2, v_grid / 2 - 2);
+  perform public.game__ensure_land(p_profile);
+
+  insert into public.game_characters (profile_id, character) values
+    (p_profile, 'knight'), (p_profile, 'archer')
+  on conflict do nothing;
+
+  insert into public.game_rewards (profile_id, source, source_id, date, gold, gems, contents)
+  values (p_profile, 'starter', '', public.game__today(p_profile), 500, 20,
+          jsonb_build_object('characters', jsonb_build_array('knight', 'archer')))
+  on conflict do nothing;
+
+  perform public.game__starter_defenses(p_profile);
+end;
+$$;
+
+-- Lay out the land of every keep that already exists.
+select public.game__ensure_land(profile_id) from public.game_profiles;
+
+-- The raid's field grows with the plot. MIRRORS serverRules(): version 3,
+-- plot 32 (BALANCE.version and BALANCE.battle.plot).
+update public.game_battle_rules
+   set rules = rules || '{"version": 3, "plot": 32}'::jsonb, updated_at = now()
+ where id = 1;
+
 -- --------------------------------------------------------------------
 -- Who may call what.
 -- --------------------------------------------------------------------
 revoke execute on function public.game__land_ok(uuid, integer, integer, integer, integer) from public, anon, authenticated;
+revoke execute on function public.game__ensure_land(uuid) from public, anon, authenticated;
+revoke execute on function public.game__ensure(uuid, text) from public, anon, authenticated;
+revoke execute on function public.game__starter_defenses(uuid) from public, anon, authenticated;
+revoke execute on function public.game_clear_obstacle(uuid, integer) from public, anon;
+grant execute on function public.game_clear_obstacle(uuid, integer) to authenticated;
 revoke execute on function public.game__fits(uuid, text, integer, integer, uuid) from public, anon, authenticated;
 revoke execute on function public.game_build_many(uuid, text, jsonb) from public, anon;
 revoke execute on function public.game_move_many(uuid, jsonb) from public, anon;

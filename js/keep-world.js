@@ -1,7 +1,7 @@
 /**
  * The land round the keep, and the life in it.
  *
- * The keep's 20×20 plot sits in a valley: a cliff along the back with a
+ * The keep's plot (BALANCE.land.grid tiles square) sits in a valley: a cliff along the back with a
  * plateau and hills above it, a river coming over the cliff as a waterfall
  * and running down the right side under a bridge, a dirt road up to the keep
  * from the south, forests on every side and fog where the world ends.
@@ -18,17 +18,29 @@
  * Positions are in tiles (TILE across, TILE×TILT deep), like the buildings.
  */
 
-import { TILE, TILT, drawCharacter } from './keep-art.js?v=61';
+import { TILE, TILT, drawCharacter } from './keep-art.js?v=62';
+import { BALANCE } from './keep-balance.js?v=62';
 import {
   TAU, rgba, mix, shade, rrect, circle, ellipse, paint, texture, blob,
   sprite, drawSprite, seeded, hash2,
-} from './keep-paint.js?v=61';
+} from './keep-paint.js?v=62';
 
 const D = TILE * TILT;           // world pixels per tile, going down
-export const PLOT = 20;
+export const PLOT = BALANCE.land.grid;
+
+/*
+ * The valley was laid out round a 20-tile plot. Its tile positions are
+ * kept as they were and stretched onto the plot as it is now: the middle
+ * stretches with the plot, and anything outside keeps its distance from
+ * the plot's edge, so the river, the roads, the cliff and the forests stay
+ * where they belong round a bigger keep.
+ */
+const OLD = 20;
+const S = (v) => (v <= 0 ? v : v >= OLD ? v + (PLOT - OLD) : (v * PLOT) / OLD);
+const SP = ([x, y]) => [S(x), S(y)];
 
 /** The world's edge, in tiles: how far the camera may roam. */
-export const WORLD = { x0: -14, x1: 34, y0: -12, y1: 31 };
+export const WORLD = { x0: -14, x1: S(34), y0: -12, y1: S(31) };
 export const WORLD_PX = { left: WORLD.x0 * TILE, right: WORLD.x1 * TILE, top: WORLD.y0 * D, bottom: WORLD.y1 * D };
 
 /* ============================================================== layout == */
@@ -36,14 +48,16 @@ export const WORLD_PX = { left: WORLD.x0 * TILE, right: WORLD.x1 * TILE, top: WO
 const px = ([x, y]) => [x * TILE, y * D];
 
 // Polylines in tiles.
-const RIVER = [[23.6, -12.5], [24.6, -8.5], [25.4, -5.8], [25.1, -1], [26.2, 4], [25.5, 9], [26.4, 14], [25.6, 20], [27, 26], [26.2, 32]];
+const RIVER = [[23.6, -12.5], [24.6, -8.5], [25.4, -5.8], [25.1, -1], [26.2, 4], [25.5, 9], [26.4, 14], [25.6, 20], [27, 26], [26.2, 32]].map(SP);
 const RIVER_W = 2.7;
+const ROAD_IN = BALANCE.land.road.x + BALANCE.land.road.w / 2;   // where the south road meets the plot
 const ROADS = [
-  { pts: [[8.6, 32], [9.2, 28.5], [11.2, 25.4], [10.2, 22.4], [10, 20.4]], w: 2.1 },
-  { pts: [[20.4, 10.5], [23.5, 10.8], [26, 11.4], [29, 11.2], [31.5, 10.4], [35, 10.8]], w: 1.8 },
-  { pts: [[-0.4, 13], [-3, 13.6], [-6.5, 12.6], [-10, 14], [-15, 13.4]], w: 1.5 },
+  // up from the south and on through the plot's own open road to the keep
+  { pts: [...[[8.6, 32], [9.2, 28.5], [11.2, 25.4], [10.2, 22.4]].map(SP), [ROAD_IN, PLOT + 0.4], [ROAD_IN, PLOT - 2.5], [ROAD_IN, PLOT - 5.6]], w: 2.1 },
+  { pts: [[20.4, 10.5], [23.5, 10.8], [26, 11.4], [29, 11.2], [31.5, 10.4], [35, 10.8]].map(SP), w: 1.8 },
+  { pts: [[-0.4, 13], [-3, 13.6], [-6.5, 12.6], [-10, 14], [-15, 13.4]].map(SP), w: 1.5 },
 ];
-const BRIDGE = { x: 25.95, y: 11.35 };   // where the east road crosses the river
+const BRIDGE = { x: S(25.95), y: S(11.35) };   // where the east road crosses the river
 
 /** The foot of the cliff along the back, in tiles, by x. */
 const cliffBase = (x) => -6.2 + Math.sin(x * 0.35) * 0.55 + Math.sin(x * 0.13 + 1) * 0.6;
@@ -116,7 +130,9 @@ const TUFTS = [];
     // close round the keep, where a raid's drop band hides them
     [-2.6, 3, 2], [-2.6, 16, 2], [3, -2.4, 2], [16, -2.5, 2], [22.6, 3, 2], [22.4, 17, 2], [4, 22.6, 2], [16.5, 22.8, 2],
   ];
-  for (const [cx, cy, n] of clumps) {
+  for (const [cx0, cy0, n] of clumps) {
+    const cx = S(cx0);
+    const cy = S(cy0);
     for (let i = 0; i < n * 3; i += 1) {
       const x = (cx + (rnd() - 0.5) * n * 1.8) * TILE;
       const y = (cy + (rnd() - 0.5) * n * 1.4) * D;
@@ -142,9 +158,9 @@ const TUFTS = [];
   for (let i = 0; i < 90; i += 1) {
     const x = W.left + rnd() * (W.right - W.left);
     const y = W.top + rnd() * (W.bottom - W.top);
-    if (busy(x, y, -2.8) && !(x > -3 * TILE && x < 23 * TILE && y > -3 * D && y < 23 * D && rnd() < 0.3)) continue;
+    if (busy(x, y, -2.8) && !(x > -3 * TILE && x < (PLOT + 3) * TILE && y > -3 * D && y < (PLOT + 3) * D && rnd() < 0.3)) continue;
     if (onCliff(x, y)) continue;
-    if (x > -0.2 * TILE && x < 20.2 * TILE && y > -0.2 * D && y < 20.2 * D) continue;
+    if (x > -0.2 * TILE && x < (PLOT + 0.2) * TILE && y > -0.2 * D && y < (PLOT + 0.2) * D) continue;
     ROCKS.push({ x, y, r: 3 + rnd() * (rnd() < 0.15 ? 12 : 5), seed: Math.floor(rnd() * 1000) });
   }
   for (let i = 0; i < 60; i += 1) {
@@ -172,7 +188,7 @@ const TUFTS = [];
 
 /** Butterflies live near the flowers closest to the keep. */
 const BUTTERFLY_HOMES = FLOWERS.filter((f, i) => i % 5 === 0)
-  .sort((a, b) => Math.hypot(a.x - 320, a.y - 250) - Math.hypot(b.x - 320, b.y - 250))
+  .sort((a, b) => Math.hypot(a.x - (PLOT * TILE) / 2, a.y - (PLOT * D) / 2) - Math.hypot(b.x - (PLOT * TILE) / 2, b.y - (PLOT * D) / 2))
   .slice(0, 9);
 
 /* ============================================================== ground == */
@@ -675,12 +691,120 @@ export function drawTree(c, P, tr, t, bucket, still) {
   c.restore();
 }
 
+/* =========================================================== obstacles == */
+
+/*
+ * What covers the land outside the open middle of the plot until it's
+ * cleared: a 2 × 2 patch of bramble, an oak grove, pines, mossy rocks, a
+ * great boulder, or an old stump with logs. Each kind has three variants,
+ * picked by where it stands, and is painted once into the sprite cache; the
+ * anchor is the patch's top-left tile corner.
+ */
+const OB = 2;   // tiles a side (BALANCE.land.obstacle)
+
+function bush(c, P, x, y, r, tone, seed) {
+  blob(c, x + r * 0.4, y + r * 0.15, r * 1.2, r * 0.45, P.outline, 0.32);
+  c.beginPath();
+  c.arc(x - r * 0.45, y - r * 0.35, r * 0.62, Math.PI * 0.85, Math.PI * 1.9);
+  c.arc(x + r * 0.05, y - r * 0.75, r * 0.7, Math.PI * 1.05, Math.PI * 1.95);
+  c.arc(x + r * 0.55, y - r * 0.3, r * 0.6, Math.PI * 1.2, Math.PI * 2.2);
+  c.quadraticCurveTo(x + r * 0.8, y + r * 0.15, x, y + r * 0.12);
+  c.quadraticCurveTo(x - r * 0.95, y + r * 0.15, x - r * 1.05, y - r * 0.3);
+  c.closePath();
+  const g = c.createLinearGradient(x - r, y - r * 1.4, x + r, y + r * 0.2);
+  g.addColorStop(0, rgba(shade(P, tone, -0.22)));
+  g.addColorStop(1, rgba(shade(P, tone, 0.2)));
+  paint(c, g, P, 1.2);
+  const rnd = seeded(seed);
+  for (let k = 0; k < 4; k += 1) circle(c, x + (rnd() - 0.5) * r * 1.4, y - r * (0.2 + rnd() * 0.7), 1.3, rgba(k % 2 ? P.flower2 : P.btnRed, 0.9));
+}
+
+function stumpAndLog(c, P, x, y, v) {
+  // a log lying on its side
+  c.save();
+  c.translate(x + 12, y + 6);
+  c.rotate(v === 1 ? -0.25 : 0.18);
+  blob(c, 2, 4, 20, 5, P.outline, 0.3);
+  c.beginPath(); rrect(c, -18, -6, 34, 11, 5); paint(c, rgba(P.wood), P, 1.2);
+  line(c, -12, -1, 10, -1, rgba(P.woodDark), 0.9);
+  c.beginPath(); c.ellipse(16, -0.5, 3.6, 5.5, 0, 0, TAU); paint(c, rgba(P.woodLight), P, 1);
+  circle(c, 16, -0.5, 1.6, rgba(P.wood));
+  c.restore();
+  // the stump
+  blob(c, x - 6, y + 3, 14, 5, P.outline, 0.32);
+  c.beginPath(); c.moveTo(x - 18, y); c.lineTo(x - 16, y - 13); c.lineTo(x - 2, y - 13); c.lineTo(x + 1, y); c.closePath();
+  paint(c, rgba(P.woodDark), P, 1.2);
+  c.beginPath(); c.ellipse(x - 9, y - 13, 7.5, 3, 0, 0, TAU); paint(c, rgba(P.woodLight), P, 1.1);
+  c.beginPath(); c.ellipse(x - 9, y - 13, 4, 1.6, 0, 0, TAU); c.strokeStyle = rgba(P.wood); c.lineWidth = 0.9; c.stroke();
+  // mushrooms
+  for (const [mx, my] of [[x - 20, y + 2], [x - 23, y - 1]]) {
+    line(c, mx, my, mx, my - 4, rgba(P.white), 1.6);
+    c.beginPath(); c.ellipse(mx, my - 4.5, 3.2, 2.2, 0, Math.PI, TAU); paint(c, rgba(P.btnRed), P, 0.8);
+  }
+}
+
+function paintObstacle(c, P, kind, variant) {
+  const W = OB * TILE;
+  const H = OB * D;
+  const cx = W / 2;
+  const foot = H - 6;
+  // a patch of rough ground under it
+  c.beginPath(); c.ellipse(cx, H * 0.55, W * 0.48, H * 0.42, 0, 0, TAU);
+  c.fillStyle = rgba(mix(P.grassDark, P.dirt, kind === 'rocks' || kind === 'boulder' ? 0.35 : 0.12), 0.55);
+  c.fill();
+  const rnd = seeded(variant * 97 + kind.length * 13);
+  if (kind === 'grove') {
+    const spots = [[0.3, 0.45, 0.82], [0.72, 0.62, 0.95], [0.42, 0.92, 0.7]];
+    for (const [fx, fy, sz] of spots.slice(0, variant === 2 ? 2 : 3)) {
+      c.save(); c.translate(fx * W, fy * H); paintTree(c, P, rnd() < 0.2 ? 'autumn' : 'oak', sz + rnd() * 0.15, (variant + Math.round(fx * 3)) % 3); c.restore();
+    }
+  } else if (kind === 'pines') {
+    for (const [fx, fy, sz] of [[0.28, 0.5, 0.95], [0.7, 0.42, 1.05], [0.55, 0.95, 0.8]]) {
+      c.save(); c.translate(fx * W, fy * H); paintTree(c, P, 'pine', sz + rnd() * 0.12, variant); c.restore();
+    }
+  } else if (kind === 'bush') {
+    for (const [fx, fy, r] of [[0.28, 0.55, 11], [0.7, 0.5, 12], [0.5, 0.9, 10], [0.86, 0.88, 8]]) bush(c, P, fx * W, fy * H, r + rnd() * 3, rnd() < 0.5 ? P.leaf : P.leafDark, variant * 10 + r);
+  } else if (kind === 'rocks') {
+    rock(c, P, W * 0.32, H * 0.62, 10 + rnd() * 3, variant * 7 + 1);
+    rock(c, P, W * 0.7, H * 0.5, 8 + rnd() * 3, variant * 7 + 2);
+    rock(c, P, W * 0.58, H * 0.92, 6 + rnd() * 2, variant * 7 + 3);
+    bush(c, P, W * 0.15, H * 0.95, 6, P.leafLight, variant);
+  } else if (kind === 'boulder') {
+    rock(c, P, W * 0.5, H * 0.78, 21 + variant * 1.5, variant * 11 + 5);
+    rock(c, P, W * 0.86, H * 0.95, 6, variant * 11 + 6);
+  } else {
+    stumpAndLog(c, P, W * 0.5, foot - 2, variant);
+    bush(c, P, W * 0.85, H * 0.4, 7, P.leaf, variant + 3);
+  }
+}
+
+/** One obstacle as a depth-sorted item ({ y, draw }), its foot at the bottom of its patch. */
+export function obstacleItem(c, P, o, bucket) {
+  const variant = (o.x * 7 + o.y * 13) % 3;
+  const e = sprite(`obst:${P.id}:${o.kind}:${variant}`, bucket, { x: -14, y: -92, w: OB * TILE + 28, h: OB * D + 100 }, (g) => paintObstacle(g, P, o.kind, variant));
+  drawSprite(c, e, o.x * TILE, o.y * D);
+}
+
+/**
+ * The edge of the land that can be cleared now: a dashed line round it
+ * while building (tiles: x0, y0 to x1, y1, exclusive).
+ */
+export function drawLandEdge(c, P, r, k) {
+  c.save();
+  c.setLineDash([10 * k, 7 * k]);
+  c.lineWidth = 2.4 * k;
+  c.strokeStyle = rgba(P.btnGold, 0.9);
+  rrect(c, r.x0 * TILE, r.y0 * D, (r.x1 - r.x0) * TILE, (r.y1 - r.y0) * D, 8);
+  c.stroke();
+  c.restore();
+}
+
 /* ========================================================= live: life == */
 
 /** Villagers walk the lane round the plot and the road up from the south. */
 const LANE = (() => {
   const m = 0.75;
-  return [[-m, -m], [PLOT + m, -m], [PLOT + m, PLOT + m], [10.8, PLOT + m], [10.6, PLOT + 3], [11.2, PLOT + 6], [10.2, PLOT + 3.2], [9.6, PLOT + m], [-m, PLOT + m]]
+  return [[-m, -m], [PLOT + m, -m], [PLOT + m, PLOT + m], [S(10.8), PLOT + m], [S(10.6), PLOT + 3], [S(11.2), PLOT + 6], [S(10.2), PLOT + 3.2], [S(9.6), PLOT + m], [-m, PLOT + m]]
     .map(([x, y]) => [x * TILE, y * D]);
 })();
 const LANE_LEN = (() => {
@@ -907,7 +1031,7 @@ export function drawHaze(c, P, w, h) {
  * gradients are made once per palette and context and reused every frame
  * (they live in world space, so the camera never invalidates them).
  */
-const DOME = { cx: (PLOT * TILE) / 2, cy: (PLOT * D) / 2, rx: 430, ry: 330, h: 290 };
+const DOME = { cx: (PLOT * TILE) / 2, cy: (PLOT * D) / 2, rx: (430 * PLOT) / OLD, ry: (330 * PLOT) / OLD, h: (290 * PLOT) / OLD };
 let domeCache = null;
 
 function domePath(c) {

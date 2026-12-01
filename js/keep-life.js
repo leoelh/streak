@@ -30,16 +30,20 @@
  * always happen. Reduced motion holds everything still.
  */
 
-import { TILE, TILT, drawCharacter } from './keep-art.js?v=61';
-import { footprint, heightOf } from './keep-art-buildings.js?v=61';
-import { rgba, mix, circle, ellipse, line, blob, rrect, paint, hash2, TAU } from './keep-paint.js?v=61';
-import { BALANCE } from './keep-balance.js?v=61';
-import { VILLAGER_LINES } from './keep-data.js?v=61';
-import { keepSound } from './keep-sound.js?v=61';
+import { TILE, TILT, drawCharacter } from './keep-art.js?v=62';
+import { footprint, heightOf } from './keep-art-buildings.js?v=62';
+import { rgba, mix, circle, ellipse, line, blob, rrect, paint, hash2, TAU } from './keep-paint.js?v=62';
+import { BALANCE } from './keep-balance.js?v=62';
+import { VILLAGER_LINES } from './keep-data.js?v=62';
+import { keepSound } from './keep-sound.js?v=62';
 
 const V = BALANCE.village;
 const D = TILE * TILT;
-const PLOT = 20;
+const PLOT = BALANCE.land.grid;
+const MID = (PLOT - BALANCE.land.open) / 2;                       // where the land open from the start begins
+const ROAD = BALANCE.land.road.x + BALANCE.land.road.w / 2;       // the road in from the south, tiles across
+const OLD = 20;                                                   // props were placed round a 20-tile plot
+const S = (v) => (v <= 0 ? v : v >= OLD ? v + (PLOT - OLD) : (v * PLOT) / OLD);
 const M = 3;                     // the margin round the plot that villagers may use
 const N = PLOT + 2 * M;          // the pathing grid is N × N tiles, from -M to PLOT + M - 1
 const CELLS = N * N;
@@ -406,7 +410,7 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
   for (let i = 0; i < GUARD_FROM + V.guards.shown; i += 1) {
     const v = {
       i, role: 'villager', variant: i % 4, size: V.villagers.size, key: 'villager',
-      x: cx(10), y: cy(12), facing: 1, lift: 0, liftTo: 0, ox: ((i * 37) % 11) - 5, oy: ((i * 53) % 7) - 3,
+      x: cx(PLOT / 2), y: cy(PLOT / 2 + 2), facing: 1, lift: 0, liftTo: 0, ox: ((i * 37) % 11) - 5, oy: ((i * 53) % 7) - 3,
       active: false, hidden: false, where: null, path: new Int16Array(PATH_MAX), pathLen: 0, pathAt: 0,
       doing: null, target: null, timer: 0, anim: 'idle', phase: 0, rate: 1.4, item: null, full: false,
       bubble: '', bubbleUntil: 0, leg: 0, free: false, emergeAt: 0, speedK: 1, y0: 0,
@@ -415,7 +419,7 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
     v.draw = (c) => drawVillager(c, v);
     pool.push(v);
   }
-  const chickens = Array.from({ length: V.chickens }, (_, i) => ({ i, x: cx(4 + i), y: cy(PLOT + 1.6), tx: 0, ty: 0, facing: 1, peck: 0, wait: i, y0: 0, draw: null }));
+  const chickens = Array.from({ length: V.chickens }, (_, i) => ({ i, x: cx(S(4) + i), y: cy(PLOT + 1.6), tx: 0, ty: 0, facing: 1, peck: 0, wait: i, y0: 0, draw: null }));
   for (const h of chickens) h.draw = (c) => drawChicken(c, h, cur.P, cur.t);
 
   // particles: a fixed pool, reused
@@ -523,16 +527,30 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
 
   /* --- layout --- */
 
-  function setLayout(list) {
+  // The open part of the plot: round the buildings, a little margin. Wandering and night watches stay in it.
+  let open = { x0: MID, y0: MID, x1: PLOT - MID - 1, y1: PLOT - MID - 1 };
+
+  /** obstacles: [{ x, y, w, h }] still covering the land (they block walking like a building). */
+  function setLayout(list, obstacles = []) {
     buildings = list;
     blocked.fill(0);
     for (const b of list) for (let x = b.x; x < b.x + b.w; x += 1) for (let y = b.y; y < b.y + b.h; y += 1) mark(x, y, b.type === 'wall' ? 2 : 1);
+    for (const o of obstacles) for (let x = o.x; x < o.x + o.w; x += 1) for (let y = o.y; y < o.y + o.h; y += 1) mark(x, y, 1);
+    if (list.length) {
+      open = { x0: PLOT, y0: PLOT, x1: 0, y1: 0 };
+      for (const b of list) {
+        open.x0 = Math.min(open.x0, b.x - 2); open.y0 = Math.min(open.y0, b.y - 2);
+        open.x1 = Math.max(open.x1, b.x + b.w + 1); open.y1 = Math.max(open.y1, b.y + b.h + 1);
+      }
+      open.x0 = Math.max(0, open.x0); open.y0 = Math.max(0, open.y0);
+      open.x1 = Math.min(PLOT - 1, open.x1); open.y1 = Math.min(PLOT - 1, open.y1);
+    }
     townHall = list.find((b) => b.type === 'townhall') ?? null;
     mines = list.filter((b) => b.type === 'goldmine' && b.level >= 1);
     stores = list.filter((b) => b.type === 'vault' && b.level >= 1);
     if (!stores.length && townHall) stores = [townHall];
     // props, each on the free tile nearest where it belongs
-    const th = townHall ?? { x: 8, y: 8, w: 4, h: 4 };
+    const th = townHall ?? { x: PLOT / 2 - 2, y: PLOT / 2 - 2, w: 4, h: 4 };
     const door = nearestFree(th.x + Math.floor(th.w / 2), th.y + th.h);
     const squareI = nearestFree(txOf(door), tyOf(door) + 1);
     props = { cottages: [], lamps: [], forge: null, statue: null, square: null, field: null, smithSpot: -1, door };
@@ -546,16 +564,18 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
       mark(txOf(statueI), tyOf(statueI), 3);
       props.statue = { x: cx(txOf(statueI)), y: cy(tyOf(statueI)) + D * 0.45, i: statueI };
       // two cottages either side of the road in, clear of the forest edge
-      for (const [x, variant] of [[6, 0], [14, 1]]) {
+      for (const [x0, variant] of [[S(6), 0], [S(14), 1]]) {
+        const x = Math.round(x0);
         mark(x, PLOT + 1, 3); mark(x + 1, PLOT + 1, 3);
         props.cottages.push({ x: (x + 1) * TILE, y: (PLOT + 1.95) * D, door: idx(x, PLOT + 2) - 0, variant, smoke: { x: (x + 1) * TILE + 13, y: (PLOT + 1.95) * D - 46 } });
       }
       const sq = props.square;
       props.lamps = [
         { x: sq.x - TILE * 1.6, y: sq.y + 4 }, { x: sq.x + TILE * 1.6, y: sq.y + 4 },
-        { x: 9.7 * TILE, y: (PLOT + 1.2) * D }, { x: 12.3 * TILE, y: (PLOT + 1.2) * D },
+        { x: (ROAD - 1.7) * TILE, y: (PLOT + 1.2) * D }, { x: (ROAD + 1.7) * TILE, y: (PLOT + 1.2) * D },
       ];
-      props.field = { x: -3 * TILE + 6, y: 6 * D, w: 2 * TILE - 8, d: 4 * D };
+      // a field by the cottages, outside the plot, where the road comes in
+      props.field = { x: (S(2.5)) * TILE + 6, y: (PLOT + 0.6) * D, w: 3 * TILE - 8, d: 2.2 * D };
     }
     wallSpots = [];
     perimeter = [];
@@ -566,7 +586,8 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
         if (inGrid(x, y) && !blocked[idx(x, y)]) wallSpots.push(idx(x, y));
       }
     }
-    for (let k = 0; k < PLOT; k += 2) perimeter.push(idx(k, -1), idx(k, PLOT), idx(-1, k), idx(PLOT, k));
+    for (let x = open.x0; x <= open.x1; x += 2) perimeter.push(idx(x, open.y0), idx(x, open.y1));
+    for (let y = open.y0; y <= open.y1; y += 2) perimeter.push(idx(open.x0, y), idx(open.x1, y));
     buildPropItems();
     for (const v of pool) { v.pathLen = 0; v.timer = Math.min(v.timer, 0.3 + v.i * 0.05); }
     populate();   // the town hall's level sets how many are out
@@ -630,7 +651,7 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
         v.size = V.villagers.size + 1;
         v.item = null;
         const post = buildings.find((b) => b.id === g.post);
-        const start = post ? nearestFree(post.x + (v.i % 3) - 1, post.y + post.h) : nearestFree(10, 14);
+        const start = post ? nearestFree(post.x + (v.i % 3) - 1, post.y + post.h) : nearestFree(PLOT / 2, PLOT / 2 + 4);
         v.x = cx(txOf(start)) + v.ox; v.y = cy(tyOf(start)) + v.oy;
         v.hidden = false; v.where = null; v.pathLen = 0; v.timer = (v.i % 5) * 0.4; v.doing = null; v.free = false;
       } else if (!on && v.active) {
@@ -648,7 +669,7 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
         v.variant = v.role === 'miner' ? 2 : v.role === 'kid' ? (v.i % 2 ? 0 : 3) : v.role === 'farmer' ? 0 : v.i % 4;
         v.item = v.role === 'miner' ? 'cart' : v.role === 'builder' || v.role === 'smith' ? 'hammer' : v.role === 'farmer' ? 'hoe' : null;
         // start somewhere free near the middle of things
-        const start = nearestFree(4 + ((v.i * 7) % 12), 4 + ((v.i * 5) % 12));
+        const start = nearestFree(open.x0 + 2 + ((v.i * 7) % Math.max(1, open.x1 - open.x0 - 3)), open.y0 + 2 + ((v.i * 5) % Math.max(1, open.y1 - open.y0 - 3)));
         v.x = cx(txOf(start)) + v.ox; v.y = cy(tyOf(start)) + v.oy;
         v.hidden = false; v.where = null; v.pathLen = 0; v.timer = (v.i % 5) * 0.4; v.doing = null; v.free = false;
       } else if (!on && v.active) {
@@ -679,7 +700,7 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
     if (v.messenger) {
       // in from the road with a heart, a word at the town hall, then back out
       if (v.leg === 0) { v.leg = 1; goTile(v, props.door, 'deliver'); }
-      else if (v.leg === 1) { v.leg = 2; v.item = null; goTile(v, idx(11, PLOT + 2), 'leave'); }
+      else if (v.leg === 1) { v.leg = 2; v.item = null; goTile(v, idx(Math.round(ROAD), PLOT + 2), 'leave'); }
       else { v.active = false; v.messenger = false; }
       return;
     }
@@ -719,7 +740,7 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
         else wander(v);
         return;
       case 'farmer':
-        if (props.field) { v.item = 'hoe'; goTile(v, idx(-3 + (hash2(v.i, now) < 0.5 ? 0 : 1), 6 + Math.floor(hash2(now, v.i) * 4)), 'farm'); }
+        if (props.field) { v.item = 'hoe'; goTile(v, idx(Math.round(S(2.5)) + Math.floor(hash2(v.i, now) * 3), PLOT + 1 + (hash2(now, v.i) < 0.5 ? 0 : 1)), 'farm'); }
         else wander(v);
         return;
       case 'miner':
@@ -772,7 +793,7 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
     if (r < 0.3 && buildings.length) { goBuilding(v, pick(buildings.filter((b) => b.type !== 'wall'), v.i + 5) ?? townHall, 'idle', true); return; }
     if (r < 0.55) { goTile(v, props.square.i, 'idle'); return; }
     if (r < 0.75 && props.cottages.length) { goTile(v, props.cottages[v.i % props.cottages.length].door, 'idle'); return; }
-    goTile(v, nearestFree(Math.floor(hash2(v.i, now) * PLOT), Math.floor(hash2(now, v.i + 1) * PLOT)), 'idle');
+    goTile(v, nearestFree(open.x0 + Math.floor(hash2(v.i, now) * (open.x1 - open.x0 + 1)), open.y0 + Math.floor(hash2(now, v.i + 1) * (open.y1 - open.y0 + 1))), 'idle');
   }
 
   function arrive(v) {
@@ -886,7 +907,7 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
     if (d < 1 || !h.tx) {
       h.wait -= dt;
       if (h.wait <= 0) {
-        h.tx = (3 + hash2(h.i, now) * 6) * TILE;
+        h.tx = (S(3) + hash2(h.i, now) * 6) * TILE;
         h.ty = (PLOT + 1.3 + hash2(now, h.i) * 1.4) * D;
         h.wait = 1 + hash2(h.i + 1, now) * 3;
         if (hash2(h.i, now + 1) < 0.5) h.peck = 1.2;
@@ -990,8 +1011,8 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
     if (props.field && props.field.x + props.field.w > viewIn.left) drawField(c, props.field, P, t);
     if (weather.kind === 'rain' && !low) {
       for (let k = 0; k < V.weather.puddles; k += 1) {
-        const x = (hash2(k, 31) * (PLOT + 4) - 2) * TILE;
-        const y = (k % 2 ? PLOT + 0.6 + hash2(k, 32) * 2 : -1.2 - hash2(k, 33)) * D;
+        const x = (open.x0 + hash2(k, 31) * (open.x1 - open.x0 + 4) - 2) * TILE;
+        const y = (k % 2 ? open.y1 + 0.6 + hash2(k, 32) * 2 : open.y0 - 1.2 - hash2(k, 33)) * D;
         ellipse(c, x, y, 13 + hash2(k, 34) * 8, 4 + hash2(k, 35) * 2, rgba(P.water, 0.55));
         if (weather.kind === 'rain' && !cur.calm) {
           const a = (t * 0.9 + hash2(k, 36)) % 1;
@@ -1206,7 +1227,7 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
     if (v.active) return;
     Object.assign(v, {
       active: true, messenger: true, role: 'messenger', key: 'villager', variant: 1, size: V.villagers.size,
-      item: 'heart', hidden: false, leg: 0, x: 11 * TILE, y: (PLOT + 2.6) * D, pathLen: 0, timer: 0, free: false, speedK: 1,
+      item: 'heart', hidden: false, leg: 0, x: ROAD * TILE, y: (PLOT + 2.6) * D, pathLen: 0, timer: 0, free: false, speedK: 1,
     });
     mood.visitLine = `${name} sends a heart!`;
     if (color) v.variant = 1;

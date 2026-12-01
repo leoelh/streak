@@ -25,20 +25,20 @@
  * buildings, and taps add or remove them.
  */
 
-import { TILE, TILT, readKeepPalette } from './keep-art.js?v=61';
+import { TILE, TILT, readKeepPalette } from './keep-art.js?v=62';
 import {
   drawBuilding, drawBuildingOverlay, drawRubble, footprint, heightOf, lightsOf, smokeOf,
-} from './keep-art-buildings.js?v=61';
+} from './keep-art-buildings.js?v=62';
 import {
   WORLD_PX, drawGround, drawWater, treesInView, drawTree, villagers, drawCritters, drawSmoke, drawFireflies,
-  drawFog, daylight, drawDaylight, drawGlows, drawHaze,
-} from './keep-world.js?v=61';
-import { beginFrame, bucketFor, clearSprites, canvasScale, fitScale, graphics, rgba, rrect } from './keep-paint.js?v=61';
-import { villageClock } from './keep-life.js?v=61';
-import { rangeOf, drawRange } from './keep-ranges.js?v=61';
+  drawFog, daylight, drawDaylight, drawGlows, drawHaze, obstacleItem, drawLandEdge,
+} from './keep-world.js?v=62';
+import { beginFrame, bucketFor, clearSprites, canvasScale, fitScale, graphics, rgba, rrect } from './keep-paint.js?v=62';
+import { villageClock } from './keep-life.js?v=62';
+import { rangeOf, drawRange } from './keep-ranges.js?v=62';
 import {
   GRID, HIDDEN_FROM_SCOUTS, levelNow, isBuilding, buildProgress, secondsLeft, formatDuration, mineStock,
-} from './keep-data.js?v=61';
+} from './keep-data.js?v=62';
 
 const PLOT_W = GRID * TILE;
 const PLOT_D = GRID * TILE * TILT;
@@ -62,7 +62,13 @@ export function createBaseScene(canvas, hooks = {}) {
     mode: 'own',          // 'own' | 'scout' | 'attack'
     flag: null,
     battle: null,         // attack mode: { stateOf(id) -> { destroyed, flash, revealed } }
+    obstacles: [],        // what still covers the land: [{ id, kind, x, y, ring }], 2 × 2 tiles each
+    landEdge: null,       // while building: the edge of the land that can be cleared now (tiles)
+    focus: null,          // attack mode: the tiles the camera fits (the buildings and a margin)
   };
+  const OB = 2;
+  // A cleared obstacle's dust cloud: a few at most, drawn on this canvas.
+  const puffs = [];
   let selectedId = null;
   // { kind: 'place' | 'move', type, multi, paint, items: [{ id, type, x, y, valid, fromX, fromY }] }
   let edit = null;
@@ -114,6 +120,9 @@ export function createBaseScene(canvas, hooks = {}) {
       if (skip ? skip.has(b.id) : b.id === ignore) continue;
       const o = def(b.type);
       if (o && clash(o, b.x, b.y)) return false;
+    }
+    for (const o of data.obstacles) {
+      if (x < o.x + OB && o.x < x + d.width && y < o.y + OB && o.y < y + d.height) return false;
     }
     if (others) {
       for (const it of others) {
@@ -168,6 +177,22 @@ export function createBaseScene(canvas, hooks = {}) {
     return null;
   }
 
+  /** The obstacle under a world point (its patch, or what stands on it). */
+  function obstacleAt(w) {
+    if (data.mode === 'attack') return null;
+    // its own patch of ground first, then what stands up off it (the front one wins)
+    for (const slop of [0, 30]) {
+      let best = null;
+      for (const o of data.obstacles) {
+        const x0 = o.x * TILE;
+        const y0 = o.y * TILE * TILT;
+        if (w.x >= x0 && w.x <= x0 + OB * TILE && w.y >= y0 - slop && w.y <= y0 + OB * TILE * TILT && (!best || o.y > best.y)) best = o;
+      }
+      if (best) return best;
+    }
+    return null;
+  }
+
   /** A gold mine whose coin bubble is under this world point (same place drawBuildingOverlay draws it). */
   function bubbleAt(w) {
     const now = Date.now();
@@ -201,18 +226,19 @@ export function createBaseScene(canvas, hooks = {}) {
    */
   function fit() {
     if (data.mode === 'attack') {
-      // A raid needs the whole field in view: the plot and the drop band round it.
+      // A raid fits what's built (data.focus: the buildings and a few tiles
+      // round them), not the whole plot: on a phone a 32-tile plot would
+      // make troops too small to read. The rest is a pan or a pinch away.
       const m = data.margin ?? 3;
-      // On a phone the band's outer tiles sit just off screen (a pan away):
-      // the plot and a tile either side fill the width, so troops read.
-      const fw = Math.min(GRID + 2, GRID + 2 * m) * TILE;
-      const fd = (GRID + 2 * m) * TILE * TILT;
+      const f = data.focus ?? { x0: -m, y0: -m, x1: GRID + m, y1: GRID + m };
+      const fw = (f.x1 - f.x0) * TILE;
+      const fd = (f.y1 - f.y0) * TILE * TILT;
       const s = Math.min(css.w / (fw + 8), (css.h - 10) / (fd + 70));
-      cam.min = s * 0.9;
+      cam.min = Math.min(s * 0.9, css.w / ((GRID + 2 * m) * TILE));
       cam.max = s * 3.5;
       cam.s = s;
-      cam.ox = css.w / 2 - (PLOT_W / 2) * s;
-      cam.oy = css.h / 2 - (PLOT_D / 2 - 26) * s;
+      cam.ox = css.w / 2 - ((f.x0 + f.x1) / 2) * TILE * s;
+      cam.oy = css.h / 2 - (((f.y0 + f.y1) / 2) * TILE * TILT - 26) * s;
       cam.fitted = true;
       return;
     }
@@ -347,6 +373,7 @@ export function createBaseScene(canvas, hooks = {}) {
     drawWater(c, P, v, tt, bucket);
     life?.drawGround(c, P, tt, v);
     hooks.groundDraw?.(c, { t, cam, view: v, P });
+    if (!battle && data.landEdge && (edit || selectMode || hooks.showLandEdge?.())) drawLandEdge(c, P, data.landEdge, 1 / cam.s);
     if (!battle) drawMarks(c, v, t);
 
     const walls = new Set(data.buildings
@@ -420,6 +447,14 @@ export function createBaseScene(canvas, hooks = {}) {
       if (!calm) smokePoints.push(...smokeOf(b, d, o.level));
     }
     for (const tr of treesInView(v, Boolean(battle))) items.push({ y: tr.y, draw: () => drawTree(c, P, tr, tt, bucket, calm) });
+    if (!battle) {
+      for (const o of data.obstacles) {
+        const x0 = o.x * TILE;
+        const y0 = o.y * TILE * TILT;
+        if (x0 > v.right + 20 || x0 + OB * TILE < v.left - 20 || y0 - 100 > v.bottom || y0 + OB * TILE * TILT < v.top - 10) continue;
+        items.push({ y: y0 + OB * TILE * TILT - 2, draw: () => obstacleItem(c, P, o, bucket) });
+      }
+    }
     if (life) life.collect(items, P, t, v, { calm, scale: cam.s, low: graphics() === 'low' });
     else if (!battle && !calm) items.push(...villagers(P, t, v));
     items.sort((a, b) => a.y - b.y);
@@ -437,6 +472,7 @@ export function createBaseScene(canvas, hooks = {}) {
     }
 
     life?.drawAir(c, P, tt);
+    drawPuffs(c, t);
     if (!battle) {
       if (!calm) life?.smoke(smokePoints);
       drawSmoke(c, P, smokePoints, t);
@@ -525,6 +561,38 @@ export function createBaseScene(canvas, hooks = {}) {
         c.lineWidth = 2.2 * k;
         c.strokeStyle = rgba(P.btnGold, 0.95);
         c.stroke();
+      }
+    }
+  }
+
+  /** Dust, leaves and a glint where an obstacle was cleared. */
+  function drawPuffs(c) {
+    const now = performance.now();
+    for (let i = puffs.length - 1; i >= 0; i -= 1) {
+      const p = puffs[i];
+      const k = (now - p.t0) / 900;
+      if (k >= 1) { puffs.splice(i, 1); continue; }
+      const fade = 1 - k;
+      for (let j = 0; j < 7; j += 1) {
+        const a = (j / 7) * Math.PI * 2 + p.seed;
+        const r = 10 + k * 34;
+        const x = p.x + Math.cos(a) * r;
+        const y = p.y + Math.sin(a) * r * 0.5 - k * 10;
+        c.beginPath(); c.ellipse(x, y, 9 + k * 10, 6 + k * 6, 0, 0, Math.PI * 2);
+        c.fillStyle = rgba(P.dirtLight, 0.45 * fade); c.fill();
+      }
+      for (let j = 0; j < 6; j += 1) {
+        const a = (j / 6) * Math.PI * 2 + p.seed * 2;
+        const x = p.x + Math.cos(a) * (8 + k * 46);
+        const y = p.y - 20 + Math.sin(a) * 14 - Math.sin(k * Math.PI) * 26 + k * 30;
+        c.save(); c.translate(x, y); c.rotate(k * 9 + j);
+        c.fillStyle = rgba(j % 2 ? P.leaf : p.rock ? P.stone : P.leafLight, fade);
+        c.fillRect(-2.5, -1.4, 5, 2.8);
+        c.restore();
+      }
+      if (k < 0.5) {
+        c.beginPath(); c.arc(p.x, p.y - 12, 4 + k * 30, 0, Math.PI * 2);
+        c.strokeStyle = rgba(P.btnGold, 0.8 * (1 - k * 2)); c.lineWidth = 2; c.stroke();
       }
     }
   }
@@ -881,6 +949,10 @@ export function createBaseScene(canvas, hooks = {}) {
     if (mine) { hooks.onCollect?.(mine, { x: e.clientX, y: e.clientY }); return; }
     if (data.mode !== 'attack' && life?.tap(w.x, w.y)) return;
     const b = hit(w);
+    if (!b && data.mode !== 'attack') {
+      const o = obstacleAt(w);
+      if (o) { hooks.onObstacle?.(o, { x: e.clientX, y: e.clientY }); return; }
+    }
     hooks.onTap?.(b, { x: Math.floor(w.x / TILE), y: Math.floor(w.y / (TILE * TILT)) }, { x: w.x / TILE, y: w.y / (TILE * TILT) });
   }
   canvas.addEventListener('pointerup', (e) => release(e));
@@ -1030,6 +1102,12 @@ export function createBaseScene(canvas, hooks = {}) {
       lastInput = performance.now();
     },
     fit() { fit(); },
+    /** A cleared obstacle's dust cloud. */
+    puff(o) {
+      if (puffs.length > 6) puffs.shift();
+      puffs.push({ x: (o.x + OB / 2) * TILE, y: (o.y + OB * 0.7) * TILE * TILT, t0: performance.now(), seed: (o.x * 7 + o.y) % 6, rock: /rock|boulder/.test(o.kind) });
+      lastInput = performance.now();
+    },
     /** Centres the camera on a tile (fractional), at the zoom it has now. */
     lookAt(tx, ty) {
       cam.glide = null;
