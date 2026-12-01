@@ -366,12 +366,13 @@ export function buildValley(THREE, kit, root, P, { high = true } = {}) {
   const tuftGeo = (() => {
     // three thin blades, crossed
     const v = []; const cc = [];
-    const dark = grass[0]; const light = grass[2];
-    for (let b = 0; b < 3; b += 1) {
-      const a = (b / 3) * Math.PI;
-      const dx = Math.cos(a) * 0.09; const dz = Math.sin(a) * 0.09;
-      const lean = (b - 1) * 0.05;
-      v.push(-dx, 0, -dz, dx, 0, dz, lean, 0.32 + b * 0.04, 0);
+    const dark = grass[1]; const light = grass[2].clone().lerp(new THREE.Color(1, 1, 0.85), 0.15);
+    for (let b = 0; b < 5; b += 1) {
+      const a = (b / 5) * Math.PI * 2;
+      const bx = Math.cos(a) * 0.05; const bz = Math.sin(a) * 0.05;
+      const tx = Math.cos(a) * 0.12; const tz = Math.sin(a) * 0.12;
+      const w = 0.025;
+      v.push(bx - Math.sin(a) * w, 0, bz + Math.cos(a) * w, bx + Math.sin(a) * w, 0, bz - Math.cos(a) * w, tx, 0.16 + (b % 2) * 0.05, tz);
       cc.push(dark.r, dark.g, dark.b, dark.r, dark.g, dark.b, light.r, light.g, light.b);
     }
     const g = new THREE.BufferGeometry();
@@ -415,6 +416,117 @@ export function buildValley(THREE, kit, root, P, { high = true } = {}) {
 /** Converts a 2D world point (pixels) to tiles: the 3D ground's units. */
 export const tiles = (x, y) => [toX(x), toZ(y)];
 
+/* =========================================================== obstacles == */
+
+// What covers the land outside the open middle: 2 × 2 patches, each a
+// clump from the kit by its kind (BALANCE.land.kinds), turned by its id.
+const OBSTACLE_ART = {
+  bush: [['trees_A_small', 1.05, 0]],
+  grove: [['trees_A_medium', 1.1, 0]],
+  pines: [['trees_B_medium', 1.12, 0]],
+  stump: [['trees_A_cut', 1.05, 0]],
+  rocks: [['rock_single_B', 3.2, [-0.35, -0.2]], ['rock_single_D', 2.6, [0.4, 0.15]], ['rock_single_A', 2.4, [-0.1, 0.45]]],
+  boulder: [['rock_single_E', 6.2, 0], ['rock_single_C', 2.2, [0.65, 0.5]]],
+};
+
+function createObstacles(THREE, kit, root, valley) {
+  const group = new THREE.Group();
+  group.name = 'obstacles';
+  root.add(group);
+  const sets = new Map();     // model key -> instanced set
+  let sig = '';
+  const hash = (n) => { const x = Math.sin(n * 91.7) * 43758.5; return x - Math.floor(x); };
+  function rebuild(list) {
+    const want = new Map();
+    for (const o of list) for (const [key] of OBSTACLE_ART[o.kind] ?? OBSTACLE_ART.bush) want.set(key, (want.get(key) ?? 0) + 1);
+    // instanced sets grow, never shrink (a cleared patch only drops a copy)
+    for (const [key, n] of want) {
+      const old = sets.get(key);
+      if (old && old.cap >= n) continue;
+      if (old) { group.remove(old.group); }
+      const set = instanced(THREE, kit, key, n + 8);
+      set.cap = n + 8;
+      sets.set(key, set);
+      group.add(set.group);
+    }
+    const used = new Map();
+    for (const o of list) {
+      const cx = o.x + 1;
+      const cz = o.y + 1;
+      const turn = hash(o.id + 1) * Math.PI * 2;
+      for (const [key, size, off] of OBSTACLE_ART[o.kind] ?? OBSTACLE_ART.bush) {
+        const set = sets.get(key);
+        const i = used.get(key) ?? 0;
+        used.set(key, i + 1);
+        const ox = off ? off[0] * Math.cos(turn) - off[1] * Math.sin(turn) : 0;
+        const oz = off ? off[0] * Math.sin(turn) + off[1] * Math.cos(turn) : 0;
+        const x = cx + ox;
+        const z = cz + oz;
+        set.place(i, x, valley.heightAt(x, z) - 0.03, z, turn + i, size * (0.92 + hash(o.id * 3 + i) * 0.16));
+      }
+    }
+    for (const [key, set] of sets) { set.count = used.get(key) ?? 0; set.done(); }
+  }
+  return {
+    update(list = [], mode = 'own') {
+      const shown = mode === 'attack' ? [] : list;
+      const next = `${shown.length}:${shown.length ? shown[0].id + ',' + shown[shown.length - 1].id : ''}:${shown.reduce((n, o) => (n + o.id * 7 + o.x) % 1000003, 0)}`;
+      if (next === sig) return;
+      sig = next;
+      rebuild(shown);
+    },
+  };
+}
+
+/* =============================================================== marks == */
+
+/**
+ * Lines on the ground while building: the grid over the plot, and the
+ * dashed gold edge of the land this town hall may clear.
+ */
+function createMarks(THREE, root) {
+  const G = 32;
+  const pts = [];
+  for (let i = 0; i <= G; i += 1) {
+    pts.push(i, 0.03, 0, i, 0.03, G);
+    pts.push(0, 0.03, i, G, 0.03, i);
+  }
+  const gridGeo = new THREE.BufferGeometry();
+  gridGeo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+  const grid = new THREE.LineSegments(gridGeo, new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.22, depthWrite: false }));
+  grid.visible = false;
+  grid.renderOrder = 2;
+  root.add(grid);
+
+  const edgeGeo = new THREE.BufferGeometry();
+  edgeGeo.setAttribute('position', new THREE.Float32BufferAttribute(new Array(15).fill(0), 3));
+  const edge = new THREE.Line(edgeGeo, new THREE.LineDashedMaterial({ color: 0xffc933, dashSize: 0.45, gapSize: 0.3, transparent: true, opacity: 0.95, depthWrite: false }));
+  edge.visible = false;
+  edge.renderOrder = 3;
+  root.add(edge);
+  let edgeSig = '';
+
+  return {
+    update(f) {
+      const building = f.building && f.data.mode !== 'attack';
+      grid.visible = building;
+      const r = f.data.landEdge;
+      edge.visible = Boolean(building && r);
+      if (edge.visible) {
+        const sig = `${r.x0},${r.y0},${r.x1},${r.y1}`;
+        if (sig !== edgeSig) {
+          edgeSig = sig;
+          const a = edgeGeo.attributes.position;
+          const ring = [[r.x0, r.y0], [r.x1, r.y0], [r.x1, r.y1], [r.x0, r.y1], [r.x0, r.y0]];
+          ring.forEach(([x, z], i) => a.setXYZ(i, x, 0.05, z));
+          a.needsUpdate = true;
+          edge.computeLineDistances();
+        }
+      }
+    },
+  };
+}
+
 /* ============================================================ the keep == */
 
 /**
@@ -430,9 +542,14 @@ export async function createKeep3d(stage, P, { life = null } = {}) {
   root.name = 'keep';
   scene.add(root);
   const valley = buildValley(THREE, kit, root, P, { high: stage.high });
+  const obstacles = createObstacles(THREE, kit, root, valley);
+  const marks = createMarks(THREE, root);
   return {
     kit, valley, root, life,
-    update() {},
+    update(f) {
+      obstacles.update(f.data.obstacles, f.data.mode);
+      marks.update(f);
+    },
     dispose() {
       scene.remove(root);
       disposeTree(root);
