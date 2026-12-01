@@ -352,7 +352,8 @@ function solve(kit, anim, phase, t, seed, dist, work) {
     // knees give, the body tips back and lies down, then fades
     const p = clamp(phase, 0, 1);
     const knees = smooth(clamp(p / 0.35, 0, 1));
-    ly = knees * 14;
+    const down = smooth(clamp((p - 0.25) / 0.45, 0, 1));
+    ly = knees * 14 * (1 - down);   // the knees give, then the legs straighten as the body lands
     lean -= knees * 0.25;
     S.head -= knees * 0.3;
     S.nu = hold.nu * (1 - knees) - 0.6 * knees; S.ne = hold.ne * (1 - knees) + 0.3 * knees;

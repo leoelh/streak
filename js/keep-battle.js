@@ -19,7 +19,7 @@ import { el, clear, prefersReducedMotion, fireConfetti, countUp } from './ui.js?
 import { COIN_SVG } from './gold.js?v=74';
 import { BALANCE, DEFENSES, TRAPS, buildingAt } from './keep-balance.js?v=74';
 import { createBattle, createReplay, roundPos } from './keep-sim.js?v=74';
-import { releaseCanvases } from './keep-paint.js?v=74';
+import { releaseCanvases, blob } from './keep-paint.js?v=74';
 import { createBaseScene } from './keep-scene.js?v=74';
 import { TILE, TILT, drawCharacter, characterCanvas, rgba, mix, readKeepPalette } from './keep-art.js?v=74';
 import { HEIGHTS } from './keep-art-buildings.js?v=74';
@@ -97,6 +97,13 @@ export function openRaid(opts) {
   const flash = new Map();       // building id -> 0..1
   const unitFlash = new Map();   // unit id -> 0..1
   const born = new Map();        // unit id -> clock when it landed
+  // How each piece is shown (never part of the battle, which stays exact):
+  // where it's drawn (eased after the battle's position, so corners turn into
+  // curves and nothing jumps), a nudge away from its neighbours, the way it
+  // faces (turning, not flipping), how far its feet have walked, its last hit.
+  const pieces = new Map();       // unit id -> { x, y, ox, oy, face, dist, speed, hitAt }
+  const fallen = [];             // { key, x, y, face, size, at }: the dead, falling and fading
+  let shownClock = 0;
   const fx = [];
   let clock = 0;
   let last = 0;
@@ -420,14 +427,21 @@ export function openRaid(opts) {
       }
       case 'hitUnit':
         unitFlash.set(e.id, 1);
+        if (pieces.has(e.id)) pieces.get(e.id).hitAt = clock;
         number(wx(e.x), wy(e.y) - 34, e.amount, e.team === 'def' ? 'building' : 'unit');
         if (e.amount >= 200) shake(2);
         break;
-      case 'died':
+      case 'died': {
+        // the body falls where it stood, then fades (drawn by drawFallen)
+        const v = pieces.get(e.id);
+        if (fallen.length > 30) fallen.shift();
+        fallen.push({ key: ART[e.key] ?? e.key, x: v ? v.x + v.ox : wx(e.x), y: v ? v.y + v.oy : wy(e.y), face: v ? Math.sign(v.face) || 1 : 1, size: SIZE[e.key] ?? 38, at: clock, id: e.id });
+        pieces.delete(e.id);
         smoke(wx(e.x), wy(e.y) - 10, 18, 3, P);
         addFx({ type: 'ring', x: wx(e.x), y: wy(e.y), r: 18, color: P.white, width: 2, life: 0.3 });
         if (e.team === 'def' && GUARDS[e.key]) say(`A ${GUARDS[e.key].name.toLowerCase()} fell.`);
         break;
+      }
       case 'shot':
         if (e.team === 'def' && e.kind === 'ball') {
           addFx({ type: 'puff', x: wx(e.x), y: wy(e.y) - 18, r: 7, life: 0.4, rise: 10, color: P.white });
@@ -515,11 +529,18 @@ export function openRaid(opts) {
     else range = null;
     drawFrozen(c, P);
 
-    // Troops, back to front.
+    // Troops (and the fallen), back to front.
     for (const u of S.units) if (!born.has(u.id)) born.set(u.id, clock);
-    const units = S.units.map((u) => ({ u, x: u.px + (u.x - u.px) * alpha, y: u.py + (u.y - u.py) * alpha }))
-      .sort((a, b) => a.y - b.y || a.u.id - b.u.id);
-    for (const it of units) drawUnit(c, it, P, t);
+    const units = S.units.map((u) => ({ u, x: u.px + (u.x - u.px) * alpha, y: u.py + (u.y - u.py) * alpha }));
+    settle(units);
+    const items = units.map((it) => ({ it, y: pieces.get(it.u.id).y + pieces.get(it.u.id).oy }));
+    for (const f of fallen) items.push({ f, y: f.y - 2 });
+    items.sort((a, b) => a.y - b.y);
+    for (const e of items) {
+      if (e.f) drawFallen(c, e.f, P, t);
+      else drawUnit(c, e.it, P, t);
+    }
+    for (let i = fallen.length - 1; i >= 0; i -= 1) if (clock - fallen[i].at > FALL_SECONDS) fallen.splice(i, 1);
     for (const p of S.projectiles) drawProjectile(c, p, P);
 
     // Health bars over everything solid.
@@ -674,31 +695,91 @@ export function openRaid(opts) {
     return 0;
   }
 
-  function drawUnit(c, { u, x, y }, P, t) {
-    const X = wx(x);
-    const Y = wy(y);
+  /**
+   * Eases every piece's drawn position after the battle's (a time constant
+   * of EASE seconds: a corner on its path becomes a curve, a jump becomes a
+   * glide), keeps pieces of a side from standing in each other, turns them
+   * gradually and counts how far their feet have walked.
+   */
+  const EASE = 0.09;
+  const FALL_SECONDS = 1.5;
+  function settle(units) {
+    const dt = Math.min(0.1, Math.max(0, clock - shownClock));
+    shownClock = clock;
+    const k = 1 - Math.exp(-dt / EASE);
+    const turn = 1 - Math.exp(-dt * 9);
+    for (const it of units) {
+      const X = wx(it.x);
+      const Y = wy(it.y);
+      let v = pieces.get(it.u.id);
+      if (!v) { v = { x: X, y: Y, ox: 0, oy: 0, face: it.u.facing || 1, dist: 0, speed: 0, hitAt: -9, px: 0, py: 0 }; pieces.set(it.u.id, v); }
+      const nx = v.x + (X - v.x) * k;
+      const ny = v.y + (Y - v.y) * k;
+      const step = Math.hypot(nx - v.x, (ny - v.y) / TILT);
+      v.dist += step;
+      v.speed += ((dt > 0 ? step / dt : 0) - v.speed) * Math.min(1, dt * 6);
+      v.x = nx; v.y = ny;
+      v.face += ((it.u.facing || 1) - v.face) * turn;
+      v.px = 0; v.py = 0;
+    }
+    // a gentle push apart between pieces of the same side that stand too close
+    const R = TILE * 0.62;
+    for (let i = 0; i < units.length; i += 1) {
+      const a = pieces.get(units[i].u.id);
+      for (let j = i + 1; j < units.length; j += 1) {
+        if (units[i].u.team !== units[j].u.team) continue;
+        const b = pieces.get(units[j].u.id);
+        let dx = (a.x + a.ox) - (b.x + b.ox);
+        let dy = ((a.y + a.oy) - (b.y + b.oy)) / TILT;
+        let d = Math.hypot(dx, dy);
+        if (d >= R) continue;
+        if (d < 0.01) { dx = units[i].u.id < units[j].u.id ? 1 : -1; dy = 0; d = 1; }
+        const push = (R - d) / R;
+        a.px += (dx / d) * push; a.py += (dy / d) * push;
+        b.px -= (dx / d) * push; b.py -= (dy / d) * push;
+      }
+    }
+    const kk = 1 - Math.exp(-dt * 5);
+    for (const it of units) {
+      const v = pieces.get(it.u.id);
+      v.ox += (v.px * TILE * 0.35 - v.ox) * kk;
+      v.oy += (v.py * TILE * 0.35 * TILT - v.oy) * kk;
+    }
+    if (pieces.size > units.length + 40) for (const id of pieces.keys()) if (!units.some((it) => it.u.id === id)) pieces.delete(id);
+  }
+
+  /** The dead: they fall where they stood and fade (the figure's own 'die'). */
+  function drawFallen(c, f, P, t) {
+    const p = (clock - f.at) / FALL_SECONDS;
+    if (p >= 1) return;
+    c.save();
+    if (p > 0.7) c.globalAlpha = Math.max(0, 1 - (p - 0.7) / 0.3);
+    drawCharacter(c, f.key, f.x, f.y, f.size, P, { t, anim: 'die', phase: Math.min(1, p * 1.15), seed: f.id, facing: f.face, shadow: false });
+    c.restore();
+  }
+
+  function drawUnit(c, { u }, P, t) {
+    const v = pieces.get(u.id);
+    const X = v.x + v.ox;
+    const Y = v.y + v.oy;
     const size = SIZE[u.key] ?? 38;
     const up = lift(u, t);
-    const moving = Math.abs(u.x - u.px) + Math.abs(u.y - u.py) > 0.0005;
-    const bob = moving && !up ? -Math.abs(Math.sin(t * 11 + u.id)) * 2.2 : 0;
-    const lunge = u.attacking && u.hitTicks ? (Math.max(0, u.cooldown / u.hitTicks) ** 3) * 5 * u.facing : 0;
     const landed = (clock - (born.get(u.id) ?? clock)) / 0.22;
     const drop = reduced ? 0 : Math.max(0, 1 - landed) ** 2 * 30;
-
-    c.fillStyle = rgba(P.ink, up ? 0.16 : 0.24);
-    c.beginPath();
-    c.ellipse(X, Y, size * (up ? 0.2 : 0.27), size * 0.08, 0, 0, TAU);
-    c.fill();
+    // a soft shadow cast down and to the right (the light is top-left)
+    blob(c, X + size * 0.08, Y + 1, size * (up ? 0.18 : 0.24), size * 0.075, P.shade ?? P.ink, up ? 0.25 : 0.4);
 
     const key = ART[u.key] ?? u.key;
+    // the way it faces turns through the side, never flips: a third of the way it's side-on
+    const face = Math.abs(v.face) < 0.3 ? 0.3 * (Math.sign(v.face) || 1) : v.face;
+    const hit = clock - v.hitAt;
+    // striking, flinching from a blow, running, walking or waiting
+    const anim = u.attacking ? 'attack' : hit < 0.3 ? 'hit' : v.speed > TILE * 1.7 ? 'run' : v.speed > 3 ? 'walk' : 'idle';
+    const phase = u.attacking && u.hitTicks ? 1 - Math.max(0, u.cooldown) / u.hitTicks : anim === 'hit' ? hit / 0.3 : 0;
     const paint = () => {
       c.save();
-      c.translate(X + lunge, Y - up - drop + bob);
-      if (u.facing < 0) c.scale(-1, 1);
-      // Walking, striking or waiting: the figure's own animation follows the battle.
-      const anim = u.attacking ? 'attack' : moving ? 'walk' : 'idle';
-      const phase = u.attacking && u.hitTicks ? 1 - Math.max(0, u.cooldown) / u.hitTicks : 0;
-      drawCharacter(c, key, 0, 0, size, P, { t: t + u.id * 0.37, shadow: false, anim, phase, seed: u.id });
+      c.translate(X, Y - up - drop);
+      drawCharacter(c, key, 0, 0, size, P, { t: t + u.id * 0.37, shadow: false, anim, phase, seed: u.id, facing: face, dist: v.dist });
       c.restore();
     };
     paint();

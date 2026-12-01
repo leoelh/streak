@@ -13,7 +13,7 @@
 import { el, clear, prefersReducedMotion, fireConfetti, toast } from './ui.js?v=74';
 import { COIN_SVG } from './gold.js?v=74';
 import { BALANCE } from './keep-balance.js?v=74';
-import { createBattle, towerStats, heroStats, heroLevelFor } from './keep-td.js?v=74';
+import { createBattle, towerStats, heroStats, heroLevelFor, enemyDef } from './keep-td.js?v=74';
 import { prepareLevelMap, MAP_W, MAP_H } from './keep-maps.js?v=74';
 import { drawCharacter, characterCanvas, readKeepPalette, rgba, worldSkin, ENEMY_ART } from './keep-art.js?v=74';
 import { biome } from './keep-campaign-art.js?v=74';
@@ -92,6 +92,11 @@ export function openCampaign(opts) {
   const S = battle.state;
   const B = biome(P, spec.biome);
   let skin = worldSkin(P, spec.biome);
+  // The fallen: enemies that died fall where they stood and fade (a few at a
+  // time; the oldest goes first). Cleared with the level.
+  const fallen = [];
+  const FALL = 1.3;
+  let drawClock = 0;
   const endless = spec.kind === 'endless';
   const weekly = spec.kind === 'weekly';
   const reduced = prefersReducedMotion();
@@ -658,13 +663,19 @@ export function openCampaign(opts) {
         keepSound.play(ev.big ? 'boom' : 'cannon', { gap: 0.08 });
         if (ev.big) shake = Math.max(shake, 9);
         break;
-      case 'death':
+      case 'death': {
+        if (!ev.flying) {
+          const def = enemyDef(ev.kind);
+          if (fallen.length >= (lowNow ? 8 : 20)) fallen.shift();
+          fallen.push({ art: def.boss ? def.art : ENEMY_ART[ev.kind] ?? ev.kind, x: ev.x, y: ev.y, size: def.size, facing: ev.facing || 1, at: drawClock, seed: fallen.length });
+        }
         coins(ev.x, ev.y - 10, ev.gold);
         puff(ev.x, ev.y - 8, ev.boss ? 14 : 5, ev.boss ? 26 : 11, P.gloomDark, ev.boss ? 40 : 12);
         fx({ kind: 'text', x: ev.x, y: ev.y - 30, life: 1, max: 1, text: `+${ev.gold}`, size: 13, color: P.gold });
         keepSound.play('death', { gap: 0.05, volume: 0.6 });
         if (ev.boss) { explosion(ev.x, ev.y, 70, true); shake = 14; }
         break;
+      }
       case 'leak':
         keepSound.play('leak');
         shake = Math.max(shake, 4);
@@ -921,6 +932,9 @@ export function openCampaign(opts) {
     queue(map.gate.y + 30, 'gate', null);
     for (const tw of S.towers.values()) queue(tw.y + 18, 'tower', tw);
     for (const e of S.enemies) queue(e.y + (e.def.flying ? 30 : 0), 'enemy', e);
+    drawClock = t;
+    for (let i = fallen.length - 1; i >= 0; i -= 1) if (t - fallen[i].at > FALL) fallen.splice(i, 1);
+    for (const f of fallen) queue(f.y - 1, 'fallen', f);
     for (const s of S.soldiers) if (!s.dead) queue(s.y, 'soldier', s);
     if (S.hero) queue(S.hero.y, 'hero', S.hero);
     queued.sort(byFoot);
@@ -930,6 +944,7 @@ export function openCampaign(opts) {
         case 'gate': drawGate(c, t, k); break;
         case 'tower': drawTower(c, it.ref, t, k); break;
         case 'enemy': drawEnemy(c, it.ref, t); break;
+        case 'fallen': drawFallen(c, it.ref, t); break;
         case 'soldier': drawSoldier(c, it.ref, t); break;
         case 'hero': drawHero(c, it.ref, t); break;
         default: break;
@@ -1010,11 +1025,12 @@ export function openCampaign(opts) {
     }
     const art = def.boss ? def.art : ENEMY_ART[e.kind] ?? e.kind;
     const held = e.blocker && e.attackT > 0;
-    const anim = e.stun > 0 || e.root > 0 ? 'idle' : held || e.attackT > 0 ? 'attack' : 'walk';
-    const phase = e.attackT > 0 ? 1 - e.attackT / 0.4 : 0;
+    // a big blow staggers it for a moment (bosses don't flinch)
+    const anim = e.stun > 0 || e.root > 0 ? 'idle' : held || e.attackT > 0 ? 'attack' : e.flash > 0.7 && !def.boss ? 'hit' : 'walk';
+    const phase = e.attackT > 0 ? 1 - e.attackT / 0.4 : anim === 'hit' ? (1 - e.flash) / 0.3 : 0;
     const y = e.y - e.z;
     if (e.z > 0 && !lowNow) blob(c, e.x, e.y, size * 0.4, size * 0.14, P.outline, 0.3);
-    const opt = { t, anim, phase, seed: e.seed, facing: e.facing, shadow: e.z <= 0, skin };
+    const opt = { t, anim, phase, seed: e.seed, facing: faceOf(e), shadow: e.z <= 0, skin };
     if (def.boss && e.enraged && !lowNow) blob(c, e.x, y - size * 0.5, size * 0.8, size * 0.8, P.fire, 0.35 + Math.sin(t * 8) * 0.1);
     drawCharacter(c, art, e.x, y, size, P, opt);
     if (e.flash > 0.05) {
@@ -1029,13 +1045,32 @@ export function openCampaign(opts) {
     if (!def.boss) drawHealth(c, P, e.x, barY, e.hp, e.max, 22);
   }
 
+  /** The way a figure faces, turned gradually (kept on it, for drawing only): never a flip. */
+  function faceOf(o) {
+    const f = (o.shownFace ?? o.facing ?? 1) + ((o.facing || 1) - (o.shownFace ?? o.facing ?? 1)) * 0.22;
+    o.shownFace = f;
+    return Math.abs(f) < 0.3 ? 0.3 * (Math.sign(o.facing) || 1) : f;
+  }
+
+  /** An enemy that died: the figure's own fall, then a fade. */
+  function drawFallen(c, f, t) {
+    const p = (t - f.at) / FALL;
+    if (p < 0 || p >= 1) return;
+    c.save();
+    if (p > 0.7) c.globalAlpha = 1 - (p - 0.7) / 0.3;
+    drawCharacter(c, f.art, f.x, f.y, f.size, P, { t, anim: 'die', phase: Math.min(1, p * 1.15), seed: f.seed, facing: f.facing, shadow: false, skin });
+    c.restore();
+  }
+
   function drawSoldier(c, s, t) {
     const drop = s.drop > 0 ? s.drop * 90 : 0;
-    const anim = s.attackT > 0 ? 'attack' : s.moving ? 'walk' : 'idle';
-    drawCharacter(c, s.kind, s.x, s.y - drop, 24, P, { t, anim, phase: s.attackT > 0 ? 1 - s.attackT / 0.45 : 0, seed: s.id, facing: s.facing });
+    const anim = s.attackT > 0 ? 'attack' : s.flash > 0.35 ? 'hit' : s.moving ? 'walk' : 'idle';
+    const phase = s.attackT > 0 ? 1 - s.attackT / 0.45 : anim === 'hit' ? 1 - s.flash : 0;
+    const face = faceOf(s);
+    drawCharacter(c, s.kind, s.x, s.y - drop, 30, P, { t, anim, phase, seed: s.id, facing: face });
     if (s.flash > 0.05) {
       c.save(); c.globalCompositeOperation = 'lighter'; c.globalAlpha = s.flash * 0.5;
-      drawCharacter(c, s.kind, s.x, s.y - drop, 24, P, { t, seed: s.id, facing: s.facing, shadow: false });
+      drawCharacter(c, s.kind, s.x, s.y - drop, 30, P, { t, anim, phase, seed: s.id, facing: face, shadow: false });
       c.restore();
     }
     drawHealth(c, P, s.x, s.y - 30, s.hp, s.max, 18, P.positive);
@@ -1057,11 +1092,13 @@ export function openCampaign(opts) {
     c.strokeStyle = rgba(P.btnGold, heroSelected ? 0.95 : 0.6);
     c.stroke();
     c.restore();
-    const anim = h.attackT > 0 ? 'attack' : h.moving ? 'walk' : 'idle';
-    drawCharacter(c, h.key, h.x, h.y, size, P, { t, anim, phase: h.attackT > 0 ? 1 - h.attackT / 0.5 : 0, seed: 3, facing: h.facing });
+    const anim = h.attackT > 0 ? 'attack' : h.flash > 0.35 ? 'hit' : h.moving ? 'walk' : 'idle';
+    const phase = h.attackT > 0 ? 1 - h.attackT / 0.5 : anim === 'hit' ? 1 - h.flash : 0;
+    const face = faceOf(h);
+    drawCharacter(c, h.key, h.x, h.y, size, P, { t, anim, phase, seed: 3, facing: face });
     if (h.flash > 0.05) {
       c.save(); c.globalCompositeOperation = 'lighter'; c.globalAlpha = h.flash * 0.5;
-      drawCharacter(c, h.key, h.x, h.y, size, P, { t, seed: 3, facing: h.facing, shadow: false });
+      drawCharacter(c, h.key, h.x, h.y, size, P, { t, anim, phase, seed: 3, facing: face, shadow: false });
       c.restore();
     }
     drawHealth(c, P, h.x, h.y - size * 1.12, h.hp, h.max, 28, P.positive);
@@ -1370,6 +1407,7 @@ export function openCampaign(opts) {
     S.soldiers.length = 0;
     S.zones.length = 0;
     S.queue.length = 0;
+    fallen.length = 0;
     S.towers.clear();
     clear(spotsLayer);
     clearSprites();
