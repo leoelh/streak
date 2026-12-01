@@ -30,12 +30,12 @@
  * always happen. Reduced motion holds everything still.
  */
 
-import { TILE, TILT, drawCharacter } from './keep-art.js?v=63';
-import { footprint, heightOf } from './keep-art-buildings.js?v=63';
-import { rgba, mix, circle, ellipse, line, blob, rrect, paint, hash2, TAU } from './keep-paint.js?v=63';
-import { BALANCE } from './keep-balance.js?v=63';
-import { VILLAGER_LINES } from './keep-data.js?v=63';
-import { keepSound } from './keep-sound.js?v=63';
+import { TILE, TILT, drawCharacter } from './keep-art.js?v=64';
+import { footprint, heightOf } from './keep-art-buildings.js?v=64';
+import { rgba, mix, circle, ellipse, line, blob, rrect, paint, hash2, TAU } from './keep-paint.js?v=64';
+import { BALANCE } from './keep-balance.js?v=64';
+import { VILLAGER_LINES } from './keep-data.js?v=64';
+import { keepSound } from './keep-sound.js?v=64';
 
 const V = BALANCE.village;
 const D = TILE * TILT;
@@ -157,6 +157,10 @@ function drawTool(c, v, P, t) {
     const f = 1 + Math.sin(t * 17 + v.i) * 0.12;
     blob(c, 0, -12, 6 * f, 7 * f, P.fire, 0.8);
     blob(c, 0, -11.5, 3 * f, 3.6 * f, P.fireCore, 0.95);
+  } else if (v.item === 'bread') {
+    c.rotate(v.facing * 0.5);
+    c.beginPath(); c.ellipse(0, -4, 5, 2.6, 0, 0, TAU); paint(c, rgba(P.dirtLight), P, 0.9);
+    line(c, -2, -5, -1, -3, rgba(P.dirtDark), 0.8); line(c, 1, -5, 2, -3, rgba(P.dirtDark), 0.8);
   } else if (v.item === 'heart') {
     c.rotate(-v.facing * (-0.5 + swing));
     heart(c, 0, -14 - Math.abs(Math.sin(t * 4)) * 2, 4.2, rgba(P.flower2), P);
@@ -381,6 +385,10 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
   const onPath = new Uint8Array(CELLS);    // 1 where a stone path runs: cheaper to plan along, quicker to walk
   let buildings = [];
   let townHall = null;
+  let houses = [];        // where villagers live (cottages by the road until there are any)
+  let bakery = null;
+  let smithy = null;      // the blacksmith: the smith works there instead of at the forge
+  let hut = null;         // the builder's hut: builders rest there between jobs
   let mines = [];
   let stores = [];
   let wallSpots = [];
@@ -411,8 +419,9 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
 
   /* --- the pool --- */
 
-  // 16 villagers (the last is the messenger's), then a slot for each guard shown.
-  const GUARD_FROM = 16;
+  // The villagers (the last is the messenger's), then a slot for each guard shown.
+  const GUARD_FROM = V.villagers.max + 1;
+  const MESSENGER = GUARD_FROM - 1;
   let guardList = [];
   const pool = [];
   for (let i = 0; i < GUARD_FROM + V.guards.shown; i += 1) {
@@ -596,6 +605,10 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
       open.x1 = Math.min(PLOT - 1, open.x1); open.y1 = Math.min(PLOT - 1, open.y1);
     }
     townHall = list.find((b) => b.type === 'townhall') ?? null;
+    houses = list.filter((b) => b.type === 'house' && b.level >= 1);
+    bakery = list.find((b) => b.type === 'bakery' && b.level >= 1) ?? null;
+    smithy = list.find((b) => b.type === 'blacksmith' && b.level >= 1) ?? null;
+    hut = list.find((b) => b.type === 'builderhut' && b.level >= 1) ?? null;
     mines = list.filter((b) => b.type === 'goldmine' && b.level >= 1);
     stores = list.filter((b) => b.type === 'vault' && b.level >= 1);
     if (!stores.length && townHall) stores = [townHall];
@@ -606,10 +619,14 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
     props = { cottages: [], lamps: [], forge: null, statue: null, square: null, field: null, smithSpot: -1, door };
     props.square = { x: cx(txOf(squareI)), y: cy(tyOf(squareI)) + D * 0.4, i: squareI };
     if (!raid) {
-      const forgeI = nearestFree(th.x - 2, th.y + th.h - 1, (i) => i === squareI);
-      mark(txOf(forgeI), tyOf(forgeI), 3);
-      props.forge = { x: cx(txOf(forgeI)), y: cy(tyOf(forgeI)) + D * 0.45, i: forgeI, y0: 0, draw: null };
-      props.smithSpot = nearestFree(txOf(forgeI) + 1, tyOf(forgeI), (i) => i === squareI);
+      if (!smithy) {
+        const forgeI = nearestFree(th.x - 2, th.y + th.h - 1, (i) => i === squareI);
+        mark(txOf(forgeI), tyOf(forgeI), 3);
+        props.forge = { x: cx(txOf(forgeI)), y: cy(tyOf(forgeI)) + D * 0.45, i: forgeI, y0: 0, draw: null };
+        props.smithSpot = nearestFree(txOf(forgeI) + 1, tyOf(forgeI), (i) => i === squareI);
+      } else {
+        props.smithSpot = nearestFree(smithy.x - 1, smithy.y + smithy.h, (i) => i === squareI);
+      }
       const statueI = nearestFree(txOf(squareI) - 2, tyOf(squareI), (i) => i === squareI || i === props.smithSpot);
       mark(txOf(statueI), tyOf(statueI), 3);
       props.statue = { x: cx(txOf(statueI)), y: cy(tyOf(statueI)) + D * 0.45, i: statueI };
@@ -680,7 +697,8 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
 
   function headcount() {
     const th = townHall?.level ?? 1;
-    const n = Math.min(V.villagers.max, V.villagers.base + (th - 1) * V.villagers.perTownHall);
+    const room = houses.reduce((sum, h) => sum + (h.room ?? 0), 0);
+    const n = Math.min(V.villagers.max, V.villagers.base + (th - 1) * V.villagers.perTownHall + room);
     if (raid) return Math.min(n, low ? V.villagers.lowMin + 2 : 10);
     return low ? Math.max(V.villagers.lowMin, Math.round(n * V.villagers.lowShare)) : n;
   }
@@ -710,7 +728,7 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
     }
     for (const v of pool) {
       if (v.messenger || v.i >= GUARD_FROM) continue;
-      const on = v.i < n;
+      const on = v.i < n && v.i !== MESSENGER;
       if (on && !v.active) {
         v.active = true;
         v.role = V.roles[v.i % V.roles.length];
@@ -789,6 +807,12 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
         if (props.smithSpot >= 0 && hash2(v.i, Math.floor(now / 20)) < 0.85) { v.item = 'hammer'; goTile(v, props.smithSpot, 'forge'); }
         else wander(v);
         return;
+      case 'baker':
+        // at the oven, then out to the square with a loaf, now and then
+        if (bakery && hash2(v.i, Math.floor(now / 15)) < 0.7) { v.item = null; goBuilding(v, bakery, 'bake', true); }
+        else if (bakery) { v.item = 'bread'; goTile(v, props.square.i, 'idle'); }
+        else wander(v);
+        return;
       case 'farmer':
         if (props.field) { v.item = 'hoe'; goTile(v, idx(Math.round(S(2.5)) + Math.floor(hash2(v.i, now) * 3), PLOT + 1 + (hash2(now, v.i) < 0.5 ? 0 : 1)), 'farm'); }
         else wander(v);
@@ -804,6 +828,7 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
         const sites = buildings.filter((b) => b.building);
         v.item = 'hammer';
         if (sites.length) goBuilding(v, pick(sites, v.i), 'build', true);
+        else if (hut && hash2(v.i, Math.floor(now / 12)) < 0.6) goBuilding(v, hut, 'idle', true);
         else wander(v);
         return;
       }
@@ -833,6 +858,7 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
   }
 
   function goHome(v) {
+    if (houses.length) { goBuilding(v, houses[v.i % houses.length], 'home', true); return; }
     if (!props.cottages.length) { v.hidden = true; v.where = 'home'; return; }
     const h = props.cottages[v.i % props.cottages.length];
     goTile(v, h.door, 'home');
@@ -861,6 +887,7 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
       }
       case 'sweep': v.anim = 'attack'; v.rate = 1.2; v.timer = span(W.hammer, v.i + 1); break;
       case 'forge': v.anim = 'attack'; v.rate = 1.8; v.timer = span(W.forge, v.i); if (props.forge) v.facing = props.forge.x < v.x ? -1 : 1; break;
+      case 'bake': v.anim = 'attack'; v.rate = 0.9; v.timer = span(W.bake, v.i); break;
       case 'farm': v.anim = 'attack'; v.rate = 1; v.timer = span(W.farm, v.i); break;
       case 'salute': v.timer = W.salute; v.anim = 'attack'; v.phase = 0.25; v.rate = 0; break;
       case 'watch': v.timer = span(W.idle, v.i) + 2; break;
@@ -879,8 +906,13 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
     if (v.hidden) {
       if (v.where === 'hall' && !alarm && now >= v.emergeAt) emerge(v, props.door);
       else if (v.where === 'home' && !night && !staysHome(v) && now >= v.emergeAt) {
-        const h = props.cottages[v.i % Math.max(1, props.cottages.length)];
-        emerge(v, h ? h.door : props.door);
+        if (houses.length) {
+          const h = houses[v.i % houses.length];
+          emerge(v, nearestFree(h.x + Math.floor(h.w / 2), h.y + h.h));
+        } else {
+          const h = props.cottages[v.i % Math.max(1, props.cottages.length)];
+          emerge(v, h ? h.door : props.door);
+        }
       }
       return;
     }
@@ -924,6 +956,7 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
     v.pathLen = 0; v.timer = 0.2;
     if (v.role === 'miner') v.item = 'cart';
     else if (v.role === 'builder' || v.role === 'smith') v.item = 'hammer';
+    else if (v.role === 'baker') v.item = null;
     else if (v.role === 'farmer') v.item = 'hoe';
     else v.item = null;
   }
@@ -1276,7 +1309,7 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
   }
 
   function visit(name, color) {
-    const v = pool[15];
+    const v = pool[MESSENGER];
     if (v.active) return;
     Object.assign(v, {
       active: true, messenger: true, role: 'messenger', key: 'villager', variant: 1, size: V.villagers.size,

@@ -17,11 +17,11 @@
  * bigger and grander than the one before.
  */
 
-import { TILE, TILT, drawCharacter, coin } from './keep-art.js?v=63';
+import { TILE, TILT, drawCharacter, coin } from './keep-art.js?v=64';
 import {
   TAU, rgba, mix, shade, rrect, circle, ellipse, poly, pathOf, line, paint, litGrad, texture,
   blob, sprite, drawSprite, bucketFor, seeded, gameText, canvasScale,
-} from './keep-paint.js?v=63';
+} from './keep-paint.js?v=64';
 
 const LW = 1.4;   // outline width in world pixels
 
@@ -1097,6 +1097,189 @@ export function flag(c, P, x, y, color, t, size = 1) {
   paint(c, color, P, 1.1);
 }
 
+/* ======================================================= village houses == */
+
+/*
+ * The village's own buildings share one body, a cottage, that grows in three
+ * stages as it levels: wood and straw (levels 1–2), stone and tile (3–4),
+ * and at the top stone with a slate roof, a banner and gold trim. Each adds
+ * its own details on top. `cottageGeom` is the one place their measurements
+ * live, so windows, chimneys and smoke line up with the drawing.
+ */
+const stageOf = (level) => (level >= 5 ? 3 : level >= 3 ? 2 : 1);
+
+function cottageGeom(f, level, { inset = 8, tall = 22 } = {}) {
+  const st = stageOf(level);
+  const hx = f.x + inset;
+  const hw = f.w - inset * 2;
+  const hd = f.d - inset * 2 + 2;
+  const hy = f.y + inset;
+  const H = tall + (st - 1) * 5;
+  return { st, hx, hw, hd, hy, H, front: hy + hd, roofTop: hy - H, rh: 14 + st * 3 };
+}
+
+function cottage(c, P, f, level, g, { roof = null, door: doorAt = 0.5, chimney = true } = {}) {
+  const st = g.st;
+  castShadow(c, P, f, g.H + g.rh);
+  groundPatch(c, P, f, { seed: 7 + level });
+  if (st === 1) box(c, P, g.hx, g.hy, g.hw, g.hd, g.H, P.woodLight, { face: 'plank', seed: 11 + level });
+  else box(c, P, g.hx, g.hy, g.hw, g.hd, g.H, st === 3 ? P.stoneLight : P.stone, { face: 'brick', seed: 12 + level });
+  if (chimney) box(c, P, g.hx + g.hw - 13, g.roofTop - 8, 7, 6, 12, P.stoneDark, { face: 'stone', seed: 13 });
+  door(c, P, g.hx + g.hw * doorAt, g.front, 10, 14);
+  const roofColour = roof ?? (st === 1 ? P.dirtLight : st === 2 ? P.roof : P.roofAlt);
+  hipRoof(c, P, g.hx, g.roofTop, g.hw, g.hd, g.rh, roofColour, { o: 4, straw: st === 1, trim: st === 3 ? P.gold : null });
+  if (st === 3) banner(c, P, g.hx + 3, g.front - g.H + 2, 6, 12, P.roofAlt);
+}
+
+function windowsOf(g) {
+  return [[g.hx + 5, g.front - g.H + 6, 7, 8], [g.hx + g.hw - 12, g.front - g.H + 6, 7, 8]];
+}
+
+/* --- house: where villagers live; more of them as it grows ---------------- */
+
+ART.house = {
+  height: (level) => 40 + stageOf(level) * 9,
+  geom: (f, level) => cottageGeom(f, level, { inset: 7, tall: 20 }),
+  draw(c, f, P, level) {
+    const g = this.geom(f, level);
+    cottage(c, P, f, level, g, { door: 0.35 });
+    for (const [wx, wy, ww, wh] of windowsOf(g)) archWindow(c, P, wx, wy, ww, wh, { frame: g.st === 1 ? P.woodLight : P.stoneLight });
+    // window boxes with flowers, and a second floor of dormers from stage 2
+    for (const [wx, wy, ww] of windowsOf(g)) {
+      c.beginPath(); rrect(c, wx - 1, wy + 8, ww + 2, 3, 1); paint(c, rgba(P.wood), P, 0.8);
+      for (let k = 0; k < 3; k += 1) circle(c, wx + 1 + k * 2.6, wy + 7.6, 1.3, rgba(k % 2 ? P.flower1 : P.flower2));
+    }
+    if (g.st >= 2) archWindow(c, P, g.hx + g.hw / 2 - 3, g.roofTop + g.hd * 0.42 - g.rh * 0.55, 6, 6);
+  },
+  lights(f, level) {
+    const g = this.geom(f, level);
+    return windowsOf(g).map(([x, y, w, h]) => ({ x: x + w / 2, y: y + h / 2, r: 4 }));
+  },
+  smoke(f, level) {
+    const g = this.geom(f, level);
+    return [{ x: g.hx + g.hw - 9.5, y: g.roofTop - 10 }];
+  },
+};
+
+/* --- bakery: a bread oven round the side, a pretzel sign ------------------- */
+
+ART.bakery = {
+  height: (level) => 46 + stageOf(level) * 8,
+  geom: (f, level) => cottageGeom(f, level, { inset: 9, tall: 22 }),
+  draw(c, f, P, level) {
+    const g = this.geom(f, level);
+    // the oven: a domed clay hump at the front right
+    const ox = f.x + f.w - 13;
+    const oy = g.front + 3;
+    cottage(c, P, f, level, g, { door: 0.38 });
+    c.beginPath(); c.ellipse(ox, oy - 4, 11, 9, 0, Math.PI, 0); c.closePath();
+    const og = c.createLinearGradient(ox - 10, oy - 14, ox + 10, oy);
+    og.addColorStop(0, rgba(shade(P, P.dirtLight, -0.1))); og.addColorStop(1, rgba(P.dirtDark));
+    paint(c, og, P, LW);
+    c.beginPath(); c.ellipse(ox, oy - 4, 4.5, 4, 0, Math.PI, 0); c.closePath(); paint(c, rgba(P.outline), P, 0.8);
+    archWindow(c, P, g.hx + 4, g.front - g.H + 6, 7, 8, { frame: P.woodLight });
+    // the sign: a pretzel on a bracket
+    line(c, g.hx + g.hw * 0.62, g.front - g.H + 3, g.hx + g.hw * 0.62 + 9, g.front - g.H + 3, rgba(P.woodDark), 1.6);
+    c.beginPath(); c.arc(g.hx + g.hw * 0.62 + 9, g.front - g.H + 9, 4, 0, TAU); c.lineWidth = 2.4; c.strokeStyle = rgba(P.dirtLight); c.stroke();
+    c.lineWidth = 0.8; c.strokeStyle = rgba(P.outline); c.stroke();
+    // loaves on the sill at the top stage
+    if (g.st >= 2) for (let k = 0; k < 3; k += 1) { c.beginPath(); c.ellipse(g.hx + 6 + k * 5, g.front - 1, 2.6, 1.6, 0, 0, TAU); paint(c, rgba(P.dirtLight), P, 0.7); }
+  },
+  live(c, f, P, level, o) {
+    // the oven's mouth glows
+    const ox = f.x + f.w - 13;
+    const oy = f.y + f.d - 9 + 3 + 3;
+    blob(c, ox, oy - 6, 6 + Math.sin(o.t * 5) * 0.8, 4, P.fire, 0.75);
+  },
+  lights(f, level) {
+    const g = this.geom(f, level);
+    return [{ x: g.hx + 7.5, y: g.front - g.H + 10, r: 4 }, { x: f.x + f.w - 13, y: g.front - 4, r: 5 }];
+  },
+  smoke(f, level) {
+    const g = this.geom(f, level);
+    return [{ x: g.hx + g.hw - 9.5, y: g.roofTop - 10 }, { x: g.hx + g.hw - 9.5, y: g.roofTop - 13 }];
+  },
+};
+
+/* --- blacksmith: an open forge under a lean-to, an anvil, a glow ----------- */
+
+ART.blacksmith = {
+  height: (level) => 44 + stageOf(level) * 8,
+  geom: (f, level) => cottageGeom(f, level, { inset: 9, tall: 20 }),
+  draw(c, f, P, level) {
+    const g = this.geom(f, level);
+    cottage(c, P, f, level, g, { door: 0.7 });
+    // the lean-to on posts, over the forge
+    const lx = g.hx - 3;
+    const ly = g.front - 2;
+    for (const px of [lx + 2, lx + 18]) { line(c, px, ly + 4, px, ly - 15, rgba(P.outline), 3); line(c, px, ly + 4, px, ly - 15, rgba(P.woodDark), 1.8); }
+    c.beginPath(); c.moveTo(lx - 2, ly - 14); c.lineTo(lx + 22, ly - 18); c.lineTo(lx + 22, ly - 13); c.lineTo(lx - 2, ly - 9); c.closePath();
+    paint(c, rgba(g.st === 1 ? P.woodDark : P.roofAlt), P, 1.2);
+    // the forge, a stone hearth
+    c.beginPath(); rrect(c, lx + 3, ly - 7, 13, 8, 2); paint(c, rgba(P.stoneDark), P, 1.1);
+    // the anvil in front
+    const ax = g.hx + g.hw * 0.5;
+    const ay = g.front + 5;
+    c.beginPath(); rrect(c, ax - 2, ay - 4, 4, 4, 0.8); paint(c, rgba(P.stoneDark), P, 0.8);
+    c.beginPath(); c.moveTo(ax - 6, ay - 7); c.lineTo(ax + 7, ay - 7); c.lineTo(ax + 4, ay - 4); c.lineTo(ax - 4, ay - 4); c.closePath();
+    paint(c, rgba(P.steel ?? P.stone), P, 1);
+    archWindow(c, P, g.hx + g.hw - 12, g.front - g.H + 6, 7, 8);
+    if (g.st >= 2) { // a rack of tools on the wall
+      for (let k = 0; k < 3; k += 1) line(c, g.hx + 20 + k * 4, g.front - g.H + 4, g.hx + 20 + k * 4, g.front - g.H + 13, rgba(P.steel ?? P.stone), 1.4);
+    }
+  },
+  live(c, f, P, level, o) {
+    const g = this.geom(f, level);
+    const lx = g.hx - 3;
+    const ly = g.front - 2;
+    const heat = 0.7 + Math.sin(o.t * 6) * 0.15 + Math.sin(o.t * 13) * 0.08;
+    c.beginPath(); rrect(c, lx + 5, ly - 6, 9, 3.2, 1.4); c.fillStyle = rgba(mix(P.fire, P.fireCore, heat * 0.6)); c.fill();
+    blob(c, lx + 9.5, ly - 6, 10, 6, P.fire, 0.35 * heat);
+    // a spark now and then off the anvil
+    const k = (o.t * 1.7) % 1;
+    if (k < 0.3) {
+      const ax = g.hx + g.hw * 0.5;
+      for (let i = 0; i < 3; i += 1) line(c, ax + (i - 1) * 3 * k * 10, g.front - 2 - k * 14, ax + (i - 1) * 3 * k * 10 + 1, g.front - 3 - k * 14, rgba(P.fireCore, 1 - k * 3), 1.2);
+    }
+  },
+  lights(f, level) {
+    const g = this.geom(f, level);
+    return [{ x: g.hx + 6.5, y: g.front - 8, r: 7 }, { x: g.hx + g.hw - 8.5, y: g.front - g.H + 10, r: 4 }];
+  },
+  smoke(f, level) {
+    const g = this.geom(f, level);
+    return [{ x: g.hx + g.hw - 9.5, y: g.roofTop - 10 }];
+  },
+};
+
+/* --- builder's hut: a workshop with timber stacked by it and a ladder ------ */
+
+ART.builderhut = {
+  height: (level) => 40 + stageOf(level) * 8,
+  geom: (f, level) => cottageGeom(f, level, { inset: 10, tall: 18 }),
+  draw(c, f, P, level) {
+    const g = this.geom(f, level);
+    cottage(c, P, f, level, g, { door: 0.5, chimney: false, roof: g.st === 1 ? P.woodDark : null });
+    // timber stacked at the side
+    for (let k = 0; k < 3; k += 1) { c.beginPath(); rrect(c, f.x + 4, g.front - 2 - k * 3.4, 14, 3, 1.4); paint(c, rgba(k % 2 ? P.woodLight : P.wood), P, 0.9); }
+    // a ladder against the wall
+    const lx = g.hx + g.hw - 6;
+    line(c, lx, g.front + 1, lx + 4, g.front - g.H - 6, rgba(P.woodDark), 1.6);
+    line(c, lx + 5, g.front + 1, lx + 9, g.front - g.H - 6, rgba(P.woodDark), 1.6);
+    for (let k = 1; k < 5; k += 1) { const y = g.front + 1 - k * ((g.H + 7) / 5); line(c, lx + k * 0.8, y, lx + 5 + k * 0.8, y, rgba(P.wood), 1.2); }
+    // a hammer over the door
+    const hx = g.hx + g.hw / 2;
+    const hy = g.front - g.H + 4;
+    line(c, hx - 3, hy + 3, hx + 3, hy - 3, rgba(P.woodDark), 1.6);
+    c.beginPath(); rrect(c, hx + 1, hy - 6, 5, 3, 0.8); paint(c, rgba(P.steel ?? P.stone), P, 0.8);
+  },
+  lights(f, level) {
+    const g = this.geom(f, level);
+    return [{ x: g.hx + g.hw / 2, y: g.front - 7, r: 4 }];
+  },
+  smoke: () => [],
+};
+
 /* --- a stone path: flat flagstones that run on into the next tile ------- */
 
 ART.path = {
@@ -1146,6 +1329,7 @@ export const FLAT = new Set(Object.keys(ART).filter((k) => ART[k].flat));
 export const HEIGHTS = {
   townhall: 120, goldmine: 50, vault: 46, archer: 84, cannon: 42, magetower: 110, wall: 22, trap: 4, site: 26, barracks: 64,
   guardpost: 74, watchtower: 118, crossbow: 65, bombtrap: 8, tarpit: 6, path: 2,
+  house: 67, bakery: 70, blacksmith: 68, builderhut: 64,
 };
 
 export function heightOf(type, level) {

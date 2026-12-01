@@ -25,37 +25,38 @@
  * hero's raid special, and a tip in the defence log on where raids came from.
  */
 
-import './keep-debug.js?v=63';   // ?debug=1 only: the memory overlay; first, to see every canvas
-import { supabase, describeError } from './supabase.js?v=63';
-import { requireSession } from './auth.js?v=63';
-import { requireActiveProfile, listProfiles } from './profiles.js?v=63';
-import { el, clear, toast, setBusy, applyProfileTheme, emptyState, initials, skeletonList, fireConfetti } from './ui.js?v=63';
-import { announceWallet, COIN_SVG } from './gold.js?v=63';
-import { deviceTimezone, openChest } from './rewards.js?v=63';
-import { initNotifications, refreshNotifications, notify } from './notifications.js?v=63';
-import { createVillage } from './keep-life.js?v=63';
-import { leagueBadge, leagueOf, nextLeague, spanText, shieldLeft, seasonName, LEAGUES } from './keep-league.js?v=63';
-import { drawShieldDome } from './keep-world.js?v=63';
+import './keep-debug.js?v=64';   // ?debug=1 only: the memory overlay; first, to see every canvas
+import { supabase, describeError } from './supabase.js?v=64';
+import { requireSession } from './auth.js?v=64';
+import { requireActiveProfile, listProfiles } from './profiles.js?v=64';
+import { el, clear, toast, setBusy, applyProfileTheme, emptyState, initials, skeletonList, fireConfetti } from './ui.js?v=64';
+import { announceWallet, COIN_SVG } from './gold.js?v=64';
+import { deviceTimezone, openChest } from './rewards.js?v=64';
+import { initNotifications, refreshNotifications, notify } from './notifications.js?v=64';
+import { createVillage } from './keep-life.js?v=64';
+import { leagueBadge, leagueOf, nextLeague, spanText, shieldLeft, seasonName, LEAGUES } from './keep-league.js?v=64';
+import { drawShieldDome } from './keep-world.js?v=64';
 import {
   GAME_NAME, CHARACTERS, RARITIES, BUILDING_INFO, BUILDERS, MAX_CHARACTER_LEVEL, GRID, GUARDS, BUILD_CATEGORIES, categoryOf, PAINTABLE,
   characterInfo, statsAt, levelNow, isBuilding, secondsLeft, formatDuration, gemsToFinish,
   mineStock, formatNumber,
-} from './keep-data.js?v=63';
-import { readKeepPalette, characterCanvas, paintPortrait, TILE, TILT } from './keep-art.js?v=63';
-import { buildingIcon } from './keep-art-buildings.js?v=63';
-import { createBaseScene } from './keep-scene.js?v=63';
+} from './keep-data.js?v=64';
+import { readKeepPalette, characterCanvas, paintPortrait, TILE, TILT } from './keep-art.js?v=64';
+import { buildingIcon } from './keep-art-buildings.js?v=64';
+import { createBaseScene } from './keep-scene.js?v=64';
 import {
   BALANCE, buildingAt, troopAt, rulesMatch, rulesBehind, DEFENSES, TRAPS, wallMaterial, clearCost, landRulesMatch,
+  upgradeCost, smithDiscount,
   campaignRulesMatch, rivalryRulesMatch, trophyPreview, achievementInfo,
-} from './keep-balance.js?v=63';
-import { openRaid, shortName } from './keep-battle.js?v=63';
-import { openCampaign, mapThumbnail } from './keep-campaign.js?v=63';
-import { openWorldMap } from './keep-worldmap.js?v=63';
-import { WORLDS, levelSpec, dailySpec, endlessSpec, weeklySpec, fromIndex, indexOf } from './keep-levels.js?v=63';
-import { heroStats, heroLevelFor } from './keep-td.js?v=63';
-import { keepSound } from './keep-sound.js?v=63';
-import { releaseCanvases, graphics, setGraphics } from './keep-paint.js?v=63';
-import { rangeOf, heroReach } from './keep-ranges.js?v=63';
+} from './keep-balance.js?v=64';
+import { openRaid, shortName } from './keep-battle.js?v=64';
+import { openCampaign, mapThumbnail } from './keep-campaign.js?v=64';
+import { openWorldMap } from './keep-worldmap.js?v=64';
+import { WORLDS, levelSpec, dailySpec, endlessSpec, weeklySpec, fromIndex, indexOf } from './keep-levels.js?v=64';
+import { heroStats, heroLevelFor } from './keep-td.js?v=64';
+import { keepSound } from './keep-sound.js?v=64';
+import { releaseCanvases, graphics, setGraphics } from './keep-paint.js?v=64';
+import { rangeOf, heroReach } from './keep-ranges.js?v=64';
 
 const NOT_SET_UP = new Set(['PGRST202', '42883', '42P01', 'PGRST205']);
 
@@ -178,7 +179,7 @@ async function loadKeep(profileId) {
   const [buildings, characters, wallets, defenders, obstacles] = await Promise.all([
     read(supabase.from('game_buildings').select('*').eq('profile_id', profileId), 'Couldn’t load the keep.'),
     read(supabase.from('game_characters').select('*').eq('profile_id', profileId), 'Couldn’t load the heroes.'),
-    read(supabase.from('game_profiles').select('gold, gems, trophies').eq('profile_id', profileId), 'Couldn’t load the gold.'),
+    read(supabase.from('game_profiles').select('*').eq('profile_id', profileId), 'Couldn’t load the gold.'),
     loadDefenders(profileId),
     loadObstacles(profileId),
   ]);
@@ -263,6 +264,22 @@ function capacity(buildings = state.buildings) {
     .reduce((sum, b) => sum + (levelRow(b.type, levelNow(b))?.capacity ?? 0), 0);
 }
 
+/** The keep's builders: two, and up to two more hired at a builder's hut. */
+function builders() {
+  return state.wallet.builders ?? BALANCE.keep.builders.start;
+}
+
+/** The finished blacksmith's level (0 without one): it takes a share off every upgrade. */
+function smithLevel() {
+  const b = state.buildings.find((x) => x.type === 'blacksmith' && levelNow(x) >= 1);
+  return b ? levelNow(b) : 0;
+}
+
+/** What a level costs to reach by upgrading, after the blacksmith's discount. */
+function costOf(next) {
+  return upgradeCost(next.cost, smithLevel());
+}
+
 function busyBuilders() {
   return state.buildings.filter((b) => isBuilding(b)).length;
 }
@@ -276,8 +293,9 @@ function upgradeBlock(b) {
   const th = townHall();
   if (b.type !== 'townhall' && next.level > th) return `Upgrade the town hall to level ${next.level} first.`;
   if (next.town_hall > th) return `Needs a level ${next.town_hall} town hall.`;
-  if (next.build_seconds > 0 && busyBuilders() >= BUILDERS) return 'Both builders are busy.';
-  if (state.wallet.gold < next.cost) return `You need ${formatNumber(next.cost - state.wallet.gold)} more gold.`;
+  if (next.build_seconds > 0 && busyBuilders() >= builders()) return 'Every builder is busy.';
+  const cost = costOf(next);
+  if (state.wallet.gold < cost) return `You need ${formatNumber(cost - state.wallet.gold)} more gold.`;
   return null;
 }
 
@@ -294,7 +312,7 @@ function buildBlock(type) {
     const need = unlockAt(type);
     return need ? `Needs town hall ${need}` : 'Not available.';
   }
-  if (first.build_seconds > 0 && busyBuilders() >= BUILDERS) return 'Both builders are busy.';
+  if (first.build_seconds > 0 && busyBuilders() >= builders()) return 'Every builder is busy.';
   if (state.wallet.gold < first.cost) return `You need ${formatNumber(first.cost - state.wallet.gold)} more gold.`;
   return null;
 }
@@ -344,9 +362,9 @@ function renderHud() {
       ]),
       el('span', {
         class: 'keep-res',
-        'aria-label': `${BUILDERS - busyBuilders()} of ${BUILDERS} builders free`,
+        'aria-label': `${builders() - busyBuilders()} of ${builders()} builders free`,
         title: 'Builders: one build or upgrade each',
-      }, [el('span', { class: 'keep-res__icon', 'aria-hidden': 'true', text: '🔨' }), el('b', { class: 'num', text: `${BUILDERS - busyBuilders()}/${BUILDERS}` })]),
+      }, [el('span', { class: 'keep-res__icon', 'aria-hidden': 'true', text: '🔨' }), el('b', { class: 'num', text: `${builders() - busyBuilders()}/${builders()}` })]),
     ]),
   );
   // More gold than last time: the counter bounces and counts up to it.
@@ -538,6 +556,9 @@ function statRows(type, level, next) {
   const fightNext = next ? buildingAt(type, next.level) : null;
   const plain = (v) => String(v);
   if (type === 'townhall' || type === 'vault') add('Stores', cur.capacity, nx.capacity, ' gold');
+  if (type === 'house') add('Room for', cur.capacity, nx.capacity, ' villagers');
+  if (type === 'blacksmith') add('Upgrades cost', smithDiscount(Math.max(1, level)), next ? smithDiscount(next.level) : null, '% less', plain);
+  if (type === 'bakery') add('Bread for', 'the whole village', null, '', plain);
   if (type === 'guardpost') {
     add('Houses', cur.capacity, nx.capacity, ' guards');
     add('Guards protect', BALANCE.guards.aggro, null, ' tiles round it', plain);
@@ -582,6 +603,7 @@ function renderBuildingSheet() {
     el('p', { class: 'keep-sheet__blurb', text: BUILDING_INFO[b.type]?.blurb ?? '' }),
     statRows(b.type, level, scouting ? null : next),
     b.type === 'guardpost' && level >= 1 ? guardSection(b, scouting) : null,
+    b.type === 'builderhut' && level >= 1 && !scouting ? builderSection() : null,
   ]);
   const actions = el('div', { class: 'keep-actions' });
 
@@ -620,7 +642,8 @@ function renderBuildingSheet() {
         type: 'button',
         disabled: Boolean(block),
         onclick: (e) => upgrade(b, e.currentTarget),
-      }, [`Upgrade to level ${next.level} · `, coinIcon(), ` ${formatNumber(next.cost)}`, next.build_seconds ? ` · ${formatDuration(next.build_seconds)}` : '']));
+      }, [`Upgrade to level ${next.level} · `, coinIcon(), ` ${formatNumber(costOf(next))}`, next.build_seconds ? ` · ${formatDuration(next.build_seconds)}` : '']));
+      if (smithLevel() && costOf(next) < next.cost) actions.append(el('p', { class: 'faint keep-hint', text: `The blacksmith takes ${smithDiscount(smithLevel())}% off: ${formatNumber(next.cost)} → ${formatNumber(costOf(next))}.` }));
       if (block) actions.append(el('p', { class: 'keep-reason', text: block }));
     } else {
       actions.append(el('p', { class: 'keep-reason', text: 'At its highest level.' }));
@@ -1400,6 +1423,41 @@ function guardSection(b, scouting) {
   return box;
 }
 
+/** At a builder's hut: how many builders, and hiring the next one for gems. */
+function builderSection() {
+  const K = BALANCE.keep.builders;
+  const has = builders();
+  const box = el('div', { class: 'guard-box builder-box' }, [
+    el('p', { class: 'guard-box__title' }, [el('b', { text: `Builders: ${has} of ${K.max}` }), ` · ${builders() - busyBuilders()} free now`]),
+  ]);
+  if (has < K.max) {
+    const gems = K.gems[has - K.start];
+    box.append(el('button', {
+      class: 'btn btn-game btn-game--blue btn-game--small', type: 'button', disabled: state.wallet.gems < gems,
+      onclick: (e) => hireBuilder(e.currentTarget),
+    }, [`Hire a builder · 💎 ${gems}`]));
+    if (state.wallet.gems < gems) box.append(el('p', { class: 'keep-reason', text: `You have ${state.wallet.gems} gems. Chests sometimes hold more.` }));
+  } else {
+    box.append(el('p', { class: 'faint', text: 'Every builder there is lives here. Four things can be built at once.' }));
+  }
+  return box;
+}
+
+async function hireBuilder(button) {
+  setBusy(button, true, 'Hiring…');
+  try {
+    const r = await call('game_hire_builder', { p_profile: state.profile.id }, 'Couldn’t hire a builder.');
+    state.wallet.builders = r.builders;
+    setWallet(r.wallet);
+    keepSound.play('levelup', { volume: 0.5 });
+    toast(`A new builder moved in. ${r.builders} can build at once now.`, { type: 'success' });
+    renderSheet();
+  } catch (error) {
+    if (button.isConnected) setBusy(button, false);
+    toast(error.message, { type: 'error' });
+  }
+}
+
 async function trainGuard(post, type, button) {
   setBusy(button, true, 'Training…');
   try {
@@ -1974,7 +2032,8 @@ function renderHelpSheet() {
       `Finish every habit in a day for the daily chest and a ${life.habit_shield_hours}-hour shield. Streaks of ${life.streak_milestones.join(', ')} days open a streak chest with a new hero.`,
       'Unticking and ticking again never pays twice. Habits stay the main source of gold.'),
     section('🔨', 'Build your keep',
-      `Spend gold on buildings. Two builders work at once. Gold mines fill by the hour; tap one to collect, up to what your town hall and vaults can store.`,
+      `Spend gold on buildings. Two builders work at once; a builder’s hut lets you hire a third and a fourth with gems (${BALANCE.keep.builders.gems.join(' and ')}). Gold mines fill by the hour; tap one to collect, up to what your town hall and vaults can store.`,
+      `The Village tab has the village’s own buildings: houses make room for more villagers, the bakery feeds them, and the blacksmith takes ${BALANCE.keep.blacksmith.discount[0]}% to ${BALANCE.keep.blacksmith.discount[BALANCE.keep.blacksmith.discount.length - 1]}% off every upgrade.`,
       `Your plot is ${BALANCE.land.grid} tiles square. The middle ${BALANCE.land.open} is open; the rest is covered by brambles, groves, pines and rocks. Tap one to clear it for gold: the further out, the more it costs, and the outer rings open at town hall ${BALANCE.land.rings.map((r) => r.town_hall).join(', ')}. While building, a dashed line shows how far you can clear now.`,
       'Build opens a row of cards along the bottom, by kind. Tap a card for its details; drag it up onto the map to place it. One finger moves the building, two fingers move the map, and dragging near the edge of the screen scrolls that way. ✓ builds it, ✕ puts it back.',
       'Walls, traps, paths and anything else that goes up at once can be placed again and again before you press ✓: tap to add one, tap one to take it away. With walls and paths, drag from one to draw a whole line. The total cost is in the toolbar.',
@@ -2495,7 +2554,7 @@ function bulkUpgrade() {
     if (next.build_seconds > 0) return { why: list.length > 1 ? 'Only walls upgrade together. Pick just walls.' : null };
     if (b.type !== 'townhall' && next.level > th) return { why: `Upgrade the town hall to level ${next.level} first.` };
     if (next.town_hall > th) return { why: `Needs a level ${next.town_hall} town hall.` };
-    cost += next.cost;
+    cost += costOf(next);
   }
   return { cost, why: state.wallet.gold < cost ? `You need ${formatNumber(cost - state.wallet.gold)} more gold.` : null, list };
 }
@@ -3112,7 +3171,7 @@ function refreshLife() {
   const obstacles = (state.scouting ? state.scouting.obstacles : state.obstacles) ?? [];
   life.setLayout(list.filter((b) => state.types.get(b.type)).map((b) => ({
     id: b.id, type: b.type, x: b.x, y: b.y, w: state.types.get(b.type).width, h: state.types.get(b.type).height,
-    level: levelNow(b), building: isBuilding(b),
+    level: levelNow(b), building: isBuilding(b), room: b.type === 'house' && levelNow(b) >= 1 ? (levelRow('house', levelNow(b))?.capacity ?? 0) : 0,
   })), obstacles.map((o) => ({ x: o.x, y: o.y, w: BALANCE.land.obstacle, h: BALANCE.land.obstacle })));
   if (!state.scouting) life.setWallet({ gold: state.wallet.gold, cap: capacity() });
   const guards = (state.scouting ? state.scouting.guards : state.guards) ?? [];
@@ -3448,6 +3507,7 @@ export async function initKeepPage() {
       const keep = await loadKeep(profile.id);
       state.buildings = keep.buildings;
       state.obstacles = keep.obstacles;
+      if (keep.wallet) state.wallet = { ...state.wallet, ...keep.wallet };
       state.characters = keep.characters;
       state.guards = keep.guards;
       state.homeHero = keep.home;

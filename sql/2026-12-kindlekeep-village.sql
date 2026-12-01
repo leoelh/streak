@@ -30,6 +30,15 @@
 --   in_raids           on game_building_types; false for paths, and a trigger
 --                      (game__raid_layout) leaves them out of a raid's snapshot
 --
+-- Step 3a, the village's buildings:
+--   house, bakery, blacksmith, builder's hut  in the catalogue
+--   game_keep_rules    BALANCE.keep, mirrored: builders and their gem price,
+--                      the blacksmith's discount
+--   builders           on game_profiles (2); game_hire_builder hires the 3rd
+--                      and 4th for gems at a builder's hut
+--   game_build, game_upgrade, game_upgrade_many  replaced: the keep's own
+--                      builders, and the blacksmith's discount on upgrades
+--
 -- Like every game function: security definer, granted to authenticated
 -- only, the client never sends an amount.
 
@@ -262,7 +271,7 @@ begin
     if v_next.town_hall > v_th then
       raise exception 'Level % % needs a level % town hall.', v_next.level, lower(v_name), v_next.town_hall;
     end if;
-    v_total := v_total + v_next.cost;
+    v_total := v_total + floor(v_next.cost * (100 - public.game__smith_discount(p_profile)) / 100.0)::integer;
   end loop;
 
   if v_gold < v_total then
@@ -684,6 +693,263 @@ create trigger game_attacks_raid_layout
   before insert on public.game_attacks
   for each row execute function public.game__raid_layout();
 
+-- ====================================================================
+-- Step 3a, the village's own buildings: houses, a bakery, a blacksmith and
+-- a builder's hut. The keep's builders now live on game_profiles.builders
+-- (two to start; a third and fourth are hired with gems at a builder's
+-- hut), and a blacksmith takes a share off every upgrade's gold. Those
+-- numbers are BALANCE.keep, MIRRORED in game_keep_rules: change both.
+-- ====================================================================
+
+create table if not exists public.game_keep_rules (
+  id          integer primary key check (id = 1),
+  rules       jsonb not null,
+  updated_at  timestamptz not null default now()
+);
+insert into public.game_keep_rules (id, rules) values (1, '{
+  "version": 1,
+  "builders": { "start": 2, "max": 4, "gems": [60, 150] },
+  "blacksmith": { "discount": [5, 6, 7, 8, 10] }
+}'::jsonb)
+on conflict (id) do update set rules = excluded.rules, updated_at = now();
+alter table public.game_keep_rules enable row level security;
+drop policy if exists game_keep_rules_read on public.game_keep_rules;
+create policy game_keep_rules_read on public.game_keep_rules for select to authenticated using (true);
+
+alter table public.game_profiles add column if not exists builders integer not null default 2 check (builders between 1 and 9);
+
+insert into public.game_building_types (type, name, width, height, max_level, sort) values
+  ('house',      'House',          2, 2, 5, 21),
+  ('bakery',     'Bakery',         2, 2, 3, 22),
+  ('blacksmith', 'Blacksmith',     2, 2, 5, 23),
+  ('builderhut', 'Builder''s hut', 2, 2, 3, 24)
+on conflict (type) do update set
+  name = excluded.name, width = excluded.width, height = excluded.height,
+  max_level = excluded.max_level, sort = excluded.sort;
+
+insert into public.game_building_levels
+  (type, level, cost, build_seconds, town_hall, hitpoints, damage, range, gold_per_hour, capacity)
+values
+  ('house', 1,   150,    60, 1, 400, 0, 0, 0, 2),
+  ('house', 2,   400,   600, 2, 520, 0, 0, 0, 3),
+  ('house', 3,   900,  1800, 3, 660, 0, 0, 0, 4),
+  ('house', 4,  2000,  7200, 4, 820, 0, 0, 0, 5),
+  ('house', 5,  4000, 21600, 5, 1000, 0, 0, 0, 6),
+  ('bakery', 1,   300,   120, 1, 500, 0, 0, 0, 0),
+  ('bakery', 2,   900,  1800, 2, 640, 0, 0, 0, 0),
+  ('bakery', 3,  2500,  7200, 4, 800, 0, 0, 0, 0),
+  ('blacksmith', 1,   500,   300, 2, 550, 0, 0, 0, 0),
+  ('blacksmith', 2,  1200,  1800, 2, 700, 0, 0, 0, 0),
+  ('blacksmith', 3,  2800,  7200, 3, 880, 0, 0, 0, 0),
+  ('blacksmith', 4,  5500, 18000, 4, 1080, 0, 0, 0, 0),
+  ('blacksmith', 5, 10000, 43200, 5, 1300, 0, 0, 0, 0),
+  ('builderhut', 1,   200,    60, 1, 450, 0, 0, 0, 0),
+  ('builderhut', 2,   800,  1800, 3, 600, 0, 0, 0, 0),
+  ('builderhut', 3,  2000,  7200, 4, 780, 0, 0, 0, 0)
+on conflict (type, level) do update set
+  cost = excluded.cost, build_seconds = excluded.build_seconds, town_hall = excluded.town_hall,
+  hitpoints = excluded.hitpoints, damage = excluded.damage, range = excluded.range,
+  gold_per_hour = excluded.gold_per_hour, capacity = excluded.capacity;
+
+insert into public.game_building_limits (type, town_hall, max_count)
+select l.type, th.level, (l.counts)[th.level]
+from (values
+  ('house',      array[2, 3, 4, 5, 6]),
+  ('bakery',     array[1, 1, 1, 1, 1]),
+  ('blacksmith', array[0, 1, 1, 1, 1]),
+  ('builderhut', array[1, 1, 1, 1, 1])
+) as l(type, counts)
+cross join generate_series(1, 5) as th(level)
+on conflict (type, town_hall) do update set max_count = excluded.max_count;
+
+-- How many builders this keep has.
+create or replace function public.game__builders(p_profile uuid)
+returns integer
+language sql stable security definer set search_path = public, pg_temp
+as $$
+  select coalesce((select builders from public.game_profiles where profile_id = p_profile), 2);
+$$;
+
+-- % off an upgrade's gold: the finished blacksmith's level, read from the rules.
+create or replace function public.game__smith_discount(p_profile uuid)
+returns integer
+language sql stable security definer set search_path = public, pg_temp
+as $$
+  select coalesce((
+    select (r.rules #> '{blacksmith,discount}' ->> (least(max(b.level), jsonb_array_length(r.rules #> '{blacksmith,discount}')) - 1))::integer
+    from public.game_buildings b, public.game_keep_rules r
+    where b.profile_id = p_profile and b.type = 'blacksmith' and b.level >= 1 and r.id = 1
+    group by r.rules
+  ), 0);
+$$;
+
+-- Places a new building (as before; the builders now come from the keep).
+create or replace function public.game_build(p_profile uuid, p_type text, p_x integer, p_y integer)
+returns jsonb
+language plpgsql security definer set search_path = public, pg_temp
+as $$
+declare
+  v_gold integer;
+  v_th integer;
+  v_lvl public.game_building_levels%rowtype;
+  v_count integer;
+  v_max integer;
+  v_name text;
+  v_row public.game_buildings%rowtype;
+begin
+  perform public.game__ensure(p_profile, null);
+  perform public.game__settle(p_profile);
+  select gold into v_gold from public.game_profiles where profile_id = p_profile for update;
+
+  select name into v_name from public.game_building_types where type = p_type;
+  if v_name is null then
+    raise exception 'There is no building called "%".', p_type;
+  end if;
+  if p_type = 'townhall' then
+    raise exception 'A keep has one town hall. Upgrade it instead.';
+  end if;
+
+  v_th := public.game__town_hall(p_profile);
+  select * into v_lvl from public.game_building_levels where type = p_type and level = 1;
+  if v_lvl.town_hall > v_th then
+    raise exception 'The % needs a level % town hall.', lower(v_name), v_lvl.town_hall;
+  end if;
+
+  select count(*) into v_count from public.game_buildings where profile_id = p_profile and type = p_type;
+  select max_count into v_max from public.game_building_limits where type = p_type and town_hall = v_th;
+  if v_count >= coalesce(v_max, 0) then
+    raise exception 'You have every % a level % town hall allows. Upgrade the town hall for more.', lower(v_name), v_th;
+  end if;
+
+  if not coalesce(public.game__fits(p_profile, p_type, p_x, p_y, null), false) then
+    raise exception 'That spot is taken. Drag it somewhere clear.';
+  end if;
+
+  if v_lvl.build_seconds > 0 and public.game__busy_builders(p_profile) >= public.game__builders(p_profile) then
+    raise exception 'Every builder is busy. Wait for one to finish, or finish one now with gems.';
+  end if;
+
+  if v_gold < v_lvl.cost then
+    raise exception 'Not enough gold: the % costs %, you have %.', lower(v_name), v_lvl.cost, v_gold;
+  end if;
+
+  update public.game_profiles set gold = gold - v_lvl.cost, updated_at = now() where profile_id = p_profile;
+
+  if v_lvl.build_seconds = 0 then
+    insert into public.game_buildings (profile_id, type, level, x, y)
+    values (p_profile, p_type, 1, p_x, p_y)
+    returning * into v_row;
+  else
+    insert into public.game_buildings (profile_id, type, level, x, y, upgrading_to, upgrade_ends_at)
+    values (p_profile, p_type, 0, p_x, p_y, 1, now() + make_interval(secs => v_lvl.build_seconds))
+    returning * into v_row;
+  end if;
+
+  return jsonb_build_object('building', to_jsonb(v_row), 'wallet', public.game__wallet(p_profile));
+end;
+$$;
+
+-- Starts the next level of a building: the keep's builders, and the
+-- blacksmith's discount off the gold.
+create or replace function public.game_upgrade(p_profile uuid, p_building uuid)
+returns jsonb
+language plpgsql security definer set search_path = public, pg_temp
+as $$
+declare
+  v_gold integer;
+  v_b public.game_buildings%rowtype;
+  v_next public.game_building_levels%rowtype;
+  v_name text;
+  v_th integer;
+  v_cost integer;
+begin
+  perform public.game__settle(p_profile);
+  select gold into v_gold from public.game_profiles where profile_id = p_profile for update;
+
+  select * into v_b from public.game_buildings where id = p_building and profile_id = p_profile for update;
+  if v_b.id is null then
+    raise exception 'That building isn''t in this keep any more. Reload and try again.';
+  end if;
+  if v_b.upgrade_ends_at is not null then
+    raise exception 'It''s already being built. Wait for it, or finish it now with gems.';
+  end if;
+
+  select name into v_name from public.game_building_types where type = v_b.type;
+  select * into v_next from public.game_building_levels where type = v_b.type and level = v_b.level + 1;
+  if v_next.type is null then
+    raise exception 'The % is already at its highest level.', lower(v_name);
+  end if;
+
+  v_th := public.game__town_hall(p_profile);
+  if v_b.type <> 'townhall' and v_next.level > v_th then
+    raise exception 'Upgrade the town hall first: nothing can be a higher level than the town hall.';
+  end if;
+  if v_next.town_hall > v_th then
+    raise exception 'Level % % needs a level % town hall.', v_next.level, lower(v_name), v_next.town_hall;
+  end if;
+
+  if v_next.build_seconds > 0 and public.game__busy_builders(p_profile) >= public.game__builders(p_profile) then
+    raise exception 'Every builder is busy. Wait for one to finish, or finish one now with gems.';
+  end if;
+
+  v_cost := floor(v_next.cost * (100 - public.game__smith_discount(p_profile)) / 100.0)::integer;
+  if v_gold < v_cost then
+    raise exception 'Not enough gold: level % costs %, you have %.', v_next.level, v_cost, v_gold;
+  end if;
+
+  update public.game_profiles set gold = gold - v_cost, updated_at = now() where profile_id = p_profile;
+
+  if v_next.build_seconds = 0 then
+    update public.game_buildings set level = v_next.level where id = v_b.id returning * into v_b;
+  else
+    update public.game_buildings
+       set upgrading_to = v_next.level,
+           upgrade_ends_at = now() + make_interval(secs => v_next.build_seconds)
+     where id = v_b.id
+    returning * into v_b;
+  end if;
+
+  return jsonb_build_object('building', to_jsonb(v_b), 'wallet', public.game__wallet(p_profile));
+end;
+$$;
+
+-- Hires one more builder at a finished builder's hut, for gems.
+create or replace function public.game_hire_builder(p_profile uuid)
+returns jsonb
+language plpgsql security definer set search_path = public, pg_temp
+as $$
+declare
+  r jsonb;
+  v_has integer;
+  v_gems integer;
+  v_cost integer;
+  v_start integer;
+  v_max integer;
+begin
+  perform public.game__ensure(p_profile, null);
+  perform public.game__settle(p_profile);
+  select builders, gems into v_has, v_gems from public.game_profiles where profile_id = p_profile for update;
+  select rules into r from public.game_keep_rules where id = 1;
+  v_start := (r #>> '{builders,start}')::integer;
+  v_max := (r #>> '{builders,max}')::integer;
+  if not exists (select 1 from public.game_buildings where profile_id = p_profile and type = 'builderhut' and level >= 1) then
+    raise exception 'Builders need somewhere to live: build a builder''s hut first.';
+  end if;
+  if v_has >= v_max then
+    raise exception 'You have every builder there is (%).', v_max;
+  end if;
+  v_cost := (r #> '{builders,gems}' ->> (v_has - v_start))::integer;
+  if v_cost is null then
+    raise exception 'No more builders to hire.';
+  end if;
+  if v_gems < v_cost then
+    raise exception 'Not enough gems: a builder costs %, you have %.', v_cost, v_gems;
+  end if;
+  update public.game_profiles set gems = gems - v_cost, builders = builders + 1, updated_at = now() where profile_id = p_profile;
+  return jsonb_build_object('builders', v_has + 1, 'wallet', public.game__wallet(p_profile));
+end;
+$$;
+
 -- --------------------------------------------------------------------
 -- Who may call what.
 -- --------------------------------------------------------------------
@@ -693,6 +959,14 @@ revoke execute on function public.game__raid_layout() from public, anon, authent
 revoke execute on function public.game__ensure(uuid, text) from public, anon, authenticated;
 revoke execute on function public.game__starter_defenses(uuid) from public, anon, authenticated;
 revoke execute on function public.game_clear_obstacle(uuid, integer) from public, anon;
+revoke execute on function public.game__builders(uuid) from public, anon, authenticated;
+revoke execute on function public.game__smith_discount(uuid) from public, anon, authenticated;
+revoke execute on function public.game_build(uuid, text, integer, integer) from public, anon;
+revoke execute on function public.game_upgrade(uuid, uuid) from public, anon;
+revoke execute on function public.game_hire_builder(uuid) from public, anon;
+grant execute on function public.game_build(uuid, text, integer, integer) to authenticated;
+grant execute on function public.game_upgrade(uuid, uuid) to authenticated;
+grant execute on function public.game_hire_builder(uuid) to authenticated;
 grant execute on function public.game_clear_obstacle(uuid, integer) to authenticated;
 revoke execute on function public.game__fits(uuid, text, integer, integer, uuid) from public, anon, authenticated;
 revoke execute on function public.game_build_many(uuid, text, jsonb) from public, anon;

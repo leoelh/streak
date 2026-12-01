@@ -162,6 +162,11 @@ export const BALANCE = {
     trap: { hp: [1, 1, 1], damage: [300, 420, 560], trigger: 0.8, radius: 1.0 },
     bombtrap: { hp: [1, 1, 1], damage: [180, 250, 330], trigger: 1.0, radius: 2.2 },
     tarpit: { hp: [1, 1, 1], slow: [0.5, 0.45, 0.4] },
+    // the village's own buildings: they don't shoot, but a raid can knock them down
+    house: { hp: [400, 520, 660, 820, 1000] },
+    bakery: { hp: [500, 640, 800] },
+    blacksmith: { hp: [550, 700, 880, 1080, 1300] },
+    builderhut: { hp: [450, 600, 780] },
   },
 
   /**
@@ -565,9 +570,22 @@ export const BALANCE = {
     },
   },
 
+  /**
+   * The keep's own economy, checked by the server: the builders (two to start,
+   * a third and a fourth hired with gems at a builder's hut) and the
+   * blacksmith's discount on every upgrade (% off the gold, by its level).
+   * MIRRORED in game_keep_rules (sql/2026-12-kindlekeep-village.sql):
+   * change both together and bump `version`.
+   */
+  keep: {
+    version: 1,
+    builders: { start: 2, max: 4, gems: [60, 150] },
+    blacksmith: { discount: [5, 6, 7, 8, 10] },
+  },
+
   village: {
     villagers: {
-      base: 8, perTownHall: 2, max: 15,   // 8 at town hall 1, 15 at the most
+      base: 8, perTownHall: 2, max: 24,   // 8 at town hall 1, 2 more a level, and each house's room on top; 24 at the most
       lowShare: 0.5, lowMin: 4,          // Graphics Low: half of them, never fewer than 4
       size: 20, kidSize: 14,             // drawn height
       speed: 24, fleeSpeed: 2.1, sleepySpeed: 0.6,   // px a second; multipliers
@@ -575,12 +593,13 @@ export const BALANCE = {
     /** Stone paths: a step costs `onPath` instead of `step` when planning a walk, and is walked `speed` times as fast. */
     paths: { step: 10, onPath: 5, speed: 1.35 },
     /** Who does what, in the order villagers are handed out. */
-    roles: ['smith', 'farmer', 'miner', 'builder', 'villager', 'kid', 'kid', 'villager', 'miner', 'villager', 'builder', 'villager', 'villager', 'miner', 'villager'],
+    roles: ['smith', 'farmer', 'miner', 'builder', 'baker', 'kid', 'kid', 'villager', 'miner', 'villager', 'builder', 'villager', 'villager', 'miner', 'villager',
+      'villager', 'builder', 'kid', 'villager', 'miner', 'baker', 'villager', 'villager', 'villager'],
     /** The keep's real guards walk about too, by their posts: up to this many (fewer on Low). */
     guards: { shown: 7, lowShown: 3 },
     work: {
       dig: 3, unload: 2,                 // miners: at the mine, at the vault
-      hammer: [4, 9], idle: [2, 6], farm: [5, 10], salute: 1.6, forge: [5, 12],
+      hammer: [4, 9], idle: [2, 6], farm: [5, 10], salute: 1.6, forge: [5, 12], bake: [6, 12],
     },
     night: { from: 21, to: 6 },          // Morocco time: villagers home, guards with torches
     sleepy: { homeShare: 0.4, yawnEvery: 8 },   // no habit done yet today
@@ -755,6 +774,23 @@ export function campaignRules(b = BALANCE) {
 export function campaignRulesMatch(server, local = campaignRules()) {
   const stable = (o) => JSON.stringify(Object.keys(o ?? {}).sort().map((k) => [k, o[k]]));
   return stable(server) === stable(local);
+}
+
+/** The keep's economy, as game_keep_rules stores it. */
+export function keepRulesMatch(server, local = BALANCE.keep) {
+  return Boolean(server) && deepStable(server) === deepStable(local);
+}
+
+/** % off an upgrade's gold with a blacksmith of this level (0 without one). */
+export function smithDiscount(level = 0) {
+  if (!level) return 0;
+  const d = BALANCE.keep.blacksmith.discount;
+  return d[Math.min(level, d.length) - 1];
+}
+
+/** An upgrade's gold after the blacksmith's discount, rounded the server's way. */
+export function upgradeCost(cost, smithLevel = 0) {
+  return Math.floor((cost * (100 - smithDiscount(smithLevel))) / 100);
 }
 
 /** The land, as game_land_rules stores it. */
