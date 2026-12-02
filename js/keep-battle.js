@@ -15,18 +15,19 @@
  * own randomness is the sim's seeded generator, so a replay is exact.
  */
 
-import { el, clear, prefersReducedMotion, fireConfetti, countUp } from './ui.js?v=97';
-import { COIN_SVG } from './gold.js?v=97';
-import { BALANCE, DEFENSES, TRAPS, buildingAt } from './keep-balance.js?v=97';
-import { createBattle, createReplay, roundPos } from './keep-sim.js?v=97';
-import { releaseCanvases, blob, graphics } from './keep-paint.js?v=97';
-import { createBaseScene } from './keep-scene.js?v=97';
-import { TILE, TILT, drawCharacter, characterCanvas, rgba, mix, readKeepPalette } from './keep-art.js?v=97';
-import { HEIGHTS } from './keep-art-buildings.js?v=97';
-import { characterInfo, formatNumber, GUARDS } from './keep-data.js?v=97';
-import { leagueOf, leagueBadge } from './keep-league.js?v=97';
-import { createVillage } from './keep-life.js?v=97';
-import { heroReach, drawRange as drawRangeRing } from './keep-ranges.js?v=97';
+import { el, clear, prefersReducedMotion, fireConfetti, countUp } from './ui.js?v=98';
+import { COIN_SVG } from './gold.js?v=98';
+import { keepSound, createRaidMusic } from './keep-sound.js?v=98';
+import { BALANCE, DEFENSES, TRAPS, buildingAt } from './keep-balance.js?v=98';
+import { createBattle, createReplay, roundPos } from './keep-sim.js?v=98';
+import { releaseCanvases, blob, graphics } from './keep-paint.js?v=98';
+import { createBaseScene } from './keep-scene.js?v=98';
+import { TILE, TILT, drawCharacter, characterCanvas, rgba, mix, readKeepPalette } from './keep-art.js?v=98';
+import { HEIGHTS } from './keep-art-buildings.js?v=98';
+import { characterInfo, formatNumber, GUARDS } from './keep-data.js?v=98';
+import { leagueOf, leagueBadge } from './keep-league.js?v=98';
+import { createVillage } from './keep-life.js?v=98';
+import { heroReach, drawRange as drawRangeRing } from './keep-ranges.js?v=98';
 
 /** How tall each troop is drawn, in world pixels (a tile is 32 across). */
 // How tall each piece stands on the field. People have adult proportions
@@ -54,6 +55,9 @@ const clock2 = (seconds) => {
   const s = Math.max(0, Math.ceil(seconds));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 };
+
+/** Your vault on the results: a chest the loot flies into (the lid's its own path, so it can jump). */
+const VAULT_SVG = '<svg viewBox="0 0 48 40"><path class="raid-vault__lid" d="M6 16v-4a10 10 0 0 1 10-10h16a10 10 0 0 1 10 10v4Z"/><path class="raid-vault__box" d="M4 16h40v20a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3Z"/><path class="raid-vault__band" d="M4 16h40v5H4ZM21 18h6v10h-6Z"/></svg>';
 
 /** The attacker's tools, drawn small: each fills with currentColor (its colour comes from the CSS). */
 const TOOL_SVG = {
@@ -182,7 +186,23 @@ export function openRaid(opts) {
     text: live ? 'Drag a card onto the grass, outside the red area' : '',
   });
   const callout = el('p', { class: 'raid-callout', 'aria-hidden': 'true' });
-  const stage = el('div', { class: 'raid-stage' }, [canvas, scoreEl, lootEl, hint, callout]);
+  // The big shouts: "Wall breach!", "Tower down!", "Castle falls!", a combo.
+  const shoutEl = el('p', { class: 'raid-shout', 'aria-hidden': 'true' });
+  const soundBtn = el('button', { class: 'raid-sound', type: 'button' });
+  const syncSoundBtn = () => {
+    soundBtn.textContent = keepSound.on ? '🔊' : '🔇';
+    soundBtn.setAttribute('aria-label', keepSound.on ? 'Sound on. Turn it off' : 'Sound off. Turn it on');
+    soundBtn.setAttribute('aria-pressed', String(keepSound.on));
+  };
+  syncSoundBtn();
+  soundBtn.addEventListener('click', () => {
+    keepSound.set(!keepSound.on);
+    syncSoundBtn();
+    if (!keepSound.on) music.stop();
+  });
+  const music = createRaidMusic();
+  let hornDone = false;
+  const stage = el('div', { class: 'raid-stage' }, [canvas, scoreEl, lootEl, hint, callout, shoutEl, soundBtn]);
   if (!live) {
     hint.hidden = attack.sim_version === undefined || attack.sim_version === BALANCE.version;
     hint.textContent = 'Recorded under older rules, so this replay may not match the raid.';
@@ -337,7 +357,7 @@ export function openRaid(opts) {
     three: new URLSearchParams(window.location.search).get('2d') !== '1',
     loadingText: live ? 'Marching to their keep…' : 'Setting up the replay…',
     async onThree(three) {
-      const { createRaid3d } = await import('./keep-raid3d.js?v=97');
+      const { createRaid3d } = await import('./keep-raid3d.js?v=98');
       const layer = await createRaid3d(three.stage, { margin: M, P: palette(), field: F, rects: dropRects, noDrop: NO_DROP });
       if (closed) { layer.dispose(); return; }
       raid3d = layer;
@@ -431,6 +451,7 @@ export function openRaid(opts) {
       if (S.over) { acc = 0; ended(); }
     }
     alpha = S.over || !running ? (S.over ? 1 : alpha) : Math.min(1, acc / battle.dt);
+    if (!live && phase !== 'results') cinematic(dt);
     for (const map of [flash, unitFlash]) {
       for (const [id, v] of map) {
         const next = v - dt * 5;
@@ -440,10 +461,69 @@ export function openRaid(opts) {
     syncHud();
   }
 
+  /**
+   * A replay's camera: it follows the attack, closer in while there's
+   * fighting, and holds on a big building as it falls (the castle longest).
+   * Eased every frame, never a jump.
+   */
+  let focusAt = null;
+  function cinematic(dt) {
+    if (dt <= 0) return;
+    let tx = 0; let ty = 0; let n = 0;
+    for (const u of S.units) if (u.alive && u.team === 'atk') { tx += u.x; ty += u.y; n += 1; }
+    let zoom = 1;
+    if (focusAt && clock < focusAt.until) { tx = focusAt.x; ty = focusAt.y; n = 1; zoom = 1.9; }
+    else if (n) { focusAt = null; tx /= n; ty /= n; zoom = 1.45; }
+    else { focusAt = null; return; }
+    scene.ease(tx - M, ty - M, zoom, 1 - Math.exp(-dt * (zoom > 1.5 ? 2.2 : 1.2)));
+  }
+
   function stepOnce() {
     for (const p of S.projectiles) { p.ox = p.x; p.oy = p.y; }
     const events = battle.step();
     for (const e of events) onEvent(e);
+  }
+
+  function sounds(e) {
+    if (!keepSound.on) return;
+    switch (e.type) {
+      case 'shot': if (SHOT_SOUND[e.kind]) keepSound.play(SHOT_SOUND[e.kind], { gap: 0.09, volume: e.team === 'def' ? 0.8 : 0.5 }); break;
+      case 'hitBuilding': keepSound.play('hit', { gap: 0.08, volume: 0.6 }); break;
+      case 'hitUnit': if (e.amount >= 120) keepSound.play('clash', { gap: 0.12, volume: 0.6 }); break;
+      case 'destroyed': keepSound.play(e.kind === 'wall' ? 'hit' : 'crumble', { gap: 0.1 }); if (e.big) keepSound.play('boom', { gap: 0.2 }); break;
+      case 'died': keepSound.play('death', { gap: 0.12, volume: 0.6 }); break;
+      case 'spell': keepSound.play({ fireball: 'boom', lightning: 'zap', heal: 'heal', freeze: 'zap', rage: 'ability' }[e.key] ?? 'ability', { gap: 0 }); break;
+      case 'ability': keepSound.play('ability', { gap: 0.1 }); break;
+      case 'explode': case 'blast': case 'trap': keepSound.play('boom', { gap: 0.15, volume: 0.8 }); break;
+      case 'heal': keepSound.play('heal', { gap: 0.6, volume: 0.4 }); break;
+      default:
+    }
+  }
+
+  /** "Wall breach!", "Tower down!", "Castle falls!", and a combo when several fall at once. */
+  function shouts(e) {
+    if (e.kind === 'townhall') { shout('Castle falls!', 'gold', true); return; }
+    if (e.kind === 'wall') {
+      if (clock - breachAt > 5) { breachAt = clock; shout('Wall breach!', 'red'); }
+      return;
+    }
+    combo.n = clock - combo.at < 2.5 ? combo.n + 1 : 1;
+    combo.at = clock;
+    if (combo.n >= 3) shout(`Rampage ×${combo.n}!`, 'gold', true);
+    else if (combo.n === 2) shout('Double!', 'gold');
+    else if (DEFENSES.has(e.kind) && clock - towerAt > 1.5) { towerAt = clock; shout('Tower down!', 'blue'); }
+  }
+
+  let shoutTimer = 0;
+  function shout(text, tone = 'gold', big = false) {
+    shoutEl.textContent = text;
+    shoutEl.dataset.tone = tone;
+    shoutEl.classList.toggle('is-big', big);
+    shoutEl.classList.remove('is-on');
+    void shoutEl.offsetWidth;
+    shoutEl.classList.add('is-on');
+    clearTimeout(shoutTimer);
+    shoutTimer = setTimeout(() => shoutEl.classList.remove('is-on'), big ? 1700 : 1200);
   }
 
   /* --- loot: an estimate that grows as the keep falls, and coins that fly to it --- */
@@ -468,7 +548,7 @@ export function openRaid(opts) {
     const sy = r.top + cam.oy + (wy(fy) - 20) * cam.s;
     const to = lootEl.querySelector('.raid-loot__coin').getBoundingClientRect();
     for (let i = 0; i < n && coinsFlying < 24; i += 1) {
-      const coin = coinPool.pop() ?? svg(COIN_SVG, 'raid-coin');
+      const coin = coinPool.pop() ?? svg(COIN_SVG, 'raid-flycoin');
       root.append(coin);
       coinsFlying += 1;
       const ox = (Math.random() - 0.5) * 60;
@@ -528,8 +608,16 @@ export function openRaid(opts) {
     addFx({ type: 'text', x: x + (Math.random() - 0.5) * 10, y, text: String(amount), kind, life: 0.8 });
   }
 
+  // combos: buildings (not walls) that fall close together
+  const combo = { n: 0, at: -9 };
+  let breachAt = -9;
+  let towerAt = -9;
+  const SHOT_SOUND = { arrow: 'arrow', bolt: 'arrow', ball: 'cannon', bomb: 'cannon', boulder: 'cannon', orb: 'magic', spark: 'magic', frost: 'magic', fireball: 'magic' };
+
   function onEvent(e) {
     const P = palette();
+    sounds(e);
+    if (e.type === 'destroyed' && e.kind !== 'trap') shouts(e);
     if (raid3d) {
       raid3d.event(e);
       // a defence that shot: its defender (or the cannon) turns and looses it; the shot itself is the battle's
@@ -565,9 +653,11 @@ export function openRaid(opts) {
         if (e.kind === 'townhall') {
           shake(18);
           if (!reduced) slowUntil = clock + 1.4;
-          show('Town hall down ★', 'good');
+          say('The town hall is down: a star.');
+          focusAt = { x: e.x, y: e.y, until: clock + 2.2 };
         } else shake(big ? 6 : 3.5);
         if (GOLD_KEEPERS.has(e.kind)) coinsFrom(e.x, e.y, e.kind === 'goldmine' ? 8 : 6);
+        if (e.big && !focusAt) focusAt = { x: e.x, y: e.y, until: clock + 1.2 };
         break;
       }
       case 'hitUnit':
@@ -1294,6 +1384,7 @@ export function openRaid(opts) {
       smoke(wx(x), wy(y), 18, 3, P);
     }
     navigator.vibrate?.(8);
+    keepSound.play('cry', { gap: 0.7, volume: 0.9 });
     selected = null;
     keyAiming = false;
     hint.dataset.gone = 'true';
@@ -1307,6 +1398,7 @@ export function openRaid(opts) {
   /** A spell cast or a siege machine landed: the battle decides, the screen follows. */
   function tryTool(key, x, y) {
     const info = toolInfo(key);
+    keepSound.wake();
     const error = info.kind === 'spell' ? battle.castSpell(info.k, x, y) : battle.deploySiege(info.k, x, y);
     if (error) { show(error, 'bad'); return false; }
     navigator.vibrate?.(info.kind === 'spell' ? 15 : 8);
@@ -1328,7 +1420,9 @@ export function openRaid(opts) {
     const error = battle.charge();
     if (error) { show(error, 'bad'); return; }
     navigator.vibrate?.([10, 40, 10]);
-    show(`${BALANCE.charge.name}`, 'good');
+    shout(BALANCE.charge.name, 'gold');
+    keepSound.play('cry', { gap: 0 });
+    keepSound.play('horn', { gap: 0, volume: 0.6 });
     shake(4);
     say('Charge! Every troop pushes forward.');
     syncTools(true);
@@ -1457,6 +1551,7 @@ export function openRaid(opts) {
     btn.addEventListener('pointerdown', (e) => {
       if (phase !== 'battle' || paused || e.button > 0 || !slots[i]) return;
       e.preventDefault();
+      keepSound.wake();
       drag = { key: slots[i], id: e.pointerId, sx: e.clientX, sy: e.clientY, moved: false };
       try { btn.setPointerCapture(e.pointerId); } catch { /* already released */ }
       // Held still for a moment: preview the hero's reach in the middle of the map.
@@ -1658,6 +1753,13 @@ export function openRaid(opts) {
       shown.pct = S.destruction;
       shown.stars = S.stars;
     }
+    // the music: on while the battle runs and the sound is on, faster in the last 30 seconds
+    const left = (battle.maxTicks - S.tick) / tps;
+    if (keepSound.on && phase === 'battle' && !paused && (live || playing)) {
+      if (!music.playing) music.start();
+      music.intense(left <= 30);
+      if (left <= 30 && !hornDone) { hornDone = true; keepSound.play('horn', { gap: 0 }); shout('Last 30 seconds!', 'red'); }
+    } else if (music.playing) music.stop();
     const loot = lootNow();
     if (loot !== lootShown) {
       lootShown += Math.max(1, Math.ceil((loot - lootShown) * 0.2)) * Math.sign(loot - lootShown);
@@ -1751,6 +1853,7 @@ export function openRaid(opts) {
   function ended() {
     if (phase !== 'battle') return;
     phase = 'ending';
+    music.stop();
     selected = null;
     drag = null;
     aim = null;
@@ -1778,13 +1881,56 @@ export function openRaid(opts) {
 
   function troopsUsed(deploys) {
     const counts = new Map();
-    for (const d of deploys) if (!d.ability) counts.set(d.card, (counts.get(d.card) ?? 0) + 1);
-    if (!counts.size) return el('p', { class: 'raid-results__none', text: 'No troops were sent in.' });
-    return el('ul', { class: 'raid-troops', 'aria-label': 'Troops used' }, [...counts].map(([key, n]) => el('li', { class: 'raid-troop' }, [
-      characterCanvas(key, 40, palette()),
-      el('span', { class: 'raid-troop__name', text: shortName(key) }),
-      el('b', { class: 'num', text: `×${n}` }),
-    ])));
+    const tools = new Map();
+    for (const d of deploys) {
+      if (d.ability) continue;
+      const map = d.card.includes(':') || d.card === 'charge' ? tools : counts;
+      map.set(d.card, (map.get(d.card) ?? 0) + 1);
+    }
+    if (!counts.size && !tools.size) return el('p', { class: 'raid-results__none', text: 'No troops were sent in.' });
+    const toolName = (card) => (card === 'charge' ? BALANCE.charge.name : toolInfo(card).name);
+    const toolKey = (card) => (card === 'charge' ? 'charge' : card.split(':')[1]);
+    return el('ul', { class: 'raid-troops', 'aria-label': 'Troops and tools used' }, [
+      ...[...counts].map(([key, n]) => el('li', { class: 'raid-troop' }, [
+        characterCanvas(key, 40, palette()),
+        el('span', { class: 'raid-troop__name', text: shortName(key) }),
+        el('b', { class: 'num', text: `×${n}` }),
+      ])),
+      ...[...tools].map(([card, n]) => el('li', { class: `raid-troop raid-troop--tool raid-tool--${toolKey(card)}` }, [
+        svg(TOOL_SVG[toolKey(card)], 'raid-troop__tool'),
+        el('span', { class: 'raid-troop__name', text: toolName(card) }),
+        el('b', { class: 'num', text: `×${n}` }),
+      ])),
+    ]);
+  }
+
+  /** The loot flies from the stars into your vault, which jumps as each coin lands. */
+  function lootIntoVault(card, vault, amount) {
+    if (reduced || amount <= 0) return;
+    const from = card.querySelector('.raid-results__stars')?.getBoundingClientRect();
+    if (!from) return;
+    const n = Math.min(14, 4 + Math.round(amount / 60));
+    for (let i = 0; i < n; i += 1) {
+      const coin = svg(COIN_SVG, 'raid-flycoin');
+      root.append(coin);
+      const to = vault.getBoundingClientRect();
+      const sx = from.left + from.width * (0.2 + Math.random() * 0.6);
+      const sy = from.top + from.height * 0.5;
+      const ex = to.left + to.width / 2;
+      const ey = to.top + to.height * 0.35;
+      const a = coin.animate([
+        { transform: `translate(${sx}px, ${sy}px) scale(0.5)`, opacity: 0 },
+        { transform: `translate(${sx + (Math.random() - 0.5) * 80}px, ${sy - 50 - Math.random() * 40}px) scale(1.2)`, opacity: 1, offset: 0.35 },
+        { transform: `translate(${ex}px, ${ey}px) scale(0.6)`, opacity: 1 },
+      ], { duration: 700, delay: 200 + i * 70, easing: 'cubic-bezier(0.45, 0, 0.7, 0.35)', fill: 'backwards' });
+      a.onfinish = () => {
+        coin.remove();
+        vault.classList.remove('is-bump');
+        void vault.offsetWidth;
+        vault.classList.add('is-bump');
+        keepSound.play('coin', { gap: 0.05, volume: 0.5 });
+      };
+    }
   }
 
   function fallenLine(fallen) {
@@ -1876,11 +2022,14 @@ export function openRaid(opts) {
     const revenge = Boolean(a.revenge_of);
     const trophies = trophyRow(a.trophies_delta ?? 0, opts.rivals?.attacker?.trophies);
     const gold = el('b', { class: 'raid-results__gold num', text: '0' });
+    const vault = svg(VAULT_SVG, 'raid-vault');
     const goldBox = el('div', { class: 'raid-results__stat raid-results__stat--gold' }, [
       el('span', { class: 'raid-results__label', text: 'Gold stolen' }),
-      el('span', { class: 'raid-results__value' }, [svg(COIN_SVG, 'raid-results__coin'), gold]),
+      el('span', { class: 'raid-results__value' }, [vault, gold]),
     ]);
+    card.classList.add(won ? 'is-win' : 'is-loss');
     card.append(
+      el('p', { class: 'raid-results__ribbon', 'aria-hidden': 'true', text: revenge ? (won ? 'Revenge!' : 'Defeat') : won ? 'Victory!' : 'Defeat' }),
       el('h2', { class: 'raid-results__title', id: 'raid-results-title', text: revenge ? (won ? 'Revenge taken' : 'Revenge failed') : won ? 'Raid won' : 'The keep held' }),
       el('p', { class: 'raid-results__sub', text: revenge && a.stars >= BALANCE.rivalry.revenge.min_stars
         ? `You took back what they stole, plus ${BALANCE.rivalry.revenge.bonus_percent}%.`
@@ -1910,9 +2059,10 @@ export function openRaid(opts) {
     const delay = reduced ? 0 : 520;
     setTimeout(() => {
       if (closed) return;
-      countUp(gold, a.gold_stolen, { duration: 900, format: (v) => formatNumber(v) });
-      if (a.gold_stolen > 0) coinBurst(goldBox);
+      countUp(gold, a.gold_stolen, { duration: 900 + Math.min(14, 4 + Math.round(a.gold_stolen / 60)) * 70, format: (v) => formatNumber(v) });
+      if (a.gold_stolen > 0) { if (reduced) coinBurst(goldBox); else lootIntoVault(card, vault, a.gold_stolen); }
       if (won) fireConfetti({ host: root, count: 30 + a.stars * 15 });
+      keepSound.play(won ? 'fanfare' : 'lose', { gap: 0 });
     }, delay);
     requestAnimationFrame(() => card.querySelector('.btn--primary')?.focus());
   }
@@ -1958,6 +2108,8 @@ export function openRaid(opts) {
     if (closed) return;
     closed = true;
     clearTimeout(calloutTimer);
+    clearTimeout(shoutTimer);
+    music.stop();
     document.removeEventListener('keydown', onKey, true);
     document.removeEventListener('visibilitychange', onVisibility);
     scene.destroy();

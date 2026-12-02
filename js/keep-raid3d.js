@@ -23,7 +23,7 @@
  * Field tiles (the battle's) to 3D: X = x - margin, Z = y - margin.
  */
 
-import { loadCast, BODY, SIZES, createAnimal, animalMaterials } from './keep-actors.js?v=97';
+import { loadCast, BODY, SIZES, createAnimal, animalMaterials } from './keep-actors.js?v=98';
 
 /** Who each troop is, and how big: a hero's look, a scale over SIZES.hero, a tint. */
 const LOOK = {

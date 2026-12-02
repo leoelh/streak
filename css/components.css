@@ -8098,7 +8098,7 @@ button.game-chip:active { transform: scale(0.92); }
 
 .raid-callout {
   position: absolute;
-  top: 54px;
+  top: 104px;
   left: 50%;
   max-width: calc(100% - 2 * var(--space-4));
   transform: translateX(-50%);
@@ -9236,20 +9236,20 @@ button.keep-chip:active { transform: scale(0.94); }
   pointer-events: none;
 }
 .raid-loot__coin { display: inline-grid; width: 20px; height: 20px; }
-.raid-loot__coin svg, .raid-coin svg { width: 100%; height: 100%; }
+.raid-loot__coin svg, .raid-flycoin svg { width: 100%; height: 100%; }
 .raid-loot__num { min-width: 3ch; font-family: var(--font-game); font-size: var(--text-md); font-variant-numeric: tabular-nums; }
 .raid-loot.is-bump { animation: raid-bump 260ms var(--ease-out); }
 .raid-score.is-bump .raid-score__pct { animation: raid-bump-pct 300ms var(--ease-out); }
 @keyframes raid-bump { 40% { transform: translateX(-50%) scale(1.16); } }
 @keyframes raid-bump-pct { 40% { transform: scale(1.3); color: var(--game-gold); } }
-.raid-coin {
+.raid-flycoin {
   position: fixed;
   left: 0;
   top: 0;
   width: 18px;
   height: 18px;
   margin: -9px 0 0 -9px;
-  z-index: 3;
+  z-index: 8;   /* over the results too: the loot flies into the vault there */
   pointer-events: none;
   will-change: transform;
 }
@@ -9366,6 +9366,92 @@ button.keep-chip:active { transform: scale(0.94); }
 .raid-charge:disabled { cursor: default; }
 .raid-charge[data-state='charging'] { filter: grayscale(0.6); }
 .raid-charge[data-state='ready'] { animation: skill-ready 1.8s var(--ease-in-out) infinite; }
+
+/* --- a raid's shouts, its sound switch, and the results' ribbon and vault --- */
+.raid-shout {
+  position: absolute;
+  top: 34%;
+  left: 50%;
+  z-index: 2;
+  max-width: calc(100% - 2 * var(--space-4));
+  transform: translate(-50%, -50%);
+  font-family: var(--font-game);
+  font-size: clamp(1.9rem, 9vw, 2.6rem);
+  line-height: 1;
+  text-align: center;
+  white-space: nowrap;
+  color: var(--keep-btn-gold);
+  -webkit-text-stroke: 2px var(--keep-outline);
+  paint-order: stroke fill;
+  text-shadow: 0 4px 0 var(--keep-outline), 0 0 22px color-mix(in srgb, var(--keep-outline) 50%, transparent);
+  opacity: 0;
+  pointer-events: none;
+}
+.raid-shout[data-tone='red'] { color: var(--keep-btn-red); }
+.raid-shout[data-tone='blue'] { color: var(--keep-btn-blue); }
+.raid-shout.is-big { font-size: clamp(2.4rem, 12vw, 3.4rem); }
+.raid-shout.is-on { animation: raid-shout 1.2s var(--ease-out) forwards; }
+.raid-shout.is-big.is-on { animation-duration: 1.7s; }
+@keyframes raid-shout {
+  0% { opacity: 0; transform: translate(-50%, -50%) scale(2.2) rotate(-6deg); }
+  14% { opacity: 1; transform: translate(-50%, -50%) scale(0.92) rotate(2deg); }
+  24% { transform: translate(-50%, -50%) scale(1.05) rotate(-1deg); }
+  32%, 78% { opacity: 1; transform: translate(-50%, -50%) scale(1) rotate(0); }
+  100% { opacity: 0; transform: translate(-50%, -62%) scale(0.96); }
+}
+.raid-sound {
+  position: absolute;
+  top: var(--space-2);
+  right: max(var(--space-2), var(--safe-right));
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border-radius: 50%;
+  border: 2px solid var(--keep-outline);
+  background: color-mix(in srgb, var(--keep-hud) 85%, transparent);
+  font-size: 1.1rem;
+}
+
+.raid-results__ribbon {
+  align-self: center;
+  margin: calc(-1 * var(--space-5) - 18px) 0 calc(-1 * var(--space-1));
+  padding: 6px 30px 8px;
+  border-radius: var(--radius-md);
+  border: 3px solid var(--keep-outline);
+  background: linear-gradient(var(--keep-btn-gold), var(--keep-btn-gold-dark));
+  box-shadow: 0 4px 0 var(--keep-outline);
+  color: var(--keep-hud-text);
+  font-family: var(--font-game);
+  font-size: 2.1rem;
+  line-height: 1;
+  -webkit-text-stroke: 1.5px var(--keep-outline);
+  paint-order: stroke fill;
+  animation: raid-ribbon 620ms var(--ease-out) both;
+}
+.raid-results__card.is-loss .raid-results__ribbon { background: linear-gradient(var(--keep-steel), var(--keep-steel-dark)); }
+.raid-results__card.is-loss { animation: stage-in 260ms var(--ease-out), raid-loss 420ms var(--ease-in-out) 260ms; }
+@keyframes raid-ribbon {
+  from { opacity: 0; transform: translateY(-40px) scale(1.4) rotate(-4deg); }
+  55% { opacity: 1; transform: translateY(4px) scale(0.95) rotate(1deg); }
+  to { transform: none; }
+}
+@keyframes raid-loss { 25% { transform: translateX(-6px); } 50% { transform: translateX(5px); } 75% { transform: translateX(-3px); } }
+.raid-vault { display: inline-grid; width: 30px; height: 25px; }
+.raid-vault svg { width: 100%; height: 100%; overflow: visible; }
+.raid-vault__box { fill: var(--keep-wood); stroke: var(--keep-outline); stroke-width: 2; }
+.raid-vault__lid { fill: var(--keep-wood-light); stroke: var(--keep-outline); stroke-width: 2; transform-origin: 6px 16px; }
+.raid-vault__band { fill: var(--keep-btn-gold); }
+.raid-vault.is-bump .raid-vault__lid { animation: raid-vault-lid 220ms var(--ease-out); }
+.raid-vault.is-bump { animation: raid-vault 220ms var(--ease-out); }
+@keyframes raid-vault-lid { 40% { transform: rotate(-24deg); } }
+@keyframes raid-vault { 40% { transform: scale(1.18); } }
+.raid-troop--tool { padding-left: 8px; color: var(--tool); }
+.raid-troop--tool .raid-troop__name, .raid-troop--tool b { color: var(--text); }
+.raid-troop__tool { display: inline-grid; width: 22px; height: 22px; }
+.raid-troop__tool svg { width: 100%; height: 100%; fill: currentColor; }
 
 /* ==========================================================================
    Form fields on touch screens — keep this last in the file

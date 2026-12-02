@@ -11,7 +11,7 @@
  * --league-* tokens, so both themes follow.
  */
 
-import { BALANCE, leagueOf, nextLeague } from './keep-balance.js?v=97';
+import { BALANCE, leagueOf, nextLeague } from './keep-balance.js?v=98';
 
 export { leagueOf, nextLeague };
 

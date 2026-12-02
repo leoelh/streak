@@ -155,6 +155,21 @@ const SFX = {
     for (let i = 0; i < 3; i += 1) tone({ type: 'sine', from: 2600 + i * 180, to: 3600, dur: 0.07, gain: 0.04, delay: i * 0.11, volume: v });
   },
   wind: (v) => noise({ dur: 2.2, gain: 0.05, filter: 'lowpass', from: 300, to: 700, volume: v }),
+  // a raid (keep-battle.js)
+  cry: (v) => {
+    // a battle cry: a few rough voices rising together, and the stamp of feet
+    for (const [f, d] of [[170, 0], [205, 0.02], [240, 0.035]]) tone({ type: 'sawtooth', from: f, to: f * 1.35, dur: 0.38, gain: 0.035, delay: d, volume: v });
+    noise({ dur: 0.4, gain: 0.07, filter: 'bandpass', from: 700, to: 1100, q: 1.4, volume: v });
+  },
+  crumble: (v) => {
+    noise({ dur: 0.9, gain: 0.22, filter: 'lowpass', from: 900, to: 120, volume: v });
+    noise({ dur: 0.5, gain: 0.08, filter: 'bandpass', from: 2400, to: 700, q: 2, delay: 0.08, volume: v });
+  },
+  horn: (v) => {
+    // a war horn: the last 30 seconds
+    for (const [f, g] of [[147, 0.09], [220, 0.05], [294, 0.03]]) tone({ type: 'sawtooth', from: f * 0.94, to: f, dur: 1.1, gain: g, volume: v });
+  },
+  fanfare: (v) => [392, 523, 659, 784, 1047].forEach((f, i) => { tone({ type: 'triangle', from: f, dur: i === 4 ? 0.7 : 0.18, gain: 0.13, delay: i * 0.12, volume: v }); tone({ type: 'square', from: f / 2, dur: 0.16, gain: 0.03, delay: i * 0.12, volume: v }); }),
   // a small cat's meow: a rising then falling triangle, a breath of noise
   meow: (v) => {
     tone({ type: 'triangle', from: 620, to: 980, dur: 0.16, gain: 0.09, volume: v });
@@ -162,3 +177,56 @@ const SFX = {
     noise({ dur: 0.3, gain: 0.02, filter: 'bandpass', from: 1800, q: 4, volume: v });
   },
 };
+
+/**
+ * A raid's music: drums and a bass line in D minor, synthesised and
+ * scheduled a little ahead (nothing to download, no timers per note). It
+ * plays only while the sound is on and the context is awake; intense() goes
+ * from 96 to 132 beats a minute and adds the hi-hat and a higher line: the
+ * last 30 seconds. stop() lets the last notes ring out.
+ */
+export function createRaidMusic() {
+  let timer = 0;
+  let nextAt = 0;
+  let beat = 0;
+  let hot = false;
+  const BASS = [73.4, 73.4, 87.3, 73.4, 65.4, 65.4, 82.4, 98];   // D2 D2 F2 D2 C2 C2 E2 G2
+  const LEAD = [293.7, 349.2, 440, 392, 349.2, 329.6, 293.7, 261.6];
+  function kick(t) {
+    const o = ctx.createOscillator();
+    const g = ctx.createGain();
+    o.frequency.setValueAtTime(130, t);
+    o.frequency.exponentialRampToValueAtTime(45, t + 0.18);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.32, t + 0.005);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.24);
+    o.connect(g).connect(out(1));
+    o.start(t); o.stop(t + 0.26);
+  }
+  function at(t, fn) { const d = Math.max(0, t - ctx.currentTime); fn(d); }
+  function schedule() {
+    if (!on || !ctx || ctx.state !== 'running') return;
+    const spb = 60 / (hot ? 132 : 96) / 2;   // eighth notes
+    while (nextAt < ctx.currentTime + 0.25) {
+      const t = nextAt;
+      const i = beat % 16;
+      if (i % 4 === 0 || (hot && i % 8 === 6)) kick(t);
+      if (i % 8 === 4) at(t, (d) => noise({ dur: 0.14, gain: 0.1, filter: 'bandpass', from: 1800, q: 0.8, delay: d }));
+      if (hot && i % 2 === 1) at(t, (d) => noise({ dur: 0.04, gain: 0.04, filter: 'highpass', from: 7000, delay: d }));
+      if (i % 2 === 0) at(t, (d) => tone({ type: 'triangle', from: BASS[(i / 2) % 8], dur: spb * 1.8, gain: 0.07, delay: d }));
+      if (hot && i % 4 === 2) at(t, (d) => tone({ type: 'square', from: LEAD[(beat / 4) % 8 | 0], dur: spb * 1.5, gain: 0.025, delay: d }));
+      nextAt += spb;
+      beat += 1;
+    }
+  }
+  return {
+    start() {
+      if (timer || !on || !ctx) return;
+      nextAt = ctx.currentTime + 0.1;
+      timer = setInterval(schedule, 90);
+    },
+    intense(value = true) { hot = value; },
+    stop() { clearInterval(timer); timer = 0; },
+    get playing() { return Boolean(timer); },
+  };
+}

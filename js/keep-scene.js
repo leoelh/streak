@@ -25,21 +25,21 @@
  * buildings, and taps add or remove them.
  */
 
-import { TILE, TILT, readKeepPalette } from './keep-art.js?v=97';
+import { TILE, TILT, readKeepPalette } from './keep-art.js?v=98';
 import {
   drawBuilding, drawBuildingOverlay, drawRubble, footprint, heightOf, lightsOf, smokeOf, FLAT,
-} from './keep-art-buildings.js?v=97';
+} from './keep-art-buildings.js?v=98';
 import {
   WORLD_PX, drawGround, drawWater, treesInView, drawTree, villagers, drawCritters, drawSmoke, drawFireflies,
   drawFog, daylight, drawDaylight, drawGlows, drawHaze, obstacleItem, drawLandEdge,
-} from './keep-world.js?v=97';
-import { beginFrame, bucketFor, clearSprites, canvasScale, fitScale, graphics, rgba, rrect } from './keep-paint.js?v=97';
-import { villageClock } from './keep-life.js?v=97';
-import { rangeOf, drawRange } from './keep-ranges.js?v=97';
-import { BALANCE } from './keep-balance.js?v=97';
+} from './keep-world.js?v=98';
+import { beginFrame, bucketFor, clearSprites, canvasScale, fitScale, graphics, rgba, rrect } from './keep-paint.js?v=98';
+import { villageClock } from './keep-life.js?v=98';
+import { rangeOf, drawRange } from './keep-ranges.js?v=98';
+import { BALANCE } from './keep-balance.js?v=98';
 import {
   GRID, HIDDEN_FROM_SCOUTS, levelNow, isBuilding, buildProgress, secondsLeft, formatDuration, mineStock,
-} from './keep-data.js?v=97';
+} from './keep-data.js?v=98';
 
 const PLOT_W = GRID * TILE;
 const PLOT_D = GRID * TILE * TILT;
@@ -133,7 +133,7 @@ export function createBaseScene(canvas, hooks = {}) {
       if (three || !waiting3d) { stopWaiting(); return; }
       if (performance.now() - started > WAIT_3D) { stopWaiting(); return; }
       try {
-        const { loadProgress } = await import('./keep-3d.js?v=97');
+        const { loadProgress } = await import('./keep-3d.js?v=98');
         const p = loadProgress();
         loader.querySelector('span').style.width = `${Math.round(10 + 90 * (p.done / Math.max(1, p.total)))}%`;
       } catch { /* not there yet */ }
@@ -289,6 +289,7 @@ export function createBaseScene(canvas, hooks = {}) {
       cam.min = Math.min(s * 0.9, css.w / ((GRID + 2 * m) * TILE));
       cam.max = s * 3.5;
       cam.s = s;
+      cam.fitS = s;
       cam.ox = css.w / 2 - ((f.x0 + f.x1) / 2) * TILE * s;
       cam.oy = css.h / 2 - (((f.y0 + f.y1) / 2) * TILE * TILT - 26) * s;
       cam.fitted = true;
@@ -614,8 +615,8 @@ export function createBaseScene(canvas, hooks = {}) {
     // a rebuild (back from a raid, High/Low): a blank moment, never the painted keep
     waiting3d = true;
     threeLoading = (async () => {
-      const { loadThree, createStage } = await import('./keep-3d.js?v=97');
-      const { createKeep3d } = await import('./keep-world3d.js?v=97');
+      const { loadThree, createStage } = await import('./keep-3d.js?v=98');
+      const { createKeep3d } = await import('./keep-world3d.js?v=98');
       const lib = await loadThree();
       if (suspended || destroyed) return;
       const stage = createStage(glCanvas, lib, { quality: graphics() });
@@ -1401,6 +1402,20 @@ export function createBaseScene(canvas, hooks = {}) {
         x: f.x + f.w / 2, foot: f.y + f.d - 2, top: f.y - heightOf(b.type, level) + 8,
       });
       lastInput = performance.now();
+    },
+    /**
+     * Eases the camera toward a tile (fractional) and a zoom, a share k of
+     * the way: a replay's cinematic camera calls it every frame. zoom is a
+     * multiple of the raid's fitted zoom.
+     */
+    ease(tx, ty, zoom, k) {
+      cam.glide = null;
+      cam.vx = cam.vy = 0;
+      const want = Math.min(cam.max, Math.max(cam.min, (cam.fitS ?? cam.s) * zoom));
+      cam.s += (want - cam.s) * k;
+      cam.ox += (css.w / 2 - tx * TILE * cam.s - cam.ox) * k;
+      cam.oy += (css.h / 2 - ty * TILE * TILT * cam.s - cam.oy) * k;
+      clampCam();
     },
     /** Centres the camera on a tile (fractional), at the zoom it has now. */
     lookAt(tx, ty) {
