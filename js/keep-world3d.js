@@ -17,9 +17,9 @@
  * to tiles.
  */
 
-import { loadModel, toX, toZ, disposeTree } from './keep-3d.js?v=84';
-import { worldLayout } from './keep-world.js?v=84';
-import { TILE } from './keep-art.js?v=84';
+import { loadModel, toX, toZ, disposeTree } from './keep-3d.js?v=85';
+import { worldLayout } from './keep-world.js?v=85';
+import { TILE } from './keep-art.js?v=85';
 
 /** Seeded random numbers (the same valley on every phone). */
 function seeded(seed) {
@@ -559,12 +559,12 @@ export async function createKeep3d(stage, P, { life = null } = {}) {
   dome.position.set(16, 0, 16);
   dome.visible = false;
   root.add(dome);
-  const { createBuildings } = await import('./keep-buildings3d.js?v=84');
+  const { createBuildings } = await import('./keep-buildings3d.js?v=85');
   const buildings = createBuildings(THREE, kit, root, valley, P);
   // the people come in a moment later: the keep shows as soon as it's built
   let village = null;
   let gone = false;
-  import('./keep-village3d.js?v=84').then((m) => m.createVillage3d(stage, P)).then((v) => {
+  import('./keep-village3d.js?v=85').then((m) => m.createVillage3d(stage, P)).then((v) => {
     if (gone) v.dispose(); else village = v;
   }).catch((error) => console.warn('Kindlekeep 3D: the village could not load', error));
   let lastT = 0;

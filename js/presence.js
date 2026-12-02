@@ -13,8 +13,8 @@
  * competition board already shares.
  */
 
-import { supabase, describeError } from './supabase.js?v=84';
-import { listProfiles } from './profiles.js?v=84';
+import { supabase, describeError } from './supabase.js?v=85';
+import { listProfiles } from './profiles.js?v=85';
 
 /* ---------------------------------------------------------------- timing -- */
 
