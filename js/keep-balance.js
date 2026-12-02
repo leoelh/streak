@@ -630,6 +630,12 @@ export const BALANCE = {
       'merchant', 'builder', 'kid', 'villager', 'miner', 'baker', 'villager', 'farmer', 'villager'],
     /** The keep's real guards walk about too, by their posts: up to this many (fewer on Low). */
     guards: { shown: 7, lowShown: 3 },
+    /**
+     * Nobody stands inside anybody else: two people closer than `radius`
+     * tiles are pushed apart (an offset that eases in at `push` a second and
+     * back out at `relax` once there's room), so a crowd spreads out.
+     */
+    avoid: { radius: 0.5, push: 8, relax: 1.5 },
     work: {
       dig: 3, unload: 2,                 // miners: at the mine, at the vault
       hammer: [4, 9], idle: [2, 6], farm: [5, 10], salute: 1.6, forge: [5, 12], bake: [6, 12],

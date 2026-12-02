@@ -25,38 +25,38 @@
  * hero's raid special, and a tip in the defence log on where raids came from.
  */
 
-import './keep-debug.js?v=89';   // ?debug=1 only: the memory overlay; first, to see every canvas
-import { supabase, describeError } from './supabase.js?v=89';
-import { requireSession } from './auth.js?v=89';
-import { requireActiveProfile, listProfiles } from './profiles.js?v=89';
-import { el, clear, toast, setBusy, applyProfileTheme, emptyState, initials, skeletonList, fireConfetti } from './ui.js?v=89';
-import { announceWallet, COIN_SVG } from './gold.js?v=89';
-import { deviceTimezone, openChest } from './rewards.js?v=89';
-import { initNotifications, refreshNotifications, notify } from './notifications.js?v=89';
-import { createVillage } from './keep-life.js?v=89';
-import { leagueBadge, leagueOf, nextLeague, spanText, shieldLeft, seasonName, LEAGUES } from './keep-league.js?v=89';
-import { drawShieldDome } from './keep-world.js?v=89';
+import './keep-debug.js?v=90';   // ?debug=1 only: the memory overlay; first, to see every canvas
+import { supabase, describeError } from './supabase.js?v=90';
+import { requireSession } from './auth.js?v=90';
+import { requireActiveProfile, listProfiles } from './profiles.js?v=90';
+import { el, clear, toast, setBusy, applyProfileTheme, emptyState, initials, skeletonList, fireConfetti } from './ui.js?v=90';
+import { announceWallet, COIN_SVG } from './gold.js?v=90';
+import { deviceTimezone, openChest } from './rewards.js?v=90';
+import { initNotifications, refreshNotifications, notify } from './notifications.js?v=90';
+import { createVillage } from './keep-life.js?v=90';
+import { leagueBadge, leagueOf, nextLeague, spanText, shieldLeft, seasonName, LEAGUES } from './keep-league.js?v=90';
+import { drawShieldDome } from './keep-world.js?v=90';
 import {
   GAME_NAME, CHARACTERS, RARITIES, BUILDING_INFO, BUILDERS, MAX_CHARACTER_LEVEL, GRID, GUARDS, BUILD_CATEGORIES, categoryOf, PAINTABLE,
   characterInfo, statsAt, levelNow, isBuilding, secondsLeft, formatDuration, gemsToFinish,
   mineStock, formatNumber,
-} from './keep-data.js?v=89';
-import { readKeepPalette, characterCanvas, paintPortrait, TILE, TILT } from './keep-art.js?v=89';
-import { buildingIcon } from './keep-art-buildings.js?v=89';
-import { createBaseScene } from './keep-scene.js?v=89';
+} from './keep-data.js?v=90';
+import { readKeepPalette, characterCanvas, paintPortrait, TILE, TILT } from './keep-art.js?v=90';
+import { buildingIcon } from './keep-art-buildings.js?v=90';
+import { createBaseScene } from './keep-scene.js?v=90';
 import {
   BALANCE, buildingAt, troopAt, rulesMatch, rulesBehind, DEFENSES, TRAPS, wallMaterial, clearCost, landRulesMatch,
   upgradeCost, smithDiscount,
   campaignRulesMatch, rivalryRulesMatch, trophyPreview, achievementInfo,
-} from './keep-balance.js?v=89';
-import { openRaid, shortName } from './keep-battle.js?v=89';
-import { openCampaign, mapThumbnail } from './keep-campaign.js?v=89';
-import { openWorldMap } from './keep-worldmap.js?v=89';
-import { WORLDS, levelSpec, dailySpec, endlessSpec, weeklySpec, fromIndex, indexOf } from './keep-levels.js?v=89';
-import { heroStats, heroLevelFor } from './keep-td.js?v=89';
-import { keepSound } from './keep-sound.js?v=89';
-import { releaseCanvases, graphics, setGraphics } from './keep-paint.js?v=89';
-import { rangeOf, heroReach } from './keep-ranges.js?v=89';
+} from './keep-balance.js?v=90';
+import { openRaid, shortName } from './keep-battle.js?v=90';
+import { openCampaign, mapThumbnail } from './keep-campaign.js?v=90';
+import { openWorldMap } from './keep-worldmap.js?v=90';
+import { WORLDS, levelSpec, dailySpec, endlessSpec, weeklySpec, fromIndex, indexOf } from './keep-levels.js?v=90';
+import { heroStats, heroLevelFor } from './keep-td.js?v=90';
+import { keepSound } from './keep-sound.js?v=90';
+import { releaseCanvases, graphics, setGraphics } from './keep-paint.js?v=90';
+import { rangeOf, heroReach } from './keep-ranges.js?v=90';
 
 const NOT_SET_UP = new Set(['PGRST202', '42883', '42P01', 'PGRST205']);
 
@@ -3702,7 +3702,7 @@ function renderSetupNeeded(error) {
 
 export async function initKeepPage() {
   // The 3D keep's files start downloading now, while the session and the keep load
-  if (new URLSearchParams(window.location.search).get('2d') !== '1') import('./keep-3d.js?v=89').then((m) => m.prefetch3d()).catch(() => {});
+  if (new URLSearchParams(window.location.search).get('2d') !== '1') import('./keep-3d.js?v=90').then((m) => m.prefetch3d()).catch(() => {});
   await requireSession();
   const profile = await requireActiveProfile();
   state.profile = profile;

@@ -30,13 +30,13 @@
  * always happen. Reduced motion holds everything still.
  */
 
-import { TILE, TILT, drawCharacter } from './keep-art.js?v=89';
-import { villagerLook } from './keep-rig.js?v=89';
-import { footprint, heightOf } from './keep-art-buildings.js?v=89';
-import { rgba, mix, circle, ellipse, line, blob, rrect, paint, hash2, TAU } from './keep-paint.js?v=89';
-import { BALANCE } from './keep-balance.js?v=89';
-import { VILLAGER_LINES, VILLAGERS, GUARD_NAMES, PERSONALITY_LINES, TIME_LINES, CAT_LINES, TRAVELLERS } from './keep-data.js?v=89';
-import { keepSound } from './keep-sound.js?v=89';
+import { TILE, TILT, drawCharacter } from './keep-art.js?v=90';
+import { villagerLook } from './keep-rig.js?v=90';
+import { footprint, heightOf } from './keep-art-buildings.js?v=90';
+import { rgba, mix, circle, ellipse, line, blob, rrect, paint, hash2, TAU } from './keep-paint.js?v=90';
+import { BALANCE } from './keep-balance.js?v=90';
+import { VILLAGER_LINES, VILLAGERS, GUARD_NAMES, PERSONALITY_LINES, TIME_LINES, CAT_LINES, TRAVELLERS } from './keep-data.js?v=90';
+import { keepSound } from './keep-sound.js?v=90';
 
 const V = BALANCE.village;
 const D = TILE * TILT;
@@ -1152,11 +1152,14 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
         return;
       }
       case 'guard': {
-        // By their own post; archer guards up on the wall nearest it; now and then a salute at the hall.
+        // In a small formation by their own post, a slot each; archer guards a
+        // spot each on the wall nearest it; now and then one salutes at the hall.
         const post = buildings.find((b) => b.id === v.post);
-        if (v.key === 'archerguard' && post && wallSpots.length) { goTile(v, nearestOf(wallSpots, post), 'watch'); return; }
-        if (townHall && hash2(v.i, Math.floor(now / 9)) < 0.15) { goTile(v, props.door, 'salute'); return; }
-        if (post) goTile(v, nearestFree(post.x - 1 + ((v.i + Math.floor(now / 8)) % 4), post.y + post.h + (v.i % 2)), 'watch');
+        const mates = pool.filter((g) => g.active && g.role === 'guard' && g.post === v.post && (g.key === 'archerguard') === (v.key === 'archerguard'));
+        const k = Math.max(0, mates.indexOf(v));
+        if (v.key === 'archerguard' && post && wallSpots.length) { goTile(v, nthNearest(wallSpots, post, k * 2), 'watch'); return; }
+        if (townHall && hash2(v.i, Math.floor(now / 9)) < 0.15 && !pool.some((g) => g !== v && g.active && g.doing === 'salute')) { goTile(v, props.door, 'salute'); return; }
+        if (post) { const [sx, sy] = guardSlot(post, k); goTile(v, nearestFree(sx, sy), 'watch'); }
         else goTile(v, pick(wallSpots.length ? wallSpots : perimeter, v.i + Math.floor(now)), 'watch');
         return;
       }
@@ -1177,6 +1180,30 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
       if (since >= 0 && since < G) k = Math.max(k, Math.min(1, (G - since) / 5));
     }
     return k;
+  }
+
+  /**
+   * A guard's place in the formation round its post: the row in front first
+   * (left to right, a tile apart), then down the sides, then the row behind.
+   */
+  function guardSlot(post, k) {
+    const front = [];
+    for (let x = post.x - 1; x <= post.x + post.w; x += 1) front.push([x, post.y + post.h]);
+    const sides = [];
+    for (let y = post.y + post.h - 1; y >= post.y; y -= 1) sides.push([post.x - 1, y], [post.x + post.w, y]);
+    const back = [];
+    for (let x = post.x; x < post.x + post.w; x += 1) back.push([x, post.y - 1]);
+    // the front row from its middle outward, so two guards stand side by side
+    const mid = (front.length - 1) / 2;
+    front.sort((a, b) => Math.abs(a[0] - post.x - mid + 1) - Math.abs(b[0] - post.x - mid + 1));
+    const slots = [...front, ...sides, ...back];
+    return slots[k % slots.length];
+  }
+
+  /** Of a list of tile indexes, the k-th nearest a building (0: the nearest). */
+  function nthNearest(list, b, k) {
+    const sorted = list.slice().sort((p, q) => ((txOf(p) - (b.x + b.w / 2)) ** 2 + (tyOf(p) - (b.y + b.h / 2)) ** 2) - ((txOf(q) - (b.x + b.w / 2)) ** 2 + (tyOf(q) - (b.y + b.h / 2)) ** 2));
+    return sorted[Math.min(k, sorted.length - 1)];
   }
 
   /** Of a list of tile indexes, the one nearest a building. */
@@ -1248,6 +1275,45 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
   function say(v, text) { v.bubble = text; v.bubbleUntil = now + V.bubbleSeconds; }
 
   /* --- moving --- */
+
+  /**
+   * Local avoidance: two people closer than V.avoid.radius are pushed apart.
+   * The push is an offset (sx, sy, world pixels) on top of where each one
+   * logically stands, so paths and plans are untouched; it eases back to
+   * nothing once there's room. Distances count a tile's depth the same as
+   * its width.
+   */
+  function avoid(dt) {
+    const A = V.avoid;
+    const R = A.radius * TILE;
+    const kIn = Math.min(1, dt * A.push);
+    const kOut = Math.min(1, dt * A.relax);
+    for (const v of pool) { if (v.sx === undefined) { v.sx = 0; v.sy = 0; } v.px = 0; v.py = 0; }
+    for (let i = 0; i < pool.length; i += 1) {
+      const a = pool[i];
+      if (!a.active || a.hidden) continue;
+      for (let j = i + 1; j < pool.length; j += 1) {
+        const b = pool[j];
+        if (!b.active || b.hidden) continue;
+        let dx = (b.x + b.sx) - (a.x + a.sx);
+        let dy = ((b.y + b.sy) - (a.y + a.sy)) / TILT;
+        let d = Math.hypot(dx, dy);
+        if (d >= R) continue;
+        if (d < 0.01) { dx = Math.cos(a.i * 2.4 + b.i); dy = Math.sin(a.i * 2.4 + b.i); d = 1; }
+        const over = (R - d) / 2;
+        a.px -= (dx / d) * over; a.py -= (dy / d) * over;
+        b.px += (dx / d) * over; b.py += (dy / d) * over;
+      }
+    }
+    for (const v of pool) {
+      if (!v.active || v.hidden) { v.sx = 0; v.sy = 0; continue; }
+      if (v.px || v.py) { v.sx += v.px * kIn; v.sy += v.py * TILT * kIn; }
+      else { v.sx -= v.sx * kOut; v.sy -= v.sy * kOut; }
+      // never more than a radius from where it really is
+      const m = Math.hypot(v.sx, v.sy / TILT);
+      if (m > R) { v.sx *= R / m; v.sy *= R / m; }
+    }
+  }
 
   function step(v, dt) {
     if (!v.active) return;
@@ -1513,6 +1579,7 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
     }
     forgeHot = Math.max(0, forgeHot - dt * 2);
     for (const v of pool) step(v, dt);
+    avoid(dt);
     for (const h of chickens) stepChicken(h, dt);
     for (const p of parts) {
       if (!p.alive) continue;
@@ -1979,7 +2046,7 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
     },
     /** For tests (?debug=1): who is out, where, and what they last said. */
     get villagers() {
-      return pool.filter((v) => v.active && !v.hidden).map((v) => ({ guest: Boolean(v.guest), umbrella: weather.kind === 'rain' && v.role !== 'guard', name: v.name, personality: v.personality, role: v.role, x: Math.round(v.x), y: Math.round(v.y), doing: v.doing, bubble: now < v.bubbleUntil ? v.bubble : '' }));
+      return pool.filter((v) => v.active && !v.hidden).map((v) => ({ guest: Boolean(v.guest), umbrella: weather.kind === 'rain' && v.role !== 'guard', name: v.name, personality: v.personality, role: v.role, x: Math.round(v.x + (v.sx ?? 0)), y: Math.round(v.y + (v.sy ?? 0)), doing: v.doing, bubble: now < v.bubbleUntil ? v.bubble : '' }));
     },
     get state() {
       return {
