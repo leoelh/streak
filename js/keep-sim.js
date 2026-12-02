@@ -35,7 +35,7 @@
 
 import {
   BALANCE, DEFENSES, TRAPS, PASSIVE, countsToward, troopAt, buildingAt, abilityAt, guardAt, serverRules, toolsFor, raidGrowth, levelFactor,
-} from './keep-balance.js?v=103';
+} from './keep-balance.js?v=104';
 
 export function mulberry32(seed) {
   let a = seed >>> 0;
@@ -986,7 +986,8 @@ export function createBattle({ layout, seed, deck, defenders = [], balance = BAL
     const from = last === undefined ? first : last;
     const charge = from === undefined ? 0 : Math.min(1, (state.tick - from) / Math.max(1, need));
     const alive = state.units.some((u) => u.alive && u.team === 'atk' && u.key === key);
-    return { key, played: first !== undefined, charge, used: last !== undefined && charge < 1, uses: last === undefined ? 0 : 1, alive, ready: first !== undefined && charge >= 1 && alive };
+    const left = from === undefined ? 0 : Math.max(0, need - (state.tick - from));   // ticks until ready (for the screen)
+    return { key, played: first !== undefined, charge, left, need, used: last !== undefined && charge < 1, uses: last === undefined ? 0 : 1, alive, ready: first !== undefined && charge >= 1 && alive };
   }
 
   /**

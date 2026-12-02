@@ -7474,7 +7474,24 @@ button.game-chip:active { transform: scale(0.92); }
     conic-gradient(color-mix(in srgb, var(--keep-outline) 62%, transparent) calc(var(--cd) * 360deg), transparent 0),
     radial-gradient(circle at 40% 30%, color-mix(in srgb, var(--keep-btn-red) 45%, var(--game-white)), var(--keep-btn-red-dark)); }
 .camp-skill:active { transform: translateY(3px); }
-.camp-skill.is-ready { animation: skill-ready 1.8s var(--ease-in-out) infinite; }
+/* the campaign's ability and spells: one group, labelled like the raid's recharging Abilities */
+.camp-skills { position: relative; display: flex; align-items: center; gap: var(--space-3); }
+.camp-skills__label {
+  position: absolute;
+  top: -20px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-family: var(--font-game);
+  font-size: 0.66rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--keep-btn-gold);
+  text-shadow: 0 1px 0 var(--keep-outline);
+  white-space: nowrap;
+  pointer-events: none;
+}
+.camp-skill { touch-action: manipulation; -webkit-touch-callout: none; user-select: none; }
+.camp-skill.is-ready { border-color: var(--keep-btn-gold); animation: kit-ready 1.6s var(--ease-in-out) infinite; }
 @keyframes skill-ready { 50% { box-shadow: 0 4px 0 var(--keep-outline), 0 0 0 5px color-mix(in srgb, var(--keep-btn-gold) 55%, transparent); } }
 .camp-skill[aria-pressed='true'] { box-shadow: 0 4px 0 var(--keep-outline), 0 0 0 5px var(--keep-btn-gold); transform: translateY(-3px); }
 .camp-skill__icon { font-size: 26px; filter: drop-shadow(0 2px 0 var(--keep-outline)); }
@@ -8833,66 +8850,6 @@ button.keep-chip:active { transform: scale(0.94); }
    ========================================================================== */
 
 /* A special: the hero's face in a ring that fills gold as it charges. */
-.raid-specials {
-  display: flex;
-  justify-content: center;
-  flex-wrap: wrap;
-  gap: var(--space-3) var(--space-2);
-  width: 100%;
-  max-width: 520px;
-  margin-inline: auto;
-}
-.raid-specials:not(:has(.raid-special:not([hidden]))) { display: none; }
-.raid-special {
-  --charge: 0;
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: 52px;
-  height: 52px;
-  margin-bottom: 6px;
-  padding: 0;
-  border-radius: 50%;
-  border: 3px solid var(--keep-outline);
-  background: conic-gradient(var(--keep-btn-gold) calc(var(--charge) * 360deg), color-mix(in srgb, var(--keep-outline) 30%, var(--surface-2)) 0);
-  box-shadow: 0 3px 0 var(--keep-outline);
-  transition: transform 80ms var(--ease-out);
-}
-.raid-special__ring {
-  position: absolute;
-  inset: 4px;
-  border-radius: 50%;
-  background: var(--surface-2);
-}
-.raid-special canvas { position: relative; z-index: 1; pointer-events: none; }
-.raid-special__name {
-  position: absolute;
-  bottom: -9px;
-  left: 50%;
-  z-index: 2;
-  transform: translateX(-50%);
-  padding: 0 6px;
-  border-radius: var(--radius-pill);
-  border: 1.5px solid var(--keep-outline);
-  background: var(--keep-hud);
-  color: var(--keep-hud-text);
-  font-family: var(--font-game);
-  font-size: 0.6rem;
-  white-space: nowrap;
-}
-.raid-special:active:not(:disabled) { transform: translateY(3px); }
-.raid-special:disabled { cursor: default; }
-.raid-special[data-state='charging'] canvas,
-.raid-special[data-state='gone'] canvas { filter: grayscale(0.7); opacity: 0.7; }
-.raid-special[data-state='used'] { opacity: 0.4; }
-.raid-special[data-state='used'] .raid-special__name { text-decoration: line-through; }
-.raid-special[data-state='ready'] { animation: skill-ready 1.8s var(--ease-in-out) infinite; }
-.raid-special.is-fresh { animation: raid-special-pop 380ms var(--ease-out), skill-ready 1.8s var(--ease-in-out) 380ms infinite; }
-@keyframes raid-special-pop { 50% { transform: scale(1.16); } }
-@media (prefers-reduced-motion: reduce) {
-  :root[data-motion='system'] .raid-special[data-state='ready'],
-  :root[data-motion='system'] .raid-special.is-fresh { animation: none; }
-}
 
 .raid-results__guards { text-align: center; font-size: var(--text-sm); color: var(--text-muted); }
 
@@ -9307,120 +9264,6 @@ button.keep-chip:active { transform: scale(0.94); }
   pointer-events: none;
   will-change: transform;
 }
-/* --- a raid's tools: spells and siege down the map's left edge, Charge! on its right --- */
-.raid-tools {
-  position: absolute;
-  left: max(var(--space-2), var(--safe-left));
-  bottom: var(--space-3);
-  z-index: 2;
-  display: flex;
-  flex-wrap: wrap-reverse;   /* two a row, filled from the bottom: the first tools nearest the thumb */
-  gap: 12px 10px;
-  width: 98px;
-}
-.raid-tool {
-  --charge: 1;
-  --tool: var(--keep-btn-gold);
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: 44px;
-  height: 44px;
-  padding: 0;
-  border-radius: 50%;
-  border: 3px solid var(--keep-outline);
-  background: radial-gradient(circle at 35% 30%, color-mix(in srgb, var(--tool) 35%, var(--keep-hud)) 0, var(--keep-hud) 70%);
-  color: var(--tool);
-  box-shadow: 0 3px 0 var(--keep-outline);
-  touch-action: none;
-  transition: transform 80ms var(--ease-out);
-}
-.raid-tool--fireball { --tool: var(--keep-fire); }
-.raid-tool--lightning { --tool: var(--keep-sun); }
-.raid-tool--heal { --tool: var(--keep-btn-green); }
-.raid-tool--freeze { --tool: var(--keep-water-light); }
-.raid-tool--rage { --tool: var(--keep-magic); }
-.raid-tool--batteringram, .raid-tool--catapult { --tool: var(--keep-wood-light); }
-.raid-tool__icon { display: inline-grid; width: 24px; height: 24px; pointer-events: none; }
-.raid-tool__icon svg, .raid-ghost__tool svg, .raid-charge__icon svg { width: 100%; height: 100%; fill: currentColor; }
-.raid-tool__count {
-  position: absolute;
-  right: -6px;
-  top: -6px;
-  min-width: 22px;
-  padding: 0 4px;
-  border-radius: var(--radius-pill);
-  border: 1.5px solid var(--keep-outline);
-  background: var(--keep-hud);
-  color: var(--keep-hud-text);
-  font-family: var(--font-game);
-  font-size: 0.7rem;
-  line-height: 18px;
-  pointer-events: none;
-}
-.raid-tool__cost {
-  position: absolute;
-  left: -6px;
-  bottom: -6px;
-  width: 20px;
-  height: 20px;
-  display: grid;
-  place-items: center;
-  border-radius: 50%;
-  border: 1.5px solid var(--keep-outline);
-  background: conic-gradient(var(--keep-magic) calc(var(--charge) * 360deg), var(--keep-outline) 0);
-  color: var(--keep-hud-text);
-  font-family: var(--font-game);
-  font-size: 0.7rem;
-  pointer-events: none;
-}
-.raid-tool:active:not(:disabled) { transform: translateY(3px); }
-.raid-tool.is-picked { outline: 3px solid var(--keep-btn-gold); outline-offset: 2px; transform: scale(1.08); }
-.raid-tool.is-short .raid-tool__icon { opacity: 0.55; }
-.raid-tool:disabled { opacity: 0.4; filter: grayscale(0.8); cursor: default; }
-.raid-ghost__tool { display: inline-grid; width: 56px; height: 56px; color: var(--tool); filter: drop-shadow(0 4px 6px color-mix(in srgb, var(--keep-outline) 60%, transparent)); }
-
-.raid-charge {
-  --charge: 1;
-  position: absolute;
-  right: max(var(--space-2), var(--safe-right));
-  bottom: var(--space-3);
-  z-index: 2;
-  display: grid;
-  place-items: center;
-  width: 64px;
-  height: 64px;
-  padding: 0;
-  border-radius: 50%;
-  border: 3px solid var(--keep-outline);
-  background:
-    radial-gradient(circle, var(--keep-btn-red) 0 58%, transparent 59%),
-    conic-gradient(var(--keep-btn-gold) calc(var(--charge) * 360deg), color-mix(in srgb, var(--keep-outline) 40%, var(--keep-hud)) 0);
-  color: var(--keep-hud-text);
-  box-shadow: 0 4px 0 var(--keep-outline);
-  touch-action: manipulation;
-  transition: transform 80ms var(--ease-out);
-}
-.raid-charge__icon { display: inline-grid; width: 28px; height: 28px; margin-top: -8px; pointer-events: none; }
-.raid-charge__name {
-  position: absolute;
-  bottom: -8px;
-  left: 50%;
-  transform: translateX(-50%);
-  padding: 0 7px;
-  border-radius: var(--radius-pill);
-  border: 1.5px solid var(--keep-outline);
-  background: var(--keep-btn-red-dark);
-  font-family: var(--font-game);
-  font-size: 0.72rem;
-  white-space: nowrap;
-  pointer-events: none;
-}
-.raid-charge:active:not(:disabled) { transform: translateY(4px); box-shadow: 0 0 0 var(--keep-outline); }
-.raid-charge:disabled { cursor: default; }
-.raid-charge[data-state='charging'] { filter: grayscale(0.6); }
-.raid-charge[data-state='ready'] { animation: skill-ready 1.8s var(--ease-in-out) infinite; }
-
 /* --- a raid's shouts, its sound switch, and the results' ribbon and vault --- */
 .raid-shout {
   position: absolute;
@@ -9506,6 +9349,198 @@ button.keep-chip:active { transform: scale(0.94); }
 .raid-troop--tool .raid-troop__name, .raid-troop--tool b { color: var(--text); }
 .raid-troop__tool { display: inline-grid; width: 22px; height: 22px; }
 .raid-troop__tool svg { width: 100%; height: 100%; fill: currentColor; }
+
+/* --- a raid's kit: one column at the map's left edge ---
+   LIMITED (spells, siege): pips for the uses left, grey and "Used" when gone.
+   RECHARGE (Charge!, heroes' abilities): a sweep that empties, the seconds left, a glow when ready. */
+.raid-kit {
+  position: absolute;
+  top: var(--space-2);
+  bottom: var(--space-2);
+  left: max(6px, var(--safe-left));
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  width: 74px;
+  max-height: calc(100% - 2 * var(--space-2));
+  pointer-events: none;
+}
+.raid-kit__toggle {
+  pointer-events: auto;
+  align-self: flex-start;
+  min-width: 44px;
+  min-height: 30px;
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+  border: 2px solid var(--keep-outline);
+  background: color-mix(in srgb, var(--keep-hud) 88%, transparent);
+  color: var(--keep-hud-text);
+  font-family: var(--font-game);
+  font-size: 0.85rem;
+}
+.raid-kit__toggle::before { content: '‹ Kit'; }
+.raid-kit[data-open='false'] .raid-kit__toggle::before { content: 'Kit ›'; }
+.raid-kit__scroll {
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 6px 4px 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: 16px;
+  border: 2px solid var(--keep-outline);
+  background: color-mix(in srgb, var(--keep-hud) 78%, transparent);
+  scrollbar-width: none;
+}
+.raid-kit__scroll::-webkit-scrollbar { display: none; }
+.raid-kit[data-open='false'] .raid-kit__scroll { display: none; }
+.raid-kit__group { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.raid-kit__group:not(:has(.kit-btn:not([hidden]))) { display: none; }
+.raid-kit__label {
+  margin: 0;
+  font-family: var(--font-game);
+  font-size: 0.66rem;
+  font-weight: 400;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--keep-hud-text) 75%, transparent);
+}
+.raid-kit__group--recharge .raid-kit__label { color: var(--keep-btn-gold); }
+
+.kit-btn {
+  --tool: var(--keep-btn-gold);
+  --sweep: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  width: 64px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--keep-hud-text);
+  touch-action: none;
+  -webkit-touch-callout: none;
+  user-select: none;
+}
+.kit-btn[hidden] { display: none; }
+.kit-btn__face {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  border: 3px solid var(--keep-outline);
+  background: radial-gradient(circle at 35% 30%, color-mix(in srgb, var(--tool) 38%, var(--keep-hud)) 0, var(--keep-hud) 72%);
+  color: var(--tool);
+  box-shadow: 0 3px 0 var(--keep-outline);
+  overflow: hidden;
+  transition: transform 80ms var(--ease-out), filter 160ms var(--ease-out);
+}
+.kit-btn__icon { display: inline-grid; width: 24px; height: 24px; pointer-events: none; }
+.kit-btn__icon svg { width: 100%; height: 100%; fill: currentColor; }
+.kit-btn--hero .kit-btn__face canvas { pointer-events: none; }
+.kit-btn__name {
+  max-width: 64px;
+  font-family: var(--font-game);
+  font-size: 0.62rem;
+  line-height: 1.05;
+  text-align: center;
+  text-shadow: 0 1px 0 var(--keep-outline);
+}
+.kit-btn:active:not(:disabled) .kit-btn__face { transform: translateY(2px); }
+.kit-btn.is-picked .kit-btn__face { outline: 3px solid var(--keep-btn-gold); outline-offset: 2px; }
+
+/* limited: pips for what's left this raid */
+.kit-btn__pips { display: flex; gap: 3px; min-height: 7px; }
+.kit-btn__pips i { width: 7px; height: 7px; border-radius: 50%; border: 1.5px solid var(--keep-outline); background: transparent; }
+.kit-btn__pips i.is-left { background: var(--tool); }
+.kit-btn__cost {
+  position: absolute;
+  left: -1px;
+  bottom: -1px;
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1.5px solid var(--keep-outline);
+  background: conic-gradient(var(--keep-magic) calc(var(--charge, 1) * 360deg), var(--keep-outline) 0);
+  color: var(--keep-hud-text);
+  font-family: var(--font-game);
+  font-size: 0.64rem;
+}
+.kit-btn[data-state='short'] .kit-btn__icon { opacity: 0.6; }
+.kit-btn[data-state='used'] .kit-btn__face { filter: grayscale(1) brightness(0.7); box-shadow: none; }
+.kit-btn[data-state='used'] .kit-btn__name { color: color-mix(in srgb, var(--keep-hud-text) 55%, transparent); }
+.kit-btn:disabled { cursor: default; }
+
+/* recharge: a dark wedge for the part still to come, the seconds over it */
+.kit-btn__sweep {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: conic-gradient(color-mix(in srgb, var(--keep-outline) 72%, transparent) calc(var(--sweep) * 360deg), transparent 0);
+  pointer-events: none;
+}
+.kit-btn__secs {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-family: var(--font-game);
+  font-size: 1rem;
+  font-weight: 400;
+  color: var(--game-white);
+  text-shadow: 0 1px 0 var(--keep-outline), 0 0 4px var(--keep-outline);
+  pointer-events: none;
+}
+.kit-btn--recharge[data-state='off'] .kit-btn__face { filter: grayscale(0.9) brightness(0.75); }
+.kit-btn--recharge[data-state='ready'] .kit-btn__face { border-color: var(--keep-btn-gold); animation: kit-ready 1.6s var(--ease-in-out) infinite; }
+.kit-btn.is-fresh .kit-btn__face { animation: kit-pop 380ms var(--ease-out), kit-ready 1.6s var(--ease-in-out) 380ms infinite; }
+@keyframes kit-ready { 50% { box-shadow: 0 3px 0 var(--keep-outline), 0 0 0 4px color-mix(in srgb, var(--keep-btn-gold) 55%, transparent), 0 0 14px var(--keep-btn-gold); } }
+@keyframes kit-pop { 50% { transform: scale(1.18); } }
+
+/* each tool in its own colour (the kit, the results' list, the dragged ghost) */
+.raid-tool--fireball { --tool: var(--keep-fire); }
+.raid-tool--lightning { --tool: var(--keep-sun); }
+.raid-tool--heal { --tool: var(--keep-btn-green); }
+.raid-tool--freeze { --tool: var(--keep-water-light); }
+.raid-tool--rage { --tool: var(--keep-magic); }
+.raid-tool--batteringram, .raid-tool--catapult { --tool: var(--keep-wood-light); }
+.raid-tool--charge { --tool: var(--keep-btn-red); }
+
+/* press and hold: what it does */
+.raid-tip {
+  position: absolute;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-width: min(240px, calc(100% - 100px));
+  padding: 8px 10px;
+  border-radius: 12px;
+  border: 2px solid var(--keep-outline);
+  background: var(--keep-hud);
+  color: var(--keep-hud-text);
+  font-size: var(--text-xs);
+  line-height: 1.3;
+  box-shadow: 0 4px 0 var(--keep-outline);
+  pointer-events: none;
+}
+.raid-tip b { font-family: var(--font-game); font-weight: 400; font-size: 0.95rem; }
+.raid-tip span:last-child { color: var(--keep-btn-gold); }
+
+.raid-ghost__tool { display: inline-grid; width: 56px; height: 56px; color: var(--tool); filter: drop-shadow(0 4px 6px color-mix(in srgb, var(--keep-outline) 60%, transparent)); }
+
+/* the troop picker: what your town hall brings besides the heroes */
+.bring-line { display: flex; flex-direction: column; gap: 2px; margin-bottom: var(--space-3); padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); background: var(--surface-2); }
+.bring-line__what { font-size: var(--text-sm); }
+.bring-line__what b { font-family: var(--font-game); font-weight: 400; }
+.bring-line__why { font-size: var(--text-xs); }
 
 /* ==========================================================================
    Form fields on touch screens — keep this last in the file

@@ -25,39 +25,39 @@
  * hero's raid special, and a tip in the defence log on where raids came from.
  */
 
-import './keep-debug.js?v=103';   // ?debug=1 only: the memory overlay; first, to see every canvas
-import { supabase, describeError } from './supabase.js?v=103';
-import { requireSession } from './auth.js?v=103';
-import { requireActiveProfile, listProfiles } from './profiles.js?v=103';
-import { el, clear, toast, setBusy, applyProfileTheme, emptyState, initials, skeletonList, fireConfetti } from './ui.js?v=103';
-import { announceWallet, COIN_SVG } from './gold.js?v=103';
-import { deviceTimezone, openChest } from './rewards.js?v=103';
-import { initNotifications, refreshNotifications, notify } from './notifications.js?v=103';
-import { createVillage } from './keep-life.js?v=103';
-import { enablePortraits, warmPortraits, heroViewer } from './keep-portraits.js?v=103';
-import { leagueBadge, leagueOf, nextLeague, spanText, shieldLeft, seasonName, LEAGUES } from './keep-league.js?v=103';
-import { drawShieldDome } from './keep-world.js?v=103';
+import './keep-debug.js?v=104';   // ?debug=1 only: the memory overlay; first, to see every canvas
+import { supabase, describeError } from './supabase.js?v=104';
+import { requireSession } from './auth.js?v=104';
+import { requireActiveProfile, listProfiles } from './profiles.js?v=104';
+import { el, clear, toast, setBusy, applyProfileTheme, emptyState, initials, skeletonList, fireConfetti } from './ui.js?v=104';
+import { announceWallet, COIN_SVG } from './gold.js?v=104';
+import { deviceTimezone, openChest } from './rewards.js?v=104';
+import { initNotifications, refreshNotifications, notify } from './notifications.js?v=104';
+import { createVillage } from './keep-life.js?v=104';
+import { enablePortraits, warmPortraits, heroViewer } from './keep-portraits.js?v=104';
+import { leagueBadge, leagueOf, nextLeague, spanText, shieldLeft, seasonName, LEAGUES } from './keep-league.js?v=104';
+import { drawShieldDome } from './keep-world.js?v=104';
 import {
   GAME_NAME, CHARACTERS, RARITIES, BUILDING_INFO, BUILDERS, MAX_CHARACTER_LEVEL, GRID, GUARDS, BUILD_CATEGORIES, categoryOf, PAINTABLE,
   characterInfo, statsAt, levelNow, isBuilding, secondsLeft, formatDuration, gemsToFinish,
   mineStock, formatNumber, unlockText, unlockShort,
-} from './keep-data.js?v=103';
-import { readKeepPalette, characterCanvas, paintPortrait, TILE, TILT } from './keep-art.js?v=103';
-import { buildingIcon } from './keep-art-buildings.js?v=103';
-import { createBaseScene } from './keep-scene.js?v=103';
+} from './keep-data.js?v=104';
+import { readKeepPalette, characterCanvas, paintPortrait, TILE, TILT } from './keep-art.js?v=104';
+import { buildingIcon } from './keep-art-buildings.js?v=104';
+import { createBaseScene } from './keep-scene.js?v=104';
 import {
   BALANCE, buildingAt, troopAt, rulesMatch, rulesBehind, DEFENSES, TRAPS, wallMaterial, clearCost, landRulesMatch,
   upgradeCost, smithDiscount,
-  campaignRulesMatch, rivalryRulesMatch, trophyPreview, achievementInfo, abilityCooldown,
-} from './keep-balance.js?v=103';
-import { openRaid, shortName } from './keep-battle.js?v=103';
-import { openCampaign, mapThumbnail } from './keep-campaign.js?v=103';
-import { openWorldMap } from './keep-worldmap.js?v=103';
-import { WORLDS, levelSpec, dailySpec, endlessSpec, weeklySpec, fromIndex, indexOf } from './keep-levels.js?v=103';
-import { heroStats, heroLevelFor } from './keep-td.js?v=103';
-import { keepSound } from './keep-sound.js?v=103';
-import { releaseCanvases, graphics, setGraphics } from './keep-paint.js?v=103';
-import { rangeOf, heroReach } from './keep-ranges.js?v=103';
+  campaignRulesMatch, rivalryRulesMatch, trophyPreview, achievementInfo, abilityCooldown, toolsFor,
+} from './keep-balance.js?v=104';
+import { openRaid, shortName } from './keep-battle.js?v=104';
+import { openCampaign, mapThumbnail } from './keep-campaign.js?v=104';
+import { openWorldMap } from './keep-worldmap.js?v=104';
+import { WORLDS, levelSpec, dailySpec, endlessSpec, weeklySpec, fromIndex, indexOf } from './keep-levels.js?v=104';
+import { heroStats, heroLevelFor } from './keep-td.js?v=104';
+import { keepSound } from './keep-sound.js?v=104';
+import { releaseCanvases, graphics, setGraphics } from './keep-paint.js?v=104';
+import { rangeOf, heroReach } from './keep-ranges.js?v=104';
 
 const NOT_SET_UP = new Set(['PGRST202', '42883', '42P01', 'PGRST205']);
 
@@ -1176,6 +1176,7 @@ function renderDeckSheet() {
     : '–';
   const left = state.scouting?.revenge ? 1 : raidsLeft();
   const body = el('div', { class: 'keep-sheet__body' }, [
+    bringLine(),
     grid,
     el('p', { class: 'faint keep-hint', text: `Cards come round in the order you pick them; the first four start in your hand. Energy starts at ${BALANCE.battle.energyStart} and refills a point every ${(1 / BALANCE.battle.energyPerSecond).toFixed(1).replace('.0', '')} seconds (faster in the last minute), so send them in waves: a tank first. Specials charge once a hero lands and recharge after each use. Your town hall brings spells and siege.` }),
   ]);
@@ -1190,6 +1191,32 @@ function renderDeckSheet() {
   refs.sheet.append(sheetHead('Pick your troops', `${state.deck.length} of ${max} · average ${avg} energy`, {
     onClose: () => { closeSheet(); renderRaidBar(); },
   }), body, foot);
+}
+
+/**
+ * What your town hall brings into a raid besides the heroes ("You bring: 2
+ * fireballs, 1 heal… · 1 battering ram · Charge! every 20s"): used up, they
+ * don't come back until the next raid.
+ */
+function bringLine() {
+  const th = townHall();
+  const T = toolsFor(th);
+  const WORDS = {
+    fireball: ['fireball', 'fireballs'], heal: ['heal', 'heals'], lightning: ['lightning bolt', 'lightning bolts'], freeze: ['freeze', 'freezes'],
+    rage: ['rage', 'rages'], batteringram: ['battering ram', 'battering rams'], catapult: ['catapult', 'catapults'],
+  };
+  const words = (k, n) => `${n} ${(WORDS[k] ?? [k, `${k}s`])[n === 1 ? 0 : 1]}`;
+  const spells = Object.entries(T.spells).map(([k, n]) => words(k, n));
+  const siege = Object.entries(T.siege).map(([k, n]) => words(k, n));
+  const next = [1, 2, 3, 4].find((i) => i > th - 1 && (Object.values(BALANCE.spells).some((v) => (v.perRaid[i] ?? 0) > (v.perRaid[th - 1] ?? 0)) || Object.values(BALANCE.siege).some((v) => (v.perRaid[i] ?? 0) > (v.perRaid[th - 1] ?? 0))));
+  return el('div', { class: 'bring-line' }, [
+    el('p', { class: 'bring-line__what' }, [
+      el('b', { text: 'You bring: ' }),
+      [...spells, ...siege].join(', ') || 'no spells yet',
+      ` · ${BALANCE.charge.name} every ${BALANCE.charge.cooldown}s`,
+    ]),
+    el('p', { class: 'bring-line__why faint', text: `Spells and siege come from your town hall (level ${th}) and are used up in the raid${next !== undefined ? `; town hall ${next + 1} brings more` : ''}. Hero abilities and Charge! recharge.` }),
+  ]);
 }
 
 async function loadRules() {
@@ -2208,10 +2235,11 @@ function renderHelpSheet() {
       `You take up to ${LOOT.vaultPercent}% of their gold (scaled by how much you destroyed) and half of what’s waiting in each mine you knock down. Nobody is raided below ${LOOT.defenderFloor} gold.`,
       `Only the last ${BALANCE.rivalry.replays_kept} raids keep a replay; older ones keep their result in the Log.`),
     section('🔮', 'Spells, siege and Charge!',
-      `Spells and siege wait down the left of the map, with how many you have left; Charge! is the red button on the right. Spells cost no energy: drag one onto the map, anywhere (or tap it, then the map), and a ring shows where it lands. Your town hall decides which you have and how many a raid: ${Object.entries(BALANCE.spells).map(([k, v]) => `${v.name} (town hall ${v.perRaid.findIndex((n) => n > 0) + 1})`).join(', ')}. They grow stronger with your town hall.`,
+      `The kit down the left of the map has two kinds of button. Spells and siege are LIMITED: your town hall decides how many you bring (the troop picker says “You bring…”), a pip for each use left, and once they’re used they’re grey until your next raid. Abilities (each hero’s special and Charge!) RECHARGE: a dark sweep empties with the seconds left in the middle, and they glow when ready. Press and hold any of them to see what it does. Spells cost no energy: drag one onto the map, anywhere (or tap it, then the map), and a ring shows where it lands; drag it back to the kit to cancel. Your town hall decides which you have and how many a raid: ${Object.entries(BALANCE.spells).map(([k, v]) => `${v.name} (town hall ${v.perRaid.findIndex((n) => n > 0) + 1})`).join(', ')}. They grow stronger with your town hall.`,
       ...Object.values(BALANCE.spells).map((v) => `${v.name}: ${v.blurb}`),
       `Siege machines land like troops and cost energy: ${Object.values(BALANCE.siege).map((v) => `${v.name} (${v.energy} energy, town hall ${v.perRaid.findIndex((n) => n > 0) + 1}): ${v.blurb}`).join(' ')}`,
-      `${BALANCE.charge.name} ${BALANCE.charge.blurb} Once every ${BALANCE.charge.cooldown} seconds: its gold ring fills as it recharges.`,
+      `${BALANCE.charge.name} ${BALANCE.charge.blurb} Once every ${BALANCE.charge.cooldown} seconds.`,
+      `What each town hall brings, a raid: ${[1, 2, 3, 4, 5].map((th) => `town hall ${th}: ${[...Object.entries(toolsFor(th).spells).map(([k, n]) => `${n} ${BALANCE.spells[k].name.toLowerCase()}`), ...Object.entries(toolsFor(th).siege).map(([k, n]) => `${n} ${BALANCE.siege[k].name.toLowerCase()}`)].join(', ')}`).join('; ')}.`,
       'Buildings crack, smoke and burn as they weaken, and fall into rubble. Hit a gold mine, the vault or the castle and gold bursts out: the counter under the stars is roughly what you’ve taken so far (the keep’s records decide the real amount at the end). The castle loses a tower each time its health drops a step.',
       'Sound is off until you turn it on (the speaker over the map): battle cries, the clash, and drums that quicken in the last 30 seconds.'),
     section('⚡', 'Hero specials',
@@ -3792,7 +3820,7 @@ function renderSetupNeeded(error) {
 export async function initKeepPage() {
   // The 3D keep's files start downloading now, while the session and the keep load
   if (new URLSearchParams(window.location.search).get('2d') !== '1') {
-    import('./keep-3d.js?v=103').then((m) => {
+    import('./keep-3d.js?v=104').then((m) => {
       m.prefetch3d();
       // hero portraits are rendered here in 3D, and saved for every page
       enablePortraits(() => m.loadThree());

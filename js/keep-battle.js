@@ -15,19 +15,20 @@
  * own randomness is the sim's seeded generator, so a replay is exact.
  */
 
-import { el, clear, prefersReducedMotion, fireConfetti, countUp } from './ui.js?v=103';
-import { COIN_SVG } from './gold.js?v=103';
-import { keepSound, createRaidMusic } from './keep-sound.js?v=103';
-import { BALANCE, DEFENSES, TRAPS, buildingAt } from './keep-balance.js?v=103';
-import { createBattle, createReplay, roundPos } from './keep-sim.js?v=103';
-import { releaseCanvases, blob, graphics } from './keep-paint.js?v=103';
-import { createBaseScene } from './keep-scene.js?v=103';
-import { TILE, TILT, drawCharacter, characterCanvas, rgba, mix, readKeepPalette } from './keep-art.js?v=103';
-import { HEIGHTS } from './keep-art-buildings.js?v=103';
-import { characterInfo, formatNumber, GUARDS } from './keep-data.js?v=103';
-import { leagueOf, leagueBadge } from './keep-league.js?v=103';
-import { createVillage } from './keep-life.js?v=103';
-import { heroReach, drawRange as drawRangeRing } from './keep-ranges.js?v=103';
+import { el, clear, prefersReducedMotion, fireConfetti, countUp } from './ui.js?v=104';
+import { COIN_SVG } from './gold.js?v=104';
+import { keepSound, createRaidMusic } from './keep-sound.js?v=104';
+import { holdTips } from './keep-kit.js?v=104';
+import { BALANCE, DEFENSES, TRAPS, buildingAt, abilityCooldown } from './keep-balance.js?v=104';
+import { createBattle, createReplay, roundPos } from './keep-sim.js?v=104';
+import { releaseCanvases, blob, graphics } from './keep-paint.js?v=104';
+import { createBaseScene } from './keep-scene.js?v=104';
+import { TILE, TILT, drawCharacter, characterCanvas, rgba, mix, readKeepPalette } from './keep-art.js?v=104';
+import { HEIGHTS } from './keep-art-buildings.js?v=104';
+import { characterInfo, formatNumber, GUARDS } from './keep-data.js?v=104';
+import { leagueOf, leagueBadge } from './keep-league.js?v=104';
+import { createVillage } from './keep-life.js?v=104';
+import { heroReach, drawRange as drawRangeRing } from './keep-ranges.js?v=104';
 
 /** How tall each troop is drawn, in world pixels (a tile is 32 across). */
 // How tall each piece stands on the field. People have adult proportions
@@ -227,61 +228,120 @@ export function openRaid(opts) {
     'aria-valuenow': String(Math.floor(S.energy / 1000)),
   }, [energyNum, el('span', { class: 'raid-energy__bar' }, [energyFill, el('i', { class: 'raid-energy__ticks' })])]);
 
-  /* --- the specials (live): one button per hero, once it's on the field --- */
-  const specialEls = new Map();
-  const specialBar = el('div', { class: 'raid-specials', role: 'group', 'aria-label': 'Hero specials' });
-  if (live) {
-    for (const { key } of attack.deck) {
-      const A = BALANCE.abilities[key];
-      if (!A) continue;
-      const btn = el('button', {
-        class: 'raid-special', type: 'button', hidden: true,
-        'aria-label': `${A.name}: ${A.blurb}`, title: `${A.name}: ${A.blurb}`,
-        onclick: () => useSpecial(key),
-      }, [
-        el('span', { class: 'raid-special__ring', 'aria-hidden': 'true' }),
-        characterCanvas(key, 34, opts.P ?? readKeepPalette()),
-        el('span', { class: 'raid-special__name', text: A.name }),
-      ]);
-      specialEls.set(key, { btn, shown: '' });
-      specialBar.append(btn);
-    }
-  }
-
-  /* --- the tools (live): spells, siege and Charge!, by the attacker's town hall --- */
-  // Spells and siege float over the map's left edge, Charge! over its right, so the dock doesn't grow.
-  const toolEls = new Map();   // 'spell:fireball' -> { btn, count, shown }
-  const toolBar = el('div', { class: 'raid-tools', role: 'group', 'aria-label': 'Spells and siege' });
-  let chargeBtn = null;
+  /* --- the kit (live): one column at the map's left edge, two kinds of button --- */
+  // LIMITED (spells and siege): a few uses a raid, pips for what's left, grey and "Used" when
+  // they're gone; they never come back in that raid. RECHARGE (Charge! and each hero's ability):
+  // a sweep that empties as it recharges, the seconds left in the middle, a glow when ready.
   const toolInfo = (key) => {
     const [kind, k] = key.split(':');
     return kind === 'spell' ? { kind, k, ...BALANCE.spells[k] } : { kind, k, ...BALANCE.siege[k] };
   };
-  if (live) {
-    const T = battle.tools();
-    const keys = [
-      ...Object.keys(BALANCE.spells).filter((k) => T.spells[k] > 0).map((k) => `spell:${k}`),
-      ...Object.keys(BALANCE.siege).filter((k) => T.siege[k] > 0).map((k) => `siege:${k}`),
-    ];
-    for (const key of keys) {
-      const info = toolInfo(key);
-      const count = el('b', { class: 'raid-tool__count num' });
-      const btn = el('button', {
-        class: `raid-tool raid-tool--${info.k}`, type: 'button', 'aria-pressed': 'false',
-        'aria-label': `${info.name}: ${info.blurb}`, title: `${info.name}: ${info.blurb}`,
-      }, [svg(TOOL_SVG[info.k], 'raid-tool__icon'), count,
-        info.kind === 'siege' ? el('span', { class: 'raid-tool__cost num', text: String(info.energy) }) : null]);
-      armTool(btn, key);
-      toolEls.set(key, { btn, count, shown: '' });
-      toolBar.append(btn);
+  const toolEls = new Map();     // 'spell:fireball' -> { btn, pips, total, shown }
+  const specialEls = new Map();  // hero key -> { btn, secs, shown }
+  let chargeRef = null;          // { btn, secs, shown }
+  const KIT_KEY = 'streak.keep.kit';
+  let kitOpen = true;
+  try { kitOpen = localStorage.getItem(KIT_KEY) !== 'closed'; } catch { /* a convenience only */ }
+  const kitScroll = el('div', { class: 'raid-kit__scroll' });
+  const kitToggle = el('button', { class: 'raid-kit__toggle', type: 'button', 'aria-expanded': String(kitOpen), 'aria-label': kitOpen ? 'Hide spells and abilities' : 'Show spells and abilities' });
+  const kit = el('aside', { class: 'raid-kit', 'data-open': String(kitOpen), 'aria-label': 'Spells, siege and abilities' }, [kitToggle, kitScroll]);
+  kitToggle.addEventListener('click', () => {
+    kitOpen = !kitOpen;
+    kit.dataset.open = String(kitOpen);
+    kitToggle.setAttribute('aria-expanded', String(kitOpen));
+    kitToggle.setAttribute('aria-label', kitOpen ? 'Hide spells and abilities' : 'Show spells and abilities');
+    try { localStorage.setItem(KIT_KEY, kitOpen ? 'open' : 'closed'); } catch { /* */ }
+    hideTip();
+  });
+
+  /** A kit button: its icon, its name under it, and for limited ones the pips; for recharging ones the sweep. */
+  function kitButton({ kind, face, name, cls = '', cost = null }) {
+    const btn = el('button', { class: `kit-btn kit-btn--${kind} ${cls}`, type: 'button', 'aria-pressed': 'false' }, [
+      el('span', { class: 'kit-btn__face' }, [face,
+        kind === 'recharge' ? el('span', { class: 'kit-btn__sweep', 'aria-hidden': 'true' }) : null,
+        kind === 'recharge' ? el('b', { class: 'kit-btn__secs num', 'aria-hidden': 'true' }) : null,
+        cost !== null ? el('span', { class: 'kit-btn__cost num', 'aria-hidden': 'true', text: String(cost) }) : null,
+      ]),
+      el('span', { class: 'kit-btn__name', text: name }),
+      kind === 'limited' ? el('span', { class: 'kit-btn__pips', 'aria-hidden': 'true' }) : null,
+    ]);
+    return btn;
+  }
+
+  /** What a kit button does, for its tooltip (press and hold, or keyboard focus). */
+  function tipLines(key) {
+    const th = battle.tools().th;
+    if (key === 'charge') {
+      const C = BALANCE.charge;
+      return [C.name, C.blurb, `Recharges every ${C.cooldown}s. Troops must be on the field.`];
     }
-    chargeBtn = el('button', {
-      class: 'raid-charge', type: 'button', hidden: true,
-      'aria-label': `${BALANCE.charge.name} ${BALANCE.charge.blurb}`, title: BALANCE.charge.blurb,
-      onclick: () => doCharge(),
-    }, [svg(TOOL_SVG.charge, 'raid-charge__icon'), el('span', { class: 'raid-charge__name', text: BALANCE.charge.name })]);
-    if (toolEls.size) stage.append(toolBar);
-    stage.append(chargeBtn);
+    if (key.includes(':')) {
+      const info = toolInfo(key);
+      const total = toolEls.get(key)?.total ?? 0;
+      const facts = [];
+      if (info.radius) facts.push(`${info.radius}-tile radius`);
+      if (info.seconds) facts.push(`lasts ${info.seconds}s`);
+      if (info.kind === 'siege') facts.push(`${info.energy} energy`);
+      return [info.name, info.blurb, facts.join(' · '), `${total} use${total === 1 ? '' : 's'} this raid (town hall ${th}). Doesn't come back until your next raid.`].filter(Boolean);
+    }
+    const A = BALANCE.abilities[key];
+    return [A.name, A.blurb, `Ready ${A.charge}s after ${characterInfo(key)?.name ?? 'the hero'} lands, then recharges every ${abilityCooldown(key)}s.`];
+  }
+  // press and hold (or keyboard focus): what it does (keep-kit.js); placed on the stage once it exists
+  let tips = null;
+  const hideTip = () => tips?.hide();
+  const armTip = (btn, key) => tips.arm(btn, () => tipLines(key));
+
+  if (live) {
+    tips = holdTips(stage);
+    const T = battle.tools();
+    const group = (label, kind) => el('section', { class: `raid-kit__group raid-kit__group--${kind}` }, [el('h3', { class: 'raid-kit__label', text: label })]);
+    const spells = group('Spells', 'limited');
+    const siege = group('Siege', 'limited');
+    const abilities = group('Abilities', 'recharge');
+    for (const k of Object.keys(BALANCE.spells)) {
+      if (!(T.spells[k] > 0)) continue;
+      const key = `spell:${k}`;
+      const info = toolInfo(key);
+      const btn = kitButton({ kind: 'limited', face: svg(TOOL_SVG[k], 'kit-btn__icon'), name: info.name, cls: `raid-tool--${k}` });
+      armTool(btn, key);
+      armTip(btn, key);
+      toolEls.set(key, { btn, total: T.spells[k], shown: '' });
+      spells.append(btn);
+    }
+    for (const k of Object.keys(BALANCE.siege)) {
+      if (!(T.siege[k] > 0)) continue;
+      const key = `siege:${k}`;
+      const info = toolInfo(key);
+      const btn = kitButton({ kind: 'limited', face: svg(TOOL_SVG[k], 'kit-btn__icon'), name: info.name.replace('Battering ram', 'Ram'), cls: `raid-tool--${k}`, cost: info.energy });
+      armTool(btn, key);
+      armTip(btn, key);
+      toolEls.set(key, { btn, total: T.siege[k], shown: '' });
+      siege.append(btn);
+    }
+    // Charge! and each hero's ability: they recharge
+    {
+      const btn = kitButton({ kind: 'recharge', face: svg(TOOL_SVG.charge, 'kit-btn__icon'), name: BALANCE.charge.name, cls: 'raid-tool--charge' });
+      btn.addEventListener('click', () => { if (!btn.dataset.held) doCharge(); });
+      armTip(btn, 'charge');
+      chargeRef = { btn, secs: btn.querySelector('.kit-btn__secs'), shown: '' };
+      abilities.append(btn);
+    }
+    for (const { key } of attack.deck) {
+      const A = BALANCE.abilities[key];
+      if (!A) continue;
+      const btn = kitButton({ kind: 'recharge', face: characterCanvas(key, 40, opts.P ?? readKeepPalette()), name: A.name, cls: 'kit-btn--hero' });
+      btn.hidden = true;
+      btn.addEventListener('click', () => { if (!btn.dataset.held) useSpecial(key); });
+      armTip(btn, key);
+      specialEls.set(key, { btn, secs: btn.querySelector('.kit-btn__secs'), shown: '' });
+      abilities.append(btn);
+    }
+    // abilities first: they're what you reach for in a hurry; then what's limited
+    kitScroll.append(abilities);
+    if (spells.children.length > 1) kitScroll.append(spells);
+    if (siege.children.length > 1) kitScroll.append(siege);
+    stage.append(kit);
   }
 
   let dock = null;
@@ -291,7 +351,6 @@ export function openRaid(opts) {
   if (live) {
     for (let i = 0; i < slots.length; i += 1) cardEls.push(cardButton(i));
     dock = el('div', { class: 'raid-dock' }, [
-      specialBar,
       el('div', { class: 'raid-hand' }, [nextEl, ...cardEls]),
       energyEl,
     ]);
@@ -357,7 +416,7 @@ export function openRaid(opts) {
     three: new URLSearchParams(window.location.search).get('2d') !== '1',
     loadingText: live ? 'Marching to their keep…' : 'Setting up the replay…',
     async onThree(three) {
-      const { createRaid3d } = await import('./keep-raid3d.js?v=103');
+      const { createRaid3d } = await import('./keep-raid3d.js?v=104');
       const layer = await createRaid3d(three.stage, { margin: M, P: palette(), field: F, rects: dropRects, noDrop: NO_DROP, keys: [...attack.deck.map((d) => d.key), ...defenders.map((d) => d.hero ?? d.kind)].filter(Boolean) });
       if (closed) { layer.dispose(); return; }
       raid3d = layer;
@@ -1442,8 +1501,10 @@ export function openRaid(opts) {
         drag.moved = true;
         selected = key;
         keyAiming = false;
+        hideTip();
         renderCards();
         clear(ghost).append(svg(TOOL_SVG[toolInfo(key).k], `raid-ghost__tool raid-tool--${toolInfo(key).k}`));
+        show('Let go on the map to use it · drag back to the column to cancel');
       }
       if (drag.moved) follow(e.clientX, e.clientY);
     });
@@ -1453,9 +1514,12 @@ export function openRaid(opts) {
       drag = null;
       ghost.hidden = true;
       aim = null;
+      if (btn.dataset.held) { renderCards(); return; }   // a hold was only a look
       if (d.moved) {
         const tile = scene.toTile(e.clientX, e.clientY);
-        if (tile) tryTool(key, tile.x + M, tile.y + M);
+        const overKit = kit.contains(document.elementFromPoint(e.clientX, e.clientY));
+        if (tile && !overKit) tryTool(key, tile.x + M, tile.y + M);
+        else { selected = null; show(`${toolInfo(key).name} put back`); }
       } else {
         selected = selected === key ? null : key;
         keyAiming = false;
@@ -1475,37 +1539,63 @@ export function openRaid(opts) {
     });
   }
 
-  /** What's left of each tool, what the siege can afford, Charge!'s cooldown. */
+  /** Limited: pips of what's left, "Used" when gone, siege short of energy. Recharge: the sweep, the seconds, the glow. */
   function syncTools(force = false) {
-    if (!live || (!toolEls.size && !chargeBtn)) return;
+    if (!live) return;
     const T = battle.tools();
     for (const [key, ref] of toolEls) {
       const info = toolInfo(key);
       const left = info.kind === 'spell' ? T.spells[info.k] ?? 0 : T.siege[info.k] ?? 0;
       const need = info.kind === 'siege' ? T.siegeCost[info.k] : 0;
       const afford = need ? Math.min(1, S.energy / need) : 1;
-      const state = `${left}:${afford >= 1 ? 1 : 0}:${selected === key}`;
+      const state = `${left}:${afford >= 1 ? 1 : 0}:${selected === key}:${phase}`;
       ref.btn.style.setProperty('--charge', afford.toFixed(3));
       if (!force && ref.shown === state) continue;
       ref.shown = state;
-      ref.count.textContent = `×${left}`;
-      ref.btn.disabled = left <= 0 || phase !== 'battle';
-      ref.btn.classList.toggle('is-short', afford < 1);
+      const pips = ref.btn.querySelector('.kit-btn__pips');
+      clear(pips);
+      for (let i = 0; i < ref.total; i += 1) pips.append(el('i', { class: i < left ? 'is-left' : '' }));
+      const used = left <= 0;
+      ref.btn.dataset.state = used ? 'used' : afford < 1 ? 'short' : 'ready';
+      ref.btn.querySelector('.kit-btn__name').textContent = used ? 'Used' : info.kind === 'siege' ? info.name.replace('Battering ram', 'Ram') : info.name;
+      ref.btn.disabled = used || phase !== 'battle';
       ref.btn.classList.toggle('is-picked', selected === key);
       ref.btn.setAttribute('aria-pressed', String(selected === key));
+      ref.btn.setAttribute('aria-label', `${info.name}: ${used ? 'used up this raid' : `${left} of ${ref.total} left this raid`}${afford < 1 ? `, needs ${need / 1000} energy` : ''}`);
     }
-    if (chargeBtn) {
+    if (chargeRef) {
       const army = S.units.some((u) => u.alive && u.team === 'atk' && u.targets !== 'allies');
-      chargeBtn.hidden = !army && T.charge >= 1 && !chargeBtn.dataset.used;
-      chargeBtn.style.setProperty('--charge', T.charge.toFixed(3));
-      const ready = army && T.charge >= 1 && phase === 'battle';
-      if (chargeBtn.disabled === ready || force) {
-        chargeBtn.disabled = !ready;
-        chargeBtn.dataset.state = ready ? 'ready' : 'charging';
-      }
-      if (T.charge < 1) chargeBtn.dataset.used = '1';
+      const secs = T.charge >= 1 ? 0 : Math.ceil(((1 - T.charge) * (R.charge_cooldown ?? BALANCE.charge.cooldown * tps)) / tps);
+      paintRecharge(chargeRef, T.charge, secs, army && T.charge >= 1 && phase === 'battle', !army ? 'Drop troops first' : null, BALANCE.charge.name);
+    }
+    for (const [key, ref] of specialEls) {
+      const st = battle.abilityState(key);
+      ref.btn.hidden = !st.played;
+      if (!st.played) continue;
+      const secs = st.ready ? 0 : Math.ceil(st.left / tps);
+      paintRecharge(ref, st.alive ? st.charge : 0, secs, st.ready && phase === 'battle', st.alive ? null : 'Gone', BALANCE.abilities[key].name);
     }
   }
+
+  /** A recharging button: how much of the sweep is left, the seconds in the middle, a pulse the moment it's ready. */
+  function paintRecharge(ref, charge, secs, ready, why, name) {
+    ref.btn.style.setProperty('--sweep', (1 - Math.min(1, charge)).toFixed(3));
+    const text = ready ? '' : why ? '' : String(secs);
+    if (ref.secs.textContent !== text) ref.secs.textContent = text;
+    const state = ready ? 'ready' : why ? 'off' : 'charging';
+    if (ref.shown === state) return;
+    const was = ref.shown;
+    ref.shown = state;
+    ref.btn.dataset.state = state;
+    ref.btn.disabled = !ready;
+    ref.btn.setAttribute('aria-label', `${name}: ${ready ? 'ready' : why ?? `recharging, ${secs} seconds`}`);
+    if (state === 'ready' && was && !reduced) {
+      ref.btn.classList.remove('is-fresh');
+      void ref.btn.offsetWidth;
+      ref.btn.classList.add('is-fresh');
+    }
+  }
+  const syncSpecials = () => syncTools();
 
   function useSpecial(key) {
     if (phase !== 'battle' || paused) return;
@@ -1513,27 +1603,7 @@ export function openRaid(opts) {
     if (error) { show(error, 'bad'); return; }
     navigator.vibrate?.(12);
     say(`${BALANCE.abilities[key].name}!`);
-    syncSpecials();
-  }
-
-  /** Each special's button: hidden until its hero lands, then a ring that fills as it charges. */
-  function syncSpecials() {
-    for (const [key, ref] of specialEls) {
-      const st = battle.abilityState(key);
-      // a special recharges after each use: the ring fills again (the cooldown)
-      const state = !st.played ? 'hidden' : st.ready ? 'ready' : st.alive ? 'charging' : 'gone';
-      ref.btn.style.setProperty('--charge', st.charge.toFixed(3));
-      if (ref.shown === state) continue;
-      ref.shown = state;
-      ref.btn.hidden = state === 'hidden';
-      ref.btn.disabled = state !== 'ready';
-      ref.btn.dataset.state = state;
-      if (state === 'ready' && !reduced) {
-        ref.btn.classList.remove('is-fresh');
-        void ref.btn.offsetWidth;
-        ref.btn.classList.add('is-fresh');
-      }
-    }
+    syncTools();
   }
 
   function syncSlots() {
@@ -1776,7 +1846,6 @@ export function openRaid(opts) {
       lootEl.setAttribute('aria-label', `About ${formatNumber(loot)} gold taken so far`);
     }
     if (!live) return;
-    if (specialEls.size) syncSpecials();
     syncTools();
     const regen = S.over || paused ? 0 : R.energy_regen_per_tick * alpha;
     const energy = Math.min(R.energy_max, S.energy + regen);

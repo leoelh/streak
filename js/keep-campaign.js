@@ -10,26 +10,27 @@
  * (keep.js) through `finish`; nothing here decides gold.
  */
 
-import { el, clear, prefersReducedMotion, fireConfetti, toast } from './ui.js?v=103';
-import { COIN_SVG } from './gold.js?v=103';
-import { BALANCE } from './keep-balance.js?v=103';
-import { createBattle, towerStats, heroStats, heroLevelFor, enemyDef } from './keep-td.js?v=103';
-import { prepareLevelMap, MAP_W, MAP_H } from './keep-maps.js?v=103';
-import { drawCharacter, characterCanvas, readKeepPalette, rgba, worldSkin, ENEMY_ART } from './keep-art.js?v=103';
-import { biome } from './keep-campaign-art.js?v=103';
-import { drawTowerArt } from './keep-art-buildings.js?v=103';
-import { drawTree } from './keep-world.js?v=103';
+import { el, clear, prefersReducedMotion, fireConfetti, toast } from './ui.js?v=104';
+import { holdTips } from './keep-kit.js?v=104';
+import { COIN_SVG } from './gold.js?v=104';
+import { BALANCE } from './keep-balance.js?v=104';
+import { createBattle, towerStats, heroStats, heroLevelFor, enemyDef } from './keep-td.js?v=104';
+import { prepareLevelMap, MAP_W, MAP_H } from './keep-maps.js?v=104';
+import { drawCharacter, characterCanvas, readKeepPalette, rgba, worldSkin, ENEMY_ART } from './keep-art.js?v=104';
+import { biome } from './keep-campaign-art.js?v=104';
+import { drawTowerArt } from './keep-art-buildings.js?v=104';
+import { drawTree } from './keep-world.js?v=104';
 import {
   beginFrame, bucketFor, clearSprites, blob, gameText,
   canvasScale, fitScale, releaseCanvases, graphics, setGraphics, lowerGraphicsForNow,
   stampMarker, canvasAlive, takeCanvas, giveBack,
-} from './keep-paint.js?v=103';
+} from './keep-paint.js?v=104';
 import {
   paintMapGround, drawRiverShimmer, drawCrackGlow, drawEntrance, bridgeSpots, drawBridge,
   drawProjectile, drawEffect, drawRange, drawHealth, drawStatus,
-} from './keep-campaign-art.js?v=103';
-import { keepSound } from './keep-sound.js?v=103';
-import { characterInfo } from './keep-data.js?v=103';
+} from './keep-campaign-art.js?v=104';
+import { keepSound } from './keep-sound.js?v=104';
+import { characterInfo } from './keep-data.js?v=104';
 
 const C = BALANCE.campaign;
 const TOWER_ART = { archer: ['archer', [1, 3, 5]], cannon: ['cannon', [1, 3, 5]], mage: ['magetower', [1, 2, 3]], barracks: ['barracks', [1, 2, 3]] };
@@ -160,7 +161,12 @@ export function openCampaign(opts) {
       class: 'camp-skill camp-skill--spell', type: 'button', 'aria-pressed': 'false', 'aria-label': `${sp.name}: pick it, then tap where`,
     }, [el('span', { class: 'camp-skill__icon', 'aria-hidden': 'true', text: SPELL_ICON[key] }), el('span', { class: 'camp-skill__label', text: sp.name })]);
   }
-  bar.append(...[heroBtn, abilityBtn].filter(Boolean), el('span', { class: 'camp-bar__gap' }), spellBtns.meteor, spellBtns.reinforce);
+  // the ability and the two spells all recharge: one labelled group, like the raid's Abilities
+  const skills = el('div', { class: 'camp-skills', role: 'group', 'aria-label': 'Abilities and spells: they recharge' }, [
+    el('span', { class: 'camp-skills__label', 'aria-hidden': 'true', text: 'Recharge' }),
+    ...[abilityBtn, spellBtns.meteor, spellBtns.reinforce].filter(Boolean),
+  ]);
+  bar.append(...[heroBtn].filter(Boolean), el('span', { class: 'camp-bar__gap' }), skills);
 
   const root = el('div', { class: 'camp', role: 'dialog', 'aria-modal': 'true', 'aria-label': `${info.name}: campaign battle` }, [
     el('div', { class: 'camp__stage' }, [canvas, spotsLayer, menu]),
@@ -168,6 +174,14 @@ export function openCampaign(opts) {
   ]);
   document.body.append(root);
   if (weekly) root.classList.add('is-weekly');
+  // press and hold a skill: what it does and that it recharges (keep-kit.js, as in a raid)
+  const campTips = holdTips(root, { side: 'above' });
+  const SPELL_WORDS = { meteor: 'Meteors rain down in a circle where you tap.', reinforce: 'Two soldiers join the fight where you tap.' };
+  if (abilityBtn) {
+    const ab = S.hero.stats.ability;
+    campTips.arm(abilityBtn, () => [ab.name, ab.blurb, `Recharges every ${ab.cooldown}s.`]);
+  }
+  for (const key of Object.keys(spellBtns)) campTips.arm(spellBtns[key], () => [C.spells[key].name, SPELL_WORDS[key], `Recharges every ${C.spells[key].cooldown}s.`]);
   const ctx = canvas.getContext('2d');
 
   // A phone can deliver the tap that opened the battle a second time, onto
@@ -392,11 +406,12 @@ export function openCampaign(opts) {
   }
   heroBtn?.addEventListener('click', () => { keepSound.wake(); selectHero(); });
   abilityBtn?.addEventListener('click', () => {
+    if (abilityBtn.dataset.held) return;   // a hold only showed what it does
     keepSound.wake();
     const r = battle.useAbility();
     if (!r.ok && r.reason) say(r.reason);
   });
-  for (const key of Object.keys(spellBtns)) spellBtns[key].addEventListener('click', () => { keepSound.wake(); startTargeting(key); });
+  for (const key of Object.keys(spellBtns)) spellBtns[key].addEventListener('click', () => { if (spellBtns[key].dataset.held) return; keepSound.wake(); startTargeting(key); });
 
   let hintTimer = 0;
   function say(text) {
