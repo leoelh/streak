@@ -17,12 +17,12 @@
  * bigger and grander than the one before.
  */
 
-import { TILE, TILT, drawCharacter, coin } from './keep-art.js?v=79';
-import { paintTree } from './keep-world.js?v=79';
+import { TILE, TILT, drawCharacter, coin } from './keep-art.js?v=80';
+import { paintTree } from './keep-world.js?v=80';
 import {
   TAU, rgba, mix, shade, rrect, circle, ellipse, poly, pathOf, line, paint, litGrad, texture,
   blob, sprite, drawSprite, bucketFor, seeded, gameText, canvasScale,
-} from './keep-paint.js?v=79';
+} from './keep-paint.js?v=80';
 
 const LW = 1.4;   // outline width in world pixels
 

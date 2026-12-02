@@ -14,9 +14,9 @@
  * palette, shared.
  */
 
-import { HIDDEN_FROM_SCOUTS, levelNow, isBuilding, buildProgress } from './keep-data.js?v=79';
-import { rangeOf } from './keep-ranges.js?v=79';
-import { instanced } from './keep-world3d.js?v=79';
+import { HIDDEN_FROM_SCOUTS, levelNow, isBuilding, buildProgress } from './keep-data.js?v=80';
+import { rangeOf } from './keep-ranges.js?v=80';
+import { instanced } from './keep-world3d.js?v=80';
 
 const rgb = (THREE, c) => new THREE.Color().setRGB(c[0] / 255, c[1] / 255, c[2] / 255, THREE.SRGBColorSpace);
 
@@ -36,10 +36,28 @@ export function stageOf(level, max = 5) {
 const FIT = 'fit';
 const ROOF = /_top_/;   // a kit tower's roof: its own node
 const STAGES = {
+  // The town hall: the biggest thing in the keep, and one look per level (not
+  // per third): a little bigger and taller each time, turrets, then curtain
+  // walls, then great roofed towers, and more and grander flags. `main` marks
+  // the keep itself (flags with y: 'top' fly from its roof).
   townhall: [
-    [['building_castle', 0, -0.1, 3.1]],
-    [['building_castle', 0, -0.2, 3.2], ['building_tower_A', -1.55, 1.45, 0.95], ['building_tower_A', 1.55, 1.45, 0.95], ['flag_blue', -1.55, 1.45, 0.5, 0, 2.2]],
-    [['building_castle', 0, -0.2, 3.3], ['building_tower_B', -1.6, 1.5, 1], ['building_tower_B', 1.6, 1.5, 1], ['building_tower_A', -1.6, -1.6, 0.85], ['building_tower_A', 1.6, -1.6, 0.85]],
+    [{ key: 'building_castle', z: -0.1, size: 3.0, tall: 0.9, main: true }, banner(0, -0.1, 'btnRed', 'top', 0.9)],
+    [{ key: 'building_castle', z: -0.15, size: 3.15, tall: 0.98, main: true },
+      ['building_tower_A', -1.55, 1.45, 0.95], ['building_tower_A', 1.55, 1.45, 0.95],
+      banner(0, -0.15, 'btnRed', 'top', 1), banner(-1.55, 1.45, 'btnBlue', 'turret', 0.8), banner(1.55, 1.45, 'btnBlue', 'turret', 0.8)],
+    [{ key: 'building_castle', z: -0.2, size: 3.3, tall: 1.05, main: true },
+      ['building_tower_B', -1.6, 1.5, 1], ['building_tower_B', 1.6, 1.5, 1], ['building_tower_A', -1.6, -1.6, 0.85], ['building_tower_A', 1.6, -1.6, 0.85],
+      banner(0, -0.2, 'btnRed', 'top', 1.1), banner(-1.6, 1.5, 'btnBlue', 'turret', 0.85), banner(1.6, 1.5, 'btnBlue', 'turret', 0.85)],
+    [{ key: 'building_castle', z: -0.2, size: 3.4, tall: 1.12, main: true },
+      ['building_tower_B', -1.62, 1.55, 1.05], ['building_tower_B', 1.62, 1.55, 1.05], ['building_tower_B', -1.62, -1.62, 0.95], ['building_tower_B', 1.62, -1.62, 0.95],
+      banner(0, -0.2, 'btnGold', 'top', 1.2), banner(-1.62, 1.55, 'btnRed', 'turret', 0.9), banner(1.62, 1.55, 'btnRed', 'turret', 0.9),
+      banner(-1.62, -1.62, 'btnBlue', 'turret', 0.8), banner(1.62, -1.62, 'btnBlue', 'turret', 0.8)],
+    [{ key: 'building_castle', z: -0.25, size: 3.55, tall: 1.22, main: true },
+      { key: 'building_tower_B', x: -1.65, z: 1.6, size: 1.12, tall: 1.15 }, { key: 'building_tower_B', x: 1.65, z: 1.6, size: 1.12, tall: 1.15 },
+      { key: 'building_tower_B', x: -1.65, z: -1.65, size: 1.02, tall: 1.1 }, { key: 'building_tower_B', x: 1.65, z: -1.65, size: 1.02, tall: 1.1 },
+      { key: 'building_tower_A', x: -1.85, z: 0, size: 0.75, tall: 0.95 }, { key: 'building_tower_A', x: 1.85, z: 0, size: 0.75, tall: 0.95 },
+      banner(0, -0.25, 'btnGold', 'top', 1.35), banner(-1.65, 1.6, 'btnGold', 'turret', 1), banner(1.65, 1.6, 'btnGold', 'turret', 1),
+      banner(-1.65, -1.65, 'btnRed', 'turret', 0.85), banner(1.65, -1.65, 'btnRed', 'turret', 0.85)],
   ],
   goldmine: [
     [['building_mine', 0, -0.15, FIT], mineCart],
@@ -546,6 +564,33 @@ function scarecrow(THREE, ctx) {
   return g;
 }
 
+/**
+ * A banner on a pole: a coloured cloth that waves (userData.flags). It
+ * stands on the ground, on the keep's roof ('top') or on the turret at the
+ * same spot ('turret'); `k` sizes it.
+ */
+function banner(x, z, colour, on = null, k = 1) {
+  return (THREE, ctx) => {
+    const g = new THREE.Group();
+    const P = ctx.P;
+    const lift = on === 'top' ? ctx.mainTop * 0.98 : on === 'turret' ? (ctx.turretTop.get(`${x},${z}`) ?? 0) * 0.98 : 0;
+    const pole = solid(THREE, ctx.geo('bannerPole', () => new THREE.CylinderGeometry(0.03, 0.035, 1, 6)), mat(THREE, ctx, P.woodDark), 0, 0.55 * k, 0);
+    pole.scale.y = 1.1 * k;
+    g.add(pole);
+    g.add(solid(THREE, ctx.geo('bannerKnob', () => new THREE.SphereGeometry(0.055, 8, 6)), mat(THREE, ctx, P.btnGold, { metalness: 0.5, roughness: 0.35 }), 0, 1.12 * k, 0));
+    // the cloth hangs off the pole on a hinge, so it can wave
+    const hinge = new THREE.Group();
+    hinge.position.set(0, 0.92 * k, 0);
+    const cloth = solid(THREE, ctx.geo('bannerCloth', () => new THREE.BoxGeometry(0.62, 0.36, 0.025).translate(0.31, 0, 0)), mat(THREE, ctx, P[colour] ?? P.btnRed), 0, 0, 0);
+    cloth.scale.setScalar(k);
+    hinge.add(cloth);
+    g.add(hinge);
+    g.position.set(x, lift, z);
+    g.userData.flags = [hinge];
+    return g;
+  };
+}
+
 function orb(THREE, ctx) {
   // a glowing orb floating over the mage's head, with a ring of light round it
   const g = new THREE.Group();
@@ -592,16 +637,19 @@ export function createBuildings(THREE, kit, root, valley, P) {
     }
     const looks = STAGES[type] ?? [[['building_home_A', 0, 0, FIT]]];
     const stage = stageOf(level, max);
-    const parts = looks[Math.min(looks.length, stage) - 1];
+    const parts = looks.length >= max && max > 3 ? looks[Math.max(1, Math.min(looks.length, level)) - 1] : looks[Math.min(looks.length, stage) - 1];
     let top = 1;
+    let mainTop = 0;
+    const turretTop = new Map();   // `${x},${z}` -> how tall the part standing there is
     let perch = null;
     const live = {};
     for (const part of parts) {
       if (typeof part === 'function') {
-        const o = part(THREE, { ...ctx, w, h, top, stage });
+        const o = part(THREE, { ...ctx, w, h, top, stage, mainTop, turretTop });
         obj.add(o);
         if (o.userData.perch) perch = o.userData.perch;
         for (const k of ['turret', 'barrel', 'muzzle', 'orb', 'flag', 'smoke']) if (o.userData[k] !== undefined) live[k] = o.userData[k];
+        if (o.userData.flags) (live.flags ??= []).push(...o.userData.flags);
         continue;
       }
       const spec = Array.isArray(part) ? { key: part[0], x: part[1], z: part[2], size: part[3], turn: part[4], tall: part[5] } : part;
@@ -625,9 +673,13 @@ export function createBuildings(THREE, kit, root, valley, P) {
       // the model's middle on the spot asked for
       const cx = s.cx * k * sx; const cz = s.cz * k * sz;
       const c = Math.cos(m.rotation.y); const sn = Math.sin(m.rotation.y);
-      m.position.set(px - (cx * c + cz * sn), 0, pz - (-cx * sn + cz * c));
+      // standing on the keep's roof, or on the turret below it
+      const lift = spec.y === 'top' ? mainTop * 0.78 : spec.y === 'turret' ? (turretTop.get(`${px},${pz}`) ?? 0) * 0.92 : 0;
+      m.position.set(px - (cx * c + cz * sn), lift, pz - (-cx * sn + cz * c));
       obj.add(m);
       const height = hide ? new THREE.Box3().setFromObject(m).max.y : s.y * k * tall;
+      if (spec.main) mainTop = height;
+      if (!spec.y) turretTop.set(`${px},${pz}`, height);
       if (want === FIT) top = Math.max(top, height);
       // a roofless tower's floor sits a little under its battlements
       if (spec.perch) perch = height - 0.2 * k * tall;
@@ -828,6 +880,7 @@ export function createBuildings(THREE, kit, root, valley, P) {
     }
     if (L.orb) { L.orb.rotation.z = t * 1.6; L.orb.parent.position.y += Math.sin(t * 2 + e.seed * 9) * 0.0015; }
     if (L.flag) L.flag.rotation.y = Math.sin(t * 3 + e.seed * 7) * 0.35;
+    if (L.flags) for (let i = 0; i < L.flags.length; i += 1) L.flags[i].rotation.y = Math.sin(t * 2.6 + e.seed * 7 + i * 1.3) * 0.38 + 0.25;
   }
 
   let lastT = null;
@@ -852,7 +905,8 @@ export function createBuildings(THREE, kit, root, valley, P) {
       const building = !attack && isBuilding(b, now);
       const total = building ? (data.levels.get(`${b.type}:${b.upgrading_to}`)?.build_seconds ?? 0) : 0;
       const site = building ? (buildProgress(b, total, now) ?? 0) : null;
-      const sig = `${b.type}:${stageOf(level, d.max_level)}:${level < 1 ? Math.floor((site ?? 0) * 3) : ''}:${site !== null}:${d.width}x${d.height}`;
+      const perLevel = (STAGES[b.type]?.length ?? 0) >= d.max_level && d.max_level > 3;
+      const sig = `${b.type}:${perLevel ? `L${level}` : stageOf(level, d.max_level)}:${level < 1 ? Math.floor((site ?? 0) * 3) : ''}:${site !== null}:${d.width}x${d.height}`;
       let e = objects.get(b.id);
       if (!e || e.sig !== sig) {
         if (e) group.remove(e.obj);

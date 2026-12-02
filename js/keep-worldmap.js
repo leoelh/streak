@@ -11,14 +11,14 @@
  * Heroic and Iron.
  */
 
-import { el, clear } from './ui.js?v=79';
-import { BALANCE } from './keep-balance.js?v=79';
-import { WORLDS, LEVELS_PER_WORLD, levelSpec, isBossLevel } from './keep-levels.js?v=79';
-import { readKeepPalette, rgba } from './keep-art.js?v=79';
-import { biome } from './keep-campaign-art.js?v=79';
-import { drawTree } from './keep-world.js?v=79';
-import { blob, texture, seeded, hash2, bucketFor, gameText, canvasScale, fitScale, releaseCanvases } from './keep-paint.js?v=79';
-import { keepSound } from './keep-sound.js?v=79';
+import { el, clear } from './ui.js?v=80';
+import { BALANCE } from './keep-balance.js?v=80';
+import { WORLDS, LEVELS_PER_WORLD, levelSpec, isBossLevel } from './keep-levels.js?v=80';
+import { readKeepPalette, rgba } from './keep-art.js?v=80';
+import { biome } from './keep-campaign-art.js?v=80';
+import { drawTree } from './keep-world.js?v=80';
+import { blob, texture, seeded, hash2, bucketFor, gameText, canvasScale, fitScale, releaseCanvases } from './keep-paint.js?v=80';
+import { keepSound } from './keep-sound.js?v=80';
 
 const C = BALANCE.campaign;
 const R = C.rewards;

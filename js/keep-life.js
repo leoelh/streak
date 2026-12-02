@@ -30,13 +30,13 @@
  * always happen. Reduced motion holds everything still.
  */
 
-import { TILE, TILT, drawCharacter } from './keep-art.js?v=79';
-import { villagerLook } from './keep-rig.js?v=79';
-import { footprint, heightOf } from './keep-art-buildings.js?v=79';
-import { rgba, mix, circle, ellipse, line, blob, rrect, paint, hash2, TAU } from './keep-paint.js?v=79';
-import { BALANCE } from './keep-balance.js?v=79';
-import { VILLAGER_LINES, VILLAGERS, GUARD_NAMES, PERSONALITY_LINES, TIME_LINES, CAT_LINES } from './keep-data.js?v=79';
-import { keepSound } from './keep-sound.js?v=79';
+import { TILE, TILT, drawCharacter } from './keep-art.js?v=80';
+import { villagerLook } from './keep-rig.js?v=80';
+import { footprint, heightOf } from './keep-art-buildings.js?v=80';
+import { rgba, mix, circle, ellipse, line, blob, rrect, paint, hash2, TAU } from './keep-paint.js?v=80';
+import { BALANCE } from './keep-balance.js?v=80';
+import { VILLAGER_LINES, VILLAGERS, GUARD_NAMES, PERSONALITY_LINES, TIME_LINES, CAT_LINES } from './keep-data.js?v=80';
+import { keepSound } from './keep-sound.js?v=80';
 
 const V = BALANCE.village;
 const D = TILE * TILT;
