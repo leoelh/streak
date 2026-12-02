@@ -633,6 +633,7 @@ export const BALANCE = {
     work: {
       dig: 3, unload: 2,                 // miners: at the mine, at the vault
       hammer: [4, 9], idle: [2, 6], farm: [5, 10], salute: 1.6, forge: [5, 12], bake: [6, 12],
+      stroll: [1, 2.5],                  // in the day, a villager's pause before walking on (a livelier village)
     },
     // Morocco time: villagers home, guards with torches. strength: how dark the
     // 3D night gets, 0 (as bright as noon) to 1; 0.4 keeps the village at about
@@ -656,6 +657,14 @@ export const BALANCE = {
     pets: { dog: 7, goat: 14, horse: 30 },
     /** A guest from the other keep wanders over on `chance` of days, for `stay` seconds. */
     guest: { chance: 0.4, stay: 70 },
+    /**
+     * Passers-by: in the day, travellers walk in from the road, stop at a few
+     * places (the market, the tavern, the bakery, the town hall) and go on
+     * their way. Not villagers: they don't count toward the headcount, so the
+     * habits still decide who lives here. At most `count` at once (`lowCount`
+     * on Graphics Low), one more every `every` seconds, `stops` stops each.
+     */
+    passersby: { count: 3, lowCount: 1, every: [7, 14], stops: [2, 4] },
     /** Rain: this share of the village heads home; the rest open umbrellas and hurry. Wind makes the trees sway harder. */
     rain: { homeShare: 0.35, hurry: 1.3, wind: 2.2, snowWind: 1.5 },
     prayer: { times: ['06:50', '13:25', '16:00', '18:20', '19:45'], glowMinutes: 25 },

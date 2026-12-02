@@ -13,7 +13,7 @@
  * imports nothing.
  */
 
-import { troopAt, BALANCE } from './keep-balance.js?v=83';
+import { troopAt, BALANCE } from './keep-balance.js?v=84';
 
 export const GAME_NAME = 'Kindlekeep';
 /** The plot, tiles across and down (BALANCE.land.grid). */
@@ -289,6 +289,16 @@ export const VILLAGERS = [
 export const GUARD_NAMES = [
   { name: 'Gus', personality: 'lazy' }, { name: 'Edwin', personality: 'proud' }, { name: 'Greta', personality: 'brave' },
   { name: 'Marta', personality: 'proud' }, { name: 'Bruno', personality: 'lazy' }, { name: 'Hilde', personality: 'brave' }, { name: 'Brock', personality: 'grumpy' },
+];
+
+/** Passers-by (BALANCE.village.passersby): travellers on the road, and what they say when tapped. */
+export const TRAVELLERS = [
+  { name: 'Tamsin', personality: 'chatty', line: 'Just passing through. Fine market you have!' },
+  { name: 'Odo', personality: 'cheerful', line: 'On my way to the coast. Lovely keep!' },
+  { name: 'Ysolde', personality: 'dreamy', line: 'I heard the bread here is the best in the valley.' },
+  { name: 'Corwin', personality: 'grumpy', line: 'Long road. Is the tavern open?' },
+  { name: 'Mireille', personality: 'shy', line: 'Oh! Just looking, thank you.' },
+  { name: 'Bastian', personality: 'proud', line: 'I’ve seen bigger keeps. Not many, mind.' },
 ];
 
 /** What each personality says, whatever the job. */

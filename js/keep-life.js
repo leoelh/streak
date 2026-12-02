@@ -30,13 +30,13 @@
  * always happen. Reduced motion holds everything still.
  */
 
-import { TILE, TILT, drawCharacter } from './keep-art.js?v=83';
-import { villagerLook } from './keep-rig.js?v=83';
-import { footprint, heightOf } from './keep-art-buildings.js?v=83';
-import { rgba, mix, circle, ellipse, line, blob, rrect, paint, hash2, TAU } from './keep-paint.js?v=83';
-import { BALANCE } from './keep-balance.js?v=83';
-import { VILLAGER_LINES, VILLAGERS, GUARD_NAMES, PERSONALITY_LINES, TIME_LINES, CAT_LINES } from './keep-data.js?v=83';
-import { keepSound } from './keep-sound.js?v=83';
+import { TILE, TILT, drawCharacter } from './keep-art.js?v=84';
+import { villagerLook } from './keep-rig.js?v=84';
+import { footprint, heightOf } from './keep-art-buildings.js?v=84';
+import { rgba, mix, circle, ellipse, line, blob, rrect, paint, hash2, TAU } from './keep-paint.js?v=84';
+import { BALANCE } from './keep-balance.js?v=84';
+import { VILLAGER_LINES, VILLAGERS, GUARD_NAMES, PERSONALITY_LINES, TIME_LINES, CAT_LINES, TRAVELLERS } from './keep-data.js?v=84';
+import { keepSound } from './keep-sound.js?v=84';
 
 const V = BALANCE.village;
 const D = TILE * TILT;
@@ -636,13 +636,15 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
 
   /* --- the pool --- */
 
-  // The villagers (the last is the messenger's), then a slot for each guard shown.
+  // The villagers (the last is the messenger's), then a slot for each guard shown,
+  // then the passers-by's.
   const GUARD_FROM = V.villagers.max + 2;
   const MESSENGER = V.villagers.max;
   const GUEST = V.villagers.max + 1;
+  const PASSER_FROM = GUARD_FROM + V.guards.shown;
   let guardList = [];
   const pool = [];
-  for (let i = 0; i < GUARD_FROM + V.guards.shown; i += 1) {
+  for (let i = 0; i < PASSER_FROM + V.passersby.count; i += 1) {
     const v = {
       i, role: 'villager', variant: i % 4, size: V.villagers.size, key: 'villager',
       x: cx(PLOT / 2), y: cy(PLOT / 2 + 2), facing: 1, lift: 0, liftTo: 0, ox: ((i * 37) % 11) - 5, oy: ((i * 53) % 7) - 3,
@@ -664,6 +666,7 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
   let merchantHere = false;
   let onMerchant = null;
   let guestLeaves = 0;
+  let nextPasser = 4;
   // Rio and Leah: only in the owner's keep (setCats)
   let catsOn = false;
   let population = null;   // how many live here (game_village), or null to count by the buildings
@@ -985,7 +988,7 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
     // The guards: the keep's own, by their posts. In a raid the battle draws them fighting instead.
     const shown = raid ? 0 : Math.min(guardList.length, low ? V.guards.lowShown : V.guards.shown);
     for (const v of pool) {
-      if (v.i < GUARD_FROM) continue;
+      if (v.i < GUARD_FROM || v.i >= PASSER_FROM) continue;
       const g = guardList[v.i - GUARD_FROM];
       const on = v.i - GUARD_FROM < shown;
       if (on && (!v.active || v.key !== g.kind || v.post !== g.post)) {
@@ -1049,6 +1052,17 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
       if (v.leg === 0) { v.leg = 1; goTile(v, props.door, 'deliver'); }
       else if (v.leg === 1) { v.leg = 2; v.item = null; goTile(v, idx(Math.round(ROAD), PLOT + 2), 'leave'); }
       else { v.active = false; v.messenger = false; }
+      return;
+    }
+    if (v.passer) {
+      // a traveller: a few stops, then on their way out along the road (straight away in a raid or after dark)
+      if (v.leg === 99) { v.active = false; v.passer = false; v.leg = 0; return; }
+      if (alarm || night || v.leg >= v.stops) { v.leg = 99; v.item = null; v.speedK = alarm ? V.villagers.fleeSpeed : 1; goTile(v, idx(Math.round(ROAD), PLOT + 2), 'leave'); return; }
+      v.leg += 1;
+      const spots = [market, tavern, bakery, townHall, ...buildings.filter((b) => b.type === 'house' || b.type === 'fountain')].filter(Boolean);
+      const b = spots.length ? spots[Math.floor(hash2(v.i * 13, v.leg + v.seed) * spots.length) % spots.length] : null;
+      if (b) goBuilding(v, b, b === market ? 'shop' : 'idle', true);
+      else goTile(v, props.square.i, 'idle');
       return;
     }
     if (alarm) {
@@ -1133,7 +1147,7 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
         const sites = buildings.filter((b) => b.building);
         v.item = 'hammer';
         if (sites.length) goBuilding(v, pick(sites, v.i), 'build', true);
-        else if (hut && hash2(v.i, Math.floor(now / 12)) < 0.6) goBuilding(v, hut, 'idle', true);
+        else if (hut && hash2(v.i, Math.floor(now / 12)) < 0.35) goBuilding(v, hut, 'idle', true);
         else wander(v);
         return;
       }
@@ -1227,7 +1241,7 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
       case 'watch': v.timer = span(W.idle, v.i) + 2; break;
       case 'cheer': case 'dance': v.timer = 4 + hash2(v.i, 9) * 3; break;
       case 'deliver': v.timer = 4.5; say(v, mood.visitLine ?? 'A heart for you!'); for (let k = 0; k < 6; k += 1) spawn(HEART, v.x, v.y - v.size, (k - 2.5) * 6, -22 - k * 3, 1.6, 0); break;
-      default: v.timer = span(W.idle, v.i);
+      default: v.timer = span(!night && dayPart === 'day' && !v.passer && (v.role === 'villager' || v.role === 'builder') ? W.stroll : W.idle, v.i);
     }
   }
 
@@ -1523,6 +1537,24 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
     if (!raid && mode === 'own') {
       for (const pet of pets) { pet.on = mood.streak >= (V.pets[pet.kind] ?? Infinity); if (pet.on) stepPet(pet, dt); }
     }
+    // passers-by: in the day, one more every few seconds, up to the cap
+    if (!raid && !night && !alarm && dayPart === 'day' && now >= nextPasser) {
+      const P_ = V.passersby;
+      nextPasser = now + P_.every[0] + (P_.every[1] - P_.every[0]) * hash2(Math.floor(now), 87);
+      const cap = low ? P_.lowCount : P_.count;
+      const slots = pool.slice(PASSER_FROM, PASSER_FROM + cap);
+      const v = slots.find((x) => !x.active);
+      if (v && slots.filter((x) => x.active).length < cap) {
+        const who = TRAVELLERS[Math.floor(hash2(Math.floor(now / 7), v.i) * TRAVELLERS.length) % TRAVELLERS.length];
+        const seed = Math.floor(now);
+        Object.assign(v, {
+          active: true, passer: true, role: 'villager', key: 'villager', variant: seed % 4, size: V.villagers.size, name: who.name, personality: who.personality,
+          passerLine: who.line, item: seed % 3 === 0 ? 'bread' : null, hidden: false, where: null, leg: 0, seed,
+          stops: P_.stops[0] + Math.floor(hash2(seed, v.i) * (P_.stops[1] - P_.stops[0] + 1)),
+          x: ROAD * TILE + v.ox, y: (PLOT + 2.6) * D, pathLen: 0, timer: 0, free: false, speedK: 1, doing: null,
+        });
+      }
+    }
     // the guest goes home when the visit's over
     const g = pool[GUEST];
     if (g.active && g.guest && now >= guestLeaves && g.leg < 2) { g.leg = 2; g.pathLen = 0; g.timer = 0; goTile(g, idx(Math.round(ROAD), PLOT + 2), 'leave'); }
@@ -1735,6 +1767,7 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
     } else if (greet) day.push(greet);
     if (v.doing === 'nap') return 'Zzz… huh? I wasn’t asleep!';
     if (v.guest) return v.guestLine;
+    if (v.passer) return v.passerLine;
     if (mode === 'own' && happiness < BALANCE.keep.happiness.unhappy) day.push('Everyone’s a bit glum lately.', 'Could do with some cheering up.', 'A bakery would be nice…');
     if (mode === 'own' && happiness >= BALANCE.keep.happiness.happy) day.push('Best village in the valley!', 'Never been happier.');
     day.push(...(PERSONALITY_LINES[v.personality] ?? []));

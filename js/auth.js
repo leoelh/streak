@@ -3,8 +3,8 @@
  * Every page imports this first: no session, no page.
  */
 
-import { supabase } from './supabase.js?v=83';
-import { initTheme } from './ui.js?v=83';
+import { supabase } from './supabase.js?v=84';
+import { initTheme } from './ui.js?v=84';
 
 const LOGIN_PAGE = 'index.html';
 const PICKER_PAGE = 'profiles.html';

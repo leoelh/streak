@@ -20,7 +20,7 @@
  * heroes by the hall.
  */
 
-import { loadCast, villagerLook, BODY, createAnimal, animalMaterials, groundOf } from './keep-actors.js?v=83';
+import { loadCast, villagerLook, BODY, createAnimal, animalMaterials, groundOf } from './keep-actors.js?v=84';
 
 /** The clip for what a person is doing (keep-life's anim and doing). */
 function clipFor(v) {
