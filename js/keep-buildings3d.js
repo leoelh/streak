@@ -14,9 +14,9 @@
  * palette, shared.
  */
 
-import { HIDDEN_FROM_SCOUTS, levelNow, isBuilding, buildProgress } from './keep-data.js?v=77';
-import { rangeOf } from './keep-ranges.js?v=77';
-import { instanced } from './keep-world3d.js?v=77';
+import { HIDDEN_FROM_SCOUTS, levelNow, isBuilding, buildProgress } from './keep-data.js?v=78';
+import { rangeOf } from './keep-ranges.js?v=78';
+import { instanced } from './keep-world3d.js?v=78';
 
 const rgb = (THREE, c) => new THREE.Color().setRGB(c[0] / 255, c[1] / 255, c[2] / 255, THREE.SRGBColorSpace);
 
@@ -34,6 +34,7 @@ export function stageOf(level, max = 5) {
  *   or a function (THREE, ctx) returning an Object3D (built by hand).
  */
 const FIT = 'fit';
+const ROOF = /_top_/;   // a kit tower's roof: its own node
 const STAGES = {
   townhall: [
     [['building_castle', 0, -0.1, 3.1]],
@@ -55,11 +56,26 @@ const STAGES = {
     [['tent', -0.4, -0.25, 1.2], ['tent', 0.6, -0.4, 0.9, 1], ['weaponrack', 0.55, 0.6, 0.7]],
     [['tent', -0.45, -0.3, 1.25], ['tent', 0.6, -0.45, 1, 1], ['weaponrack', 0.6, 0.6, 0.75], ['flag_blue', -0.8, 0.7, 0.4, 0, 2]],
   ],
-  archer: [[['building_tower_A', 0, 0, FIT]], [['building_tower_A', 0, 0, FIT], ['bucket_arrows', 0.7, 0.7, 0.35]], [['building_tower_B', 0, 0, FIT]]],
-  cannon: [[['building_tower_catapult', 0, 0, FIT]], [['building_tower_catapult', 0, 0, FIT]], [['building_tower_catapult', 0, 0, FIT], ['resource_stone', 0.75, 0.75, 0.5]]],
-  watchtower: [[['building_tower_base', 0, 0, FIT], ['flag_blue', 0, 0, 0.45, 0, 2.6]], [['building_tower_A', 0, 0, FIT]], [['building_tower_B', 0, 0, FIT]]],
-  crossbow: [[['building_archeryrange', 0, 0, FIT]], [['building_archeryrange', 0, 0, FIT]], [['building_archeryrange', 0, 0, FIT], ['target', 0.8, 0.8, 0.5]]],
-  magetower: [[['building_tower_B', 0, 0, FIT], orb], [['building_tower_B', 0, 0, FIT], orb], [['building_tower_B', 0, 0, FIT], orb]],
+  // The defences are the only towers. Their roofs are left off (`hide`), so
+  // whoever defends stands on top in plain view: `perch` marks the part they
+  // stand on (keep-village3d.js puts them there).
+  archer: [
+    [{ key: 'building_tower_A', size: FIT, tall: 0.78, hide: ROOF, perch: true }],
+    [{ key: 'building_tower_A', size: FIT, tall: 0.9, hide: ROOF, perch: true }, ['bucket_arrows', 0.72, 0.72, 0.32]],
+    [{ key: 'building_tower_A', size: FIT, tall: 1, hide: ROOF, perch: true }, ['bucket_arrows', 0.72, 0.72, 0.32], ['flag_blue', -0.78, 0.72, 0.4, 0, 2.4]],
+  ],
+  crossbow: [
+    [{ key: 'building_tower_B_red', size: FIT, tall: 0.66, hide: ROOF, perch: true }, ['crate_long_A', 0.75, 0.75, 0.45, 1]],
+    [{ key: 'building_tower_B_red', size: FIT, tall: 0.74, hide: ROOF, perch: true }, ['crate_long_A', 0.75, 0.75, 0.45, 1], ['flag_red', -0.78, 0.72, 0.4, 0, 2.2]],
+    [{ key: 'building_tower_B_red', size: FIT, tall: 0.82, hide: ROOF, perch: true }, ['crate_long_A', 0.75, 0.75, 0.45, 1], ['flag_red', -0.78, 0.72, 0.4, 0, 2.2], ['flag_red', 0.78, -0.72, 0.4, 0, 2.2]],
+  ],
+  watchtower: [[lookout], [lookout], [lookout]],
+  magetower: [
+    [{ key: 'building_tower_B_green', size: FIT, tall: 0.85, hide: ROOF, perch: true }, orb],
+    [{ key: 'building_tower_B_green', size: FIT, tall: 0.95, hide: ROOF, perch: true }, orb],
+    [{ key: 'building_tower_B_green', size: FIT, tall: 1.05, hide: ROOF, perch: true }, orb, ['flag_green', -0.78, 0.72, 0.4, 0, 2.4]],
+  ],
+  cannon: [[cannon], [cannon], [cannon, ['resource_stone', 0.8, 0.8, 0.45]]],
   house: [[['building_home_A', 0, 0, FIT]], [['building_home_B', 0, 0, FIT]], [['building_home_B', 0, -0.1, FIT], ['barrel', 0.75, 0.7, 0.3], ['crate_B_small', -0.75, 0.75, 0.3]]],
   bakery: [[['building_windmill', 0, 0, FIT]], [['building_windmill', 0, 0, FIT], ['sack', 0.75, 0.7, 0.35]], [['building_windmill', 0, 0, FIT], ['sack', 0.75, 0.7, 0.35], ['sack', 0.55, 0.85, 0.3]]],
   blacksmith: [[['building_blacksmith', 0, 0, FIT]], [['building_blacksmith', 0, 0, FIT], ['barrel', 0.8, 0.7, 0.3]], [['building_blacksmith', 0, 0, FIT], ['barrel', 0.8, 0.7, 0.3], ['weaponrack', -0.75, 0.75, 0.55]]],
@@ -168,11 +184,142 @@ function tarpit(THREE, ctx) {
   g.add(pit);
   return g;
 }
+/** The watchtower: a tall wooden lookout on four legs, a railed platform, a ladder and a pennant. */
+function lookout(THREE, ctx) {
+  const g = new THREE.Group();
+  const P = ctx.P;
+  const wood = mat(THREE, ctx, P.wood);
+  const dark = mat(THREE, ctx, P.woodDark);
+  const stage = ctx.stage;
+  const H = 2.2 + stage * 0.3;           // the platform's height grows with the stage
+  const W = Math.min(ctx.w, ctx.h) * 0.62;
+  const legGeo = ctx.geo('lookoutLeg', () => new THREE.CylinderGeometry(0.07, 0.09, 1, 6));
+  for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+    const leg = solid(THREE, legGeo, dark, sx * W * 0.46, H / 2, sz * W * 0.46);
+    leg.scale.y = H;
+    leg.rotation.z = -sx * 0.06;
+    leg.rotation.x = sz * 0.06;
+    g.add(leg);
+  }
+  // cross braces
+  for (const sz of [-1, 1]) {
+    const brace = solid(THREE, ctx.geo('lookoutBrace', () => new THREE.BoxGeometry(1, 0.06, 0.06)), wood, 0, H * 0.45, sz * W * 0.46);
+    brace.scale.x = W * 1.25;
+    brace.rotation.z = 0.7;
+    g.add(brace);
+  }
+  const deck = solid(THREE, ctx.geo('lookoutDeck', () => new THREE.BoxGeometry(1, 0.1, 1)), wood, 0, H, 0);
+  deck.scale.set(W * 1.15, 1, W * 1.15);
+  g.add(deck);
+  // the railing round the deck
+  const railGeo = ctx.geo('lookoutRail', () => new THREE.BoxGeometry(1, 0.05, 0.05));
+  for (const [x, z, r] of [[0, -1, 0], [0, 1, 0], [-1, 0, 1], [1, 0, 1]]) {
+    const rail = solid(THREE, railGeo, dark, x * W * 0.56, H + 0.32, z * W * 0.56);
+    rail.scale.x = W * 1.12;
+    rail.rotation.y = r * Math.PI / 2;
+    g.add(rail);
+  }
+  const postGeo = ctx.geo('lookoutPost', () => new THREE.BoxGeometry(0.06, 0.36, 0.06));
+  for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) g.add(solid(THREE, postGeo, dark, sx * W * 0.56, H + 0.18, sz * W * 0.56));
+  // a pennant on a pole at the back corner
+  const pole = solid(THREE, ctx.geo('lookoutPole', () => new THREE.CylinderGeometry(0.025, 0.025, 1.2, 5)), dark, -W * 0.56, H + 0.6, -W * 0.56);
+  g.add(pole);
+  const flag = solid(THREE, ctx.geo('lookoutFlag', () => new THREE.BoxGeometry(0.34, 0.2, 0.02)), mat(THREE, ctx, P.btnGold), -W * 0.56 + 0.18, H + 1.05, -W * 0.56);
+  g.add(flag);
+  g.userData.flag = flag;
+  // the ladder up the front
+  if (ctx.kit.has('ladder')) {
+    const l = ctx.kit.clone('ladder');
+    const b = ctx.kit.box('ladder');
+    const k = H / Math.max(0.01, b.max.y - b.min.y);
+    l.scale.setScalar(k);
+    l.position.set(W * 0.15, 0, W * 0.62);
+    l.rotation.x = -0.12;
+    g.add(l);
+  }
+  g.userData.perch = H + 0.05;
+  return g;
+}
+
+/**
+ * The cannon: a low round stone bastion with a gun on a wooden carriage on
+ * top. The carriage turns (userData.turret, a yaw) and the barrel kicks back
+ * when it fires (userData.barrel, slid along its length).
+ */
+function cannon(THREE, ctx) {
+  const g = new THREE.Group();
+  const P = ctx.P;
+  const stage = ctx.stage;
+  const W = Math.min(ctx.w, ctx.h);
+  // the bastion: the kit's tower base, cut down low
+  let top = 0.45;
+  if (ctx.kit.has('building_tower_base')) {
+    const b = ctx.kit.box('building_tower_base');
+    const sx = (W * 0.86) / (b.max.x - b.min.x);
+    const sz = (W * 0.86) / (b.max.z - b.min.z);
+    const k = Math.min(sx, sz);
+    const sy = (0.32 + stage * 0.07) / (b.max.y - b.min.y);
+    const base = ctx.kit.clone('building_tower_base');
+    base.scale.set(k, sy, k);
+    base.position.set(-(b.max.x + b.min.x) / 2 * k, 0, -(b.max.z + b.min.z) / 2 * k);
+    g.add(base);
+    top = (b.max.y - b.min.y) * sy;
+  }
+  const iron = mat(THREE, ctx, P.outline, { metalness: 0.5, roughness: 0.45 });
+  const brass = mat(THREE, ctx, P.btnGold, { metalness: 0.6, roughness: 0.35 });
+  const wood = mat(THREE, ctx, P.wood);
+  const dark = mat(THREE, ctx, P.woodDark);
+  const turret = new THREE.Group();
+  turret.position.set(0, top, 0);
+  g.add(turret);
+  const size = 0.85 + stage * 0.12;
+  // the carriage: cheeks and wheels
+  const cheekGeo = ctx.geo('cannonCheek', () => new THREE.BoxGeometry(0.09, 0.3, 0.72));
+  for (const sx of [-1, 1]) turret.add(solid(THREE, cheekGeo, wood, sx * 0.2 * size, 0.2 * size, 0));
+  const wheelGeo = ctx.geo('cannonWheel', () => new THREE.CylinderGeometry(0.17, 0.17, 0.07, 10).rotateZ(Math.PI / 2));
+  for (const sx of [-1, 1]) for (const sz of [-0.22, 0.24]) {
+    const w = solid(THREE, wheelGeo, dark, sx * 0.27 * size, 0.17 * size, sz * size);
+    w.scale.setScalar(size);
+    turret.add(w);
+  }
+  // the barrel, pointing along +z, on a pivot that kicks back
+  const barrel = new THREE.Group();
+  barrel.position.set(0, 0.36 * size, 0);
+  barrel.rotation.x = -0.12;
+  turret.add(barrel);
+  const tubeGeo = ctx.geo('cannonTube', () => new THREE.CylinderGeometry(0.1, 0.15, 0.95, 12).rotateX(Math.PI / 2));
+  const tube = solid(THREE, tubeGeo, iron, 0, 0, 0.18);
+  tube.scale.setScalar(size);
+  barrel.add(tube);
+  const ringGeo = ctx.geo('cannonRing', () => new THREE.TorusGeometry(0.12, 0.03, 6, 14));
+  for (const [z, r] of [[0.62, 1], [0.05, 1.25], [-0.2, 1.35]]) {
+    const ring = solid(THREE, ringGeo, stage >= 3 ? brass : iron, 0, 0, z * size);
+    ring.scale.set(size * r, size * r, size);
+    barrel.add(ring);
+  }
+  const knob = solid(THREE, ctx.geo('cannonKnob', () => new THREE.SphereGeometry(0.1, 10, 8)), iron, 0, 0, -0.32 * size);
+  knob.scale.setScalar(size);
+  barrel.add(knob);
+  // a few balls stacked by it
+  const ballGeo = ctx.geo('cannonBall', () => new THREE.SphereGeometry(0.08, 10, 8));
+  for (const [x, y, z] of [[0.55, 0.08, 0.5], [0.71, 0.08, 0.5], [0.63, 0.08, 0.36], [0.63, 0.21, 0.45]]) g.add(solid(THREE, ballGeo, iron, x * W * 0.5, top + y, z * W * 0.5));
+  g.userData.turret = turret;
+  g.userData.barrel = barrel;
+  g.userData.muzzle = 0.75 * size;
+  return g;
+}
+
 function orb(THREE, ctx) {
-  const m = new THREE.Mesh(new THREE.SphereGeometry(0.22, 14, 10), new THREE.MeshStandardMaterial({ color: rgb(THREE, ctx.P.magic), emissive: rgb(THREE, ctx.P.magic), emissiveIntensity: 1.4, roughness: 0.3 }));
-  m.position.set(0, ctx.top + 0.25, 0);
-  m.userData.orb = true;
-  return m;
+  // a glowing orb floating over the mage's head, with a ring of light round it
+  const g = new THREE.Group();
+  const glow = mat(THREE, ctx, ctx.P.magic, { emissive: rgb(THREE, ctx.P.magic), emissiveIntensity: 1.6, roughness: 0.3 });
+  g.add(new THREE.Mesh(ctx.geo('orb', () => new THREE.SphereGeometry(0.2, 14, 10)), glow));
+  const ring = new THREE.Mesh(ctx.geo('orbRing', () => new THREE.TorusGeometry(0.34, 0.025, 6, 28)), glow);
+  ring.rotation.x = Math.PI / 2.4;
+  g.add(ring);
+  g.position.set(0.25, ctx.top + 1.55, -0.2);
+  g.userData.orb = ring;
+  return g;
 }
 
 /* ================================================================ layer == */
@@ -181,7 +328,8 @@ export function createBuildings(THREE, kit, root, valley, P) {
   const group = new THREE.Group();
   group.name = 'buildings';
   root.add(group);
-  const ctx = { P, mats: new Map(), lampMat: new THREE.MeshStandardMaterial({ color: 0xffd28a, emissive: 0xffa040, emissiveIntensity: 0.2 }) };
+  const geos = new Map();
+  const ctx = { P, kit, geo: (key, make) => { if (!geos.has(key)) geos.set(key, make()); return geos.get(key); }, mats: new Map(), lampMat: new THREE.MeshStandardMaterial({ color: 0xffd28a, emissive: 0xffa040, emissiveIntensity: 0.2 }) };
   const boxes = new Map();
   const size = (key) => { if (!boxes.has(key)) { const b = kit.box(key); boxes.set(key, { x: b.max.x - b.min.x, y: b.max.y - b.min.y, z: b.max.z - b.min.z, cx: (b.max.x + b.min.x) / 2, cz: (b.max.z + b.min.z) / 2 }); } return boxes.get(key); };
   const objects = new Map();   // id -> { sig, obj, spin: [], orb }
@@ -202,15 +350,21 @@ export function createBuildings(THREE, kit, root, valley, P) {
       return { obj, spin };
     }
     const looks = STAGES[type] ?? [[['building_home_A', 0, 0, FIT]]];
-    const parts = looks[Math.min(looks.length, stageOf(level, max)) - 1];
+    const stage = stageOf(level, max);
+    const parts = looks[Math.min(looks.length, stage) - 1];
     let top = 1;
+    let perch = null;
+    const live = {};
     for (const part of parts) {
       if (typeof part === 'function') {
-        const o = part(THREE, { ...ctx, w, h, top });
+        const o = part(THREE, { ...ctx, w, h, top, stage });
         obj.add(o);
+        if (o.userData.perch) perch = o.userData.perch;
+        for (const k of ['turret', 'barrel', 'muzzle', 'orb', 'flag']) if (o.userData[k] !== undefined) live[k] = o.userData[k];
         continue;
       }
-      const [key, px, pz, want, turn = 0, tall = 1] = part;
+      const spec = Array.isArray(part) ? { key: part[0], x: part[1], z: part[2], size: part[3], turn: part[4], tall: part[5] } : part;
+      const { key, x: px = 0, z: pz = 0, size: want, turn = 0, tall = 1, hide = null } = spec;
       const s = size(key);
       let k;
       let sx = 1;
@@ -219,6 +373,11 @@ export function createBuildings(THREE, kit, root, valley, P) {
       else if (want === 'stretch') { k = 1; sx = (w * 0.98) / s.x; sz = (h * 0.98) / s.z; }
       else k = want / Math.max(s.x, s.z);
       const m = kit.clone(key);
+      if (hide) {
+        const drop = [];
+        m.traverse((o) => { if (o !== m && hide.test(o.name)) drop.push(o); });
+        for (const o of drop) o.parent?.remove(o);
+      }
       m.scale.set(k * sx, k * tall, k * sz);
       m.rotation.y = (turn * Math.PI) / 2;
       // the model's middle on the spot asked for
@@ -226,7 +385,10 @@ export function createBuildings(THREE, kit, root, valley, P) {
       const c = Math.cos(m.rotation.y); const sn = Math.sin(m.rotation.y);
       m.position.set(px - (cx * c + cz * sn), 0, pz - (-cx * sn + cz * c));
       obj.add(m);
-      if (want === FIT) top = Math.max(top, s.y * k);
+      const height = hide ? new THREE.Box3().setFromObject(m).max.y : s.y * k * tall;
+      if (want === FIT) top = Math.max(top, height);
+      // a roofless tower's floor sits a little under its battlements
+      if (spec.perch) perch = height - 0.2 * k * tall;
       m.traverse((o) => { if (/fan|saw|wheel/.test(o.name)) spin.push(o); });
     }
     // upgrading: scaffolding round it
@@ -239,7 +401,7 @@ export function createBuildings(THREE, kit, root, valley, P) {
       m.position.set(-s.cx * k, 0, -s.cz * k);
       obj.add(m);
     }
-    return { obj, spin, top };
+    return { obj, spin, top, perch, live };
   }
 
   /* --- walls and paths: instanced --- */
@@ -388,9 +550,39 @@ export function createBuildings(THREE, kit, root, valley, P) {
 
   const m4 = new THREE.Matrix4();
   const def = (f, type) => f.data.defs.get(type);
+  const hashId = (id) => { let h = 0; for (const ch of String(id)) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return (h % 10007) / 10007; };
 
+  /**
+   * What moves on a defence: the cannon sweeps the land (or turns to what it
+   * was told to aim at) and its barrel kicks back when it fires; the mage
+   * tower's ring spins; the lookout's pennant flutters.
+   */
+  function animateLive(e, t, dt) {
+    const L = e.live;
+    if (L.turret) {
+      let want;
+      if (e.aim && t - e.aim.at < 6) want = Math.atan2(e.aim.x - e.x, e.aim.z - e.z);
+      else {
+        // idle: look out away from the middle of the keep, sweeping slowly
+        const out = Math.atan2(e.x - 16, e.z - 16);
+        want = out + Math.sin(t * 0.25 + e.seed * 20) * 0.9;
+      }
+      let d = want - L.turret.rotation.y;
+      d = Math.atan2(Math.sin(d), Math.cos(d));
+      L.turret.rotation.y += d * Math.min(1, dt * 2.5);
+      e.kick = Math.max(0, e.kick - dt * 2.2);
+      L.barrel.position.z = -0.22 * Math.sin(Math.min(1, e.kick) * Math.PI / 2) * (e.kick > 0.85 ? 1 : e.kick / 0.85);
+    }
+    if (L.orb) { L.orb.rotation.z = t * 1.6; L.orb.parent.position.y += Math.sin(t * 2 + e.seed * 9) * 0.0015; }
+    if (L.flag) L.flag.rotation.y = Math.sin(t * 3 + e.seed * 7) * 0.35;
+  }
+
+  let lastT = null;
+  const perchList = [];
   function update(f) {
     const { data, now, t } = f;
+    const dt = lastT === null ? 0 : Math.min(0.1, Math.max(0, t - lastT));
+    lastT = t;
     const attack = data.mode === 'attack';
     const seen = new Set();
     const walls = [];
@@ -412,7 +604,7 @@ export function createBuildings(THREE, kit, root, valley, P) {
       if (!e || e.sig !== sig) {
         if (e) group.remove(e.obj);
         const made = build(b.type, level, d.max_level, d.width, d.height, site);
-        e = { sig, obj: made.obj, spin: made.spin };
+        e = { sig, obj: made.obj, spin: made.spin, type: b.type, perch: made.perch ?? null, live: made.live ?? {}, seed: hashId(b.id), aim: null, kick: 0 };
         group.add(e.obj);
         objects.set(b.id, e);
       }
@@ -421,6 +613,10 @@ export function createBuildings(THREE, kit, root, valley, P) {
       const sq = f.life?.squash?.(b.id);
       e.obj.scale.set(sq ? sq.sx : 1, sq ? sq.sy : 1, sq ? sq.sx : 1);
       for (const o of e.spin) o.rotation.z = t * (/saw/.test(o.name) ? 6 : 1.2);
+      e.x = b.x + d.width / 2;
+      e.z = b.y + d.height / 2;
+      e.level = level;
+      animateLive(e, t, dt);
       // the ground it stands on
       if (padN < pads.instanceMatrix.count && !['tree', 'banner', 'lantern', 'flowerbed', 'trap', 'bombtrap', 'tarpit', 'farm'].includes(b.type)) {
         m4.makeScale(d.width + 0.3, 1, d.height + 0.3);
@@ -518,6 +714,30 @@ export function createBuildings(THREE, kit, root, valley, P) {
 
   return {
     update,
+    /** Where each defence's defender stands: [{ id, type, x, z, y, level, seed }] (tiles). */
+    perches() {
+      perchList.length = 0;
+      for (const [id, e] of objects) {
+        if (e.perch === null || e.x === undefined) continue;
+        const p = e.perchInfo ?? (e.perchInfo = { id, type: e.type, seed: e.seed });
+        p.x = e.x; p.z = e.z; p.y = e.perch; p.level = e.level;
+        perchList.push(p);
+      }
+      return perchList;
+    },
+    /** Turns a defence (the cannon) toward a point (tiles), for a few seconds. */
+    aim(id, x, z, t) { const e = objects.get(id); if (e) e.aim = { x, z, at: t }; },
+    /** Fires it: the cannon kicks back. Returns where the shot leaves from, or null. */
+    fire(id, x, z, t) {
+      const e = objects.get(id);
+      if (!e) return null;
+      e.aim = { x, z, at: t };
+      if (!e.live.turret) return null;
+      e.kick = 1;
+      const yaw = e.live.turret.rotation.y;
+      const m = e.live.muzzle ?? 0.7;
+      return { x: e.x + Math.sin(yaw) * m, y: e.live.turret.position.y + 0.4, z: e.z + Math.cos(yaw) * m };
+    },
     /** How tall a building stands (tiles), for overlays over it. */
     topOf(id) { const e = objects.get(id); if (!e) return 1; const box = new THREE.Box3().setFromObject(e.obj); return box.max.y; },
   };

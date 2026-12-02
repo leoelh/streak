@@ -23,8 +23,8 @@
  * geometry, material, texture and the GL context when the page goes.
  */
 
-import { TILE, TILT } from './keep-art.js?v=77';
-import { BALANCE } from './keep-balance.js?v=77';
+import { TILE, TILT } from './keep-art.js?v=78';
+import { BALANCE } from './keep-balance.js?v=78';
 
 export const THREE_VERSION = '0.170.0';
 const CDN = `https://cdn.jsdelivr.net/npm/three@${THREE_VERSION}`;
@@ -80,7 +80,7 @@ let threeLoaded = false;
 /** The files the 3D keep needs, asked for as early as possible (the page calls this before its data). */
 export function prefetch3d() {
   loadThree().catch(() => {});
-  for (const f of ['kit.glb', 'anims.glb', 'Knight.glb', 'Barbarian.glb', 'Mage.glb', 'Ranger.glb', 'Rogue.glb', 'Rogue_Hooded.glb']) loadModel(f).catch(() => {});
+  for (const f of ['kit.glb', 'anims.glb', 'gear.glb', 'Knight.glb', 'Barbarian.glb', 'Mage.glb', 'Ranger.glb', 'Rogue.glb', 'Rogue_Hooded.glb']) loadModel(f).catch(() => {});
 }
 
 /** Ground (2D world pixels) to 3D units. */

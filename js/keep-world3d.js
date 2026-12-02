@@ -17,9 +17,9 @@
  * to tiles.
  */
 
-import { loadModel, toX, toZ, disposeTree } from './keep-3d.js?v=77';
-import { worldLayout } from './keep-world.js?v=77';
-import { TILE } from './keep-art.js?v=77';
+import { loadModel, toX, toZ, disposeTree } from './keep-3d.js?v=78';
+import { worldLayout } from './keep-world.js?v=78';
+import { TILE } from './keep-art.js?v=78';
 
 /** Seeded random numbers (the same valley on every phone). */
 function seeded(seed) {
@@ -559,23 +559,42 @@ export async function createKeep3d(stage, P, { life = null } = {}) {
   dome.position.set(16, 0, 16);
   dome.visible = false;
   root.add(dome);
-  const { createBuildings } = await import('./keep-buildings3d.js?v=77');
+  const { createBuildings } = await import('./keep-buildings3d.js?v=78');
   const buildings = createBuildings(THREE, kit, root, valley, P);
   // the people come in a moment later: the keep shows as soon as it's built
   let village = null;
   let gone = false;
-  import('./keep-village3d.js?v=77').then((m) => m.createVillage3d(stage, P)).then((v) => {
+  import('./keep-village3d.js?v=78').then((m) => m.createVillage3d(stage, P)).then((v) => {
     if (gone) v.dispose(); else village = v;
   }).catch((error) => console.warn('Kindlekeep 3D: the village could not load', error));
+  let lastT = 0;
   return {
     kit, valley, root, life,
     get village() { return village; },
+    /**
+     * The defences in a raid (round 2 drives these; ?debug=1 can too through
+     * window.__three.keep.defend): aim(id, x, z) turns a defence and its
+     * defender toward a point (tiles); fire(id, x, z) shoots at it: the
+     * cannon turns and kicks back and its ball flies, the others' defender
+     * looses an arrow, a bolt or a spell.
+     */
+    defend: {
+      aim(id, x, z) { buildings.aim(id, x, z, lastT); village?.defend.aim(id, x, z); },
+      fire(id, x, z) {
+        const from = buildings.fire(id, x, z, lastT);
+        if (from) village?.defend.shoot('ball', from, { x, z, y: 0.2 });
+        else village?.defend.fire(id, x, z);
+      },
+      list: () => buildings.perches().map((p) => p.id),
+    },
     update(f) {
       obstacles.update(f.data.obstacles, f.data.mode);
       marks.update(f);
       dome.visible = Boolean(f.shield) && f.data.mode !== 'attack';
       if (dome.visible) { const k = 0.5 + 0.5 * Math.sin(f.t * 1.7); glass.opacity = 0.08 + k * 0.04; rimMat.opacity = 0.4 + k * 0.25; }
+      lastT = f.t;
       buildings.update(f);
+      f.perches = buildings.perches();
       village?.update(f);
     },
     dispose() {

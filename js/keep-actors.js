@@ -19,8 +19,8 @@
  * in diagonal pairs), sitting, and a curl-up.
  */
 
-import { loadModel, toX, toZ, ELEVATION } from './keep-3d.js?v=77';
-import { TILE } from './keep-art.js?v=77';
+import { loadModel, toX, toZ, ELEVATION } from './keep-3d.js?v=78';
+import { TILE } from './keep-art.js?v=78';
 
 /** Which character each kind of person is. */
 export const BODY = {
@@ -47,8 +47,36 @@ const DYES = [0xffffff, 0xf2c4b8, 0xc4d4ef, 0xf4e3b2, 0xcfe0bd, 0xe6cbb0, 0xe2c4
 export async function loadCast(stage) {
   const { THREE, lib } = stage;
   const { SkeletonUtils, BufferGeometryUtils } = lib;
-  const [anims, ...models] = await Promise.all([loadModel('anims.glb'), ...BODIES.map((b) => loadModel(`${b}.glb`))]);
+  const [anims, gearFile, ...models] = await Promise.all([loadModel('anims.glb'), loadModel('gear.glb'), ...BODIES.map((b) => loadModel(`${b}.glb`))]);
   const byBody = new Map(BODIES.map((b, i) => [b, models[i]]));
+  // gear (gear.glb) carries no texture: each piece wears the material of the
+  // character whose texture it's painted on (tools/pack-3d.mjs names them)
+  const gearByKey = new Map(gearFile.scene.children.map((n) => [n.name, n]));
+  const bodyMaterial = new Map();
+  for (const [texture, body] of [['ranger', 'Ranger'], ['rogue', 'Rogue'], ['mage', 'Mage'], ['knight', 'Knight'], ['barbarian', 'Barbarian']]) {
+    let m = null;
+    byBody.get(body)?.scene.traverse((o) => { if (!m && o.isMesh) m = o.material; });
+    if (m) bodyMaterial.set(texture, m);
+  }
+  const gearTemplates = new Map();
+  function gearTemplate(key) {
+    if (gearTemplates.has(key)) return gearTemplates.get(key);
+    const src = gearByKey.get(key);
+    let tpl = null;
+    if (src) {
+      tpl = src.clone(true);
+      tpl.traverse((o) => {
+        if (!o.isMesh) return;
+        const own = o.material;
+        o.material = bodyMaterial.get(own?.name) ?? own;
+        if (own && own !== o.material) own.dispose();
+        o.castShadow = true;
+        o.receiveShadow = false;
+      });
+    }
+    gearTemplates.set(key, tpl);
+    return tpl;
+  }
   const clips = new Map(anims.animations.map((c) => [c.name, c]));
   const templates = new Map();
   const tinted = new Map();
@@ -124,6 +152,16 @@ export async function loadCast(stage) {
   return {
     THREE, clips, natural,
     /**
+     * A piece of gear to hold (actor.hold): 'bow_withString', 'arrow_bow',
+     * 'crossbow_2handed', 'arrow_crossbow', 'staff', 'wand', 'sword_1handed',
+     * 'shield_round_color', 'spellbook_open', 'mug_full'. Shares geometry and
+     * material with every other copy.
+     */
+    gear(key) {
+      const tpl = gearTemplate(key);
+      return tpl ? tpl.clone(true) : new THREE.Group();
+    },
+    /**
      * A person. look: { body, hide (RegExp of parts to leave off), tint,
      * height (tiles) }.
      */
@@ -175,7 +213,7 @@ function createPerson(THREE, root, clips, natural, look) {
     if (!actions.has(name)) {
       const clip = clips.get(name) ?? clips.get('Idle_A');
       const a = mixer.clipAction(clip);
-      if (/Down$|StandUp$|Death|Hit_A|PickUp|Throw/.test(name)) { a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; }
+      if (/Down$|StandUp$|Death|Hit_A|PickUp|Throw|Release|_Shoot$|_Draw$/.test(name)) { a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; }
       actions.set(name, a);
     }
     return actions.get(name);

@@ -8,9 +8,19 @@
  *
  * People off screen aren't animated. Each person's look is picked once from
  * its name, so it's the same person every visit.
+ *
+ * The defenders: every defence has someone on it (keep-buildings3d.js says
+ * where: its `perches`). An archer with a bow on the archer tower, a
+ * crossbowman on the crossbow tower, a hooded lookout on the watchtower, a
+ * mage with a staff under the mage tower's orb. In the keep they keep watch:
+ * they turn to look out over the land, now and then raise their weapon. A
+ * raid (round 2) turns them with defend.aim(id, x, z) and shoots with
+ * defend.fire(id, x, z): arrows, bolts, magic and cannonballs fly in an arc.
+ * Guards carry their weapons (sword and shield, or a bow), and so do the
+ * heroes by the hall.
  */
 
-import { loadCast, villagerLook, BODY, createAnimal, animalMaterials, groundOf } from './keep-actors.js?v=77';
+import { loadCast, villagerLook, BODY, createAnimal, animalMaterials, groundOf } from './keep-actors.js?v=78';
 
 /** The clip for what a person is doing (keep-life's anim and doing). */
 function clipFor(v) {
@@ -38,6 +48,21 @@ function clipFor(v) {
     default: return v.i % 3 === 1 ? 'Idle_B' : 'Idle_A';
   }
 }
+
+/** Who stands on each defence, what they hold, and how they move. */
+const DEFENDERS = {
+  archer: { body: 'Ranger', gear: [['bow_withString', 'l']], idle: 'Ranged_Bow_Idle', aim: 'Ranged_Bow_Aiming_Idle', draw: 'Ranged_Bow_Draw', shoot: 'Ranged_Bow_Release', shot: 'arrow' },
+  crossbow: { body: 'Rogue', gear: [['crossbow_2handed', 'r']], idle: 'Ranged_2H_Aiming', aim: 'Ranged_2H_Aiming', shoot: 'Ranged_2H_Shoot', shot: 'bolt' },
+  watchtower: { body: 'Rogue_Hooded', gear: [['bow_withString', 'l']], idle: 'Idle_B', aim: 'Ranged_Bow_Aiming_Idle', draw: 'Ranged_Bow_Draw', shoot: 'Ranged_Bow_Release', shot: 'arrow' },
+  magetower: { body: 'Mage', gear: [['staff', 'r']], idle: 'Idle_A', aim: 'Ranged_Magic_Spellcasting', shoot: 'Ranged_Magic_Shoot', shot: 'magic' },
+};
+/** What the keep's guards and the heroes carry. */
+const GUARD_GEAR = {
+  spearman: { r: 'sword_1handed', l: 'shield_round_color' },
+  knightguard: { r: 'sword_1handed', l: 'shield_round_color' },
+  archerguard: { l: 'bow_withString' },
+};
+const BODY_GEAR = { Knight: { r: 'sword_1handed', l: 'shield_round_color' }, Ranger: { l: 'bow_withString' }, Mage: { r: 'staff' }, Rogue: { r: 'crossbow_2handed' } };
 
 const seedOf = (name) => { let s = 0; for (const ch of name) s = (s * 31 + ch.charCodeAt(0)) % 100003; return s / 100003; };
 
@@ -77,6 +102,105 @@ export async function createVillage3d(stage, P) {
     flame: new THREE.MeshBasicMaterial({ color: 0xffb340 }),
     glow: new THREE.SpriteMaterial({ map: glowTex, color: 0xffa040, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, opacity: 0.85 }),
   };
+  /* --- the defenders on the defences --- */
+  const defenders = new Map();   // building id -> { actor, kind, cfg, x, z, y, yaw, next, mode, until, target }
+  const SHOTS = 24;
+  const shots = [];              // pooled projectiles
+  const ballGeo = new THREE.SphereGeometry(0.09, 10, 8);
+  const ballMat = new THREE.MeshStandardMaterial({ color: 0x2b2830, roughness: 0.5, metalness: 0.4 });
+  const magicMat = new THREE.SpriteMaterial({ map: glowTex, color: 0xc07bff, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false });
+  let now = 0;
+  const rnd = (seed, k) => { const x = Math.sin(seed * 9301 + k * 49297) * 233280; return x - Math.floor(x); };
+
+  function shot(kind, from, to) {
+    let s = shots.find((p) => !p.live);
+    if (!s) {
+      if (shots.length >= SHOTS) s = shots.reduce((a, b) => (a.t0 < b.t0 ? a : b));
+      else { s = { obj: null, kind: '' }; shots.push(s); }
+    }
+    if (s.kind !== kind || !s.obj) {
+      if (s.obj) group.remove(s.obj);
+      if (kind === 'ball') s.obj = new THREE.Mesh(ballGeo, ballMat);
+      else if (kind === 'magic') { s.obj = new THREE.Sprite(magicMat); s.obj.scale.set(0.55, 0.55, 1); }
+      else { s.obj = cast.gear(kind === 'bolt' ? 'arrow_crossbow' : 'arrow_bow'); s.obj.scale.setScalar(0.75); }
+      s.kind = kind;
+      group.add(s.obj);
+    }
+    const d = Math.hypot(to.x - from.x, to.z - from.z);
+    Object.assign(s, { live: true, t0: now, from: { ...from }, to: { x: to.x, y: to.y ?? 0.3, z: to.z }, dur: Math.max(0.25, d / (kind === 'ball' ? 7 : kind === 'magic' ? 9 : 14)), arc: kind === 'magic' ? 0.2 : kind === 'ball' ? 0.8 + d * 0.1 : 0.3 + d * 0.05 });
+    s.obj.visible = true;
+  }
+  const up = new THREE.Vector3(0, 1, 0);
+  const dir = new THREE.Vector3();
+  function stepShots() {
+    for (const s of shots) {
+      if (!s.live) continue;
+      const k = (now - s.t0) / s.dur;
+      if (k >= 1) { s.live = false; s.obj.visible = false; continue; }
+      const x = s.from.x + (s.to.x - s.from.x) * k;
+      const z = s.from.z + (s.to.z - s.from.z) * k;
+      const y = s.from.y + (s.to.y - s.from.y) * k + Math.sin(k * Math.PI) * s.arc;
+      if (s.kind === 'arrow' || s.kind === 'bolt') {
+        // point along the flight: the arrow model runs along +y
+        const k2 = Math.min(1, k + 0.02);
+        dir.set(s.from.x + (s.to.x - s.from.x) * k2 - x, s.from.y + (s.to.y - s.from.y) * k2 + Math.sin(k2 * Math.PI) * s.arc - y, s.from.z + (s.to.z - s.from.z) * k2 - z).normalize();
+        s.obj.quaternion.setFromUnitVectors(up, dir);
+      }
+      s.obj.position.set(x, y, z);
+    }
+  }
+
+  function updateDefenders(perches, view, dt) {
+    const seen = new Set();
+    for (const p of perches ?? []) {
+      const cfg = DEFENDERS[p.type];
+      if (!cfg) continue;
+      seen.add(p.id);
+      let d = defenders.get(p.id);
+      if (!d) {
+        const actor = cast.person({ body: cfg.body, height: 1.15 });
+        for (const [key, hand] of cfg.gear) actor.hold(cast.gear(key), hand);
+        group.add(actor.object);
+        // to start with, looking out from the middle of the keep
+        const yaw = Math.atan2(p.x - 16, p.z - 16);
+        actor.face(yaw);
+        actor.play(cfg.idle, 0);
+        d = { actor, cfg, id: p.id, seed: p.seed, yaw, next: now + 1 + rnd(p.seed, 1) * 4, mode: 'idle', until: 0, target: null };
+        defenders.set(p.id, d);
+      }
+      d.x = p.x; d.z = p.z; d.y = p.y;
+      d.actor.place(p.x, p.z, p.y);
+      const shown = p.x > view.x0 - 2 && p.x < view.x1 + 2 && p.z > view.z0 - 2 && p.z < view.z1 + 4;
+      d.actor.object.visible = shown;
+      // what it's doing: told to aim or shoot (a raid), or keeping watch
+      if (d.target && now - d.target.at < 6) {
+        d.yaw = Math.atan2(d.target.x - p.x, d.target.z - p.z);
+        if (d.mode !== 'shoot' || now > d.until) { d.mode = 'aim'; d.actor.play(cfg.aim, 0.2); }
+      } else if (now >= d.next) {
+        d.target = null;
+        const r = rnd(d.seed, Math.floor(now * 7));
+        const out = Math.atan2(p.x - 16, p.z - 16);
+        if (d.mode !== 'idle') {
+          d.mode = 'idle'; d.actor.play(cfg.idle, 0.4);
+          d.next = now + 2 + r * 3;
+        } else if (r < 0.55) {
+          // look out somewhere else over the land
+          d.yaw = out + (rnd(d.seed, now) - 0.5) * 2.4;
+          d.next = now + 3 + r * 4;
+        } else {
+          // raise the weapon and watch for a while
+          d.mode = 'watch';
+          d.actor.play(cfg.draw && r > 0.8 ? cfg.draw : cfg.aim, 0.35);
+          d.yaw = out + (rnd(d.seed, now + 3) - 0.5) * 1.6;
+          d.next = now + 2.5 + r * 2.5;
+        }
+      }
+      if (d.mode === 'watch' && cfg.draw && d.actor.clip === cfg.draw && now > d.next - 1.5) d.actor.play(cfg.aim, 0.3);
+      if (shown) d.actor.update(dt, 0, d.yaw);
+    }
+    for (const [id, d] of defenders) if (!seen.has(id)) { group.remove(d.actor.object); d.actor.dispose(); defenders.delete(id); }
+  }
+
   function makeTorch() {
     const g = new THREE.Group();
     const stick = new THREE.Mesh(torchGeo.stick, torchMats.stick);
@@ -126,8 +250,10 @@ export async function createVillage3d(stage, P) {
       const scene = f.life?.scene3d?.();
       const dt = lastT === null ? 0 : Math.min(0.1, Math.max(0, f.t - lastT));
       lastT = f.t;
-      if (!scene) { group.visible = false; return; }
-      group.visible = true;
+      now = f.t;
+      updateDefenders(f.perches, f.view, dt);
+      stepShots();
+      if (!scene) { for (const [v, e] of people) e.actor.object.visible = false; return; }
       const view = f.view;
 
       /* --- people --- */
@@ -147,9 +273,15 @@ export async function createVillage3d(stage, P) {
         const clip = clipFor(v);
         e.actor.play(clip, 0.3);
         // a torch in the right hand while it carries one, flickering
+        if (!e.geared) {
+          e.geared = true;
+          const g = GUARD_GEAR[v.key];
+          if (g?.r) { e.gearR = cast.gear(g.r); e.actor.hold(e.gearR, 'r'); }
+          if (g?.l) e.actor.hold(cast.gear(g.l), 'l');
+        }
         const torch = v.item === 'torch';
         if (torch && !e.torch) { e.torch = makeTorch(); e.actor.hold(e.torch, 'r'); }
-        else if (!torch && e.torch) { e.actor.hold(null, 'r'); e.torch = null; }
+        else if (!torch && e.torch) { e.actor.hold(e.gearR ?? null, 'r'); e.torch = null; }
         if (e.torch) {
           const k = 0.85 + Math.sin(f.t * 13 + v.i) * 0.08 + Math.sin(f.t * 21 + v.i * 2) * 0.05;
           e.torch.userData.flame.scale.set(1, k * 1.1, 1);
@@ -170,7 +302,11 @@ export async function createVillage3d(stage, P) {
         want.add(id);
         let e = heroes.get(id);
         if (!e) {
-          const actor = cast.person({ body: BODY[h.key] ?? 'Knight', height: 1.3 });
+          const body = BODY[h.key] ?? 'Knight';
+          const actor = cast.person({ body, height: 1.3 });
+          const g = BODY_GEAR[body];
+          if (g?.r) actor.hold(cast.gear(g.r), 'r');
+          if (g?.l) actor.hold(cast.gear(g.l), 'l');
           const ring = new THREE.Mesh(ringGeo, ringMat);
           ring.visible = h.home;
           group.add(actor.object, ring);
@@ -215,12 +351,35 @@ export async function createVillage3d(stage, P) {
       for (const [o, e] of animals) if (!pets.has(o)) { group.remove(e.actor.object); e.actor.dispose(); animals.delete(o); }
     },
     /** How many people and animals are in the scene (for the debug overlay). */
-    get counts() { return { people: people.size + heroes.size, animals: animals.size }; },
+    get counts() { return { people: people.size + heroes.size + defenders.size, animals: animals.size }; },
+    /**
+     * The defenders, for a raid: aim turns one toward a point (tiles) for a
+     * few seconds; fire plays its shot and sends its arrow, bolt or spell
+     * there. shoot(kind, from, to) sends any shot ('ball' for the cannon).
+     */
+    defend: {
+      aim(id, x, z) { const d = defenders.get(id); if (d) d.target = { x, z, at: now }; },
+      fire(id, x, z) {
+        const d = defenders.get(id);
+        if (!d) return false;
+        d.target = { x, z, at: now };
+        d.yaw = Math.atan2(x - d.x, z - d.z);
+        d.mode = 'shoot';
+        d.until = now + 0.8;
+        d.actor.play(d.cfg.shoot, 0.1);
+        shot(d.cfg.shot, { x: d.x, y: d.y + 0.75, z: d.z }, { x, z, y: 0.35 });
+        return true;
+      },
+      shoot(kind, from, to) { shot(kind, from, to); },
+      get list() { return [...defenders.keys()]; },
+    },
     dispose() {
       for (const e of people.values()) e.actor.dispose();
       for (const e of heroes.values()) e.actor.dispose();
       for (const e of animals.values()) e.actor.dispose();
-      people.clear(); heroes.clear(); animals.clear();
+      for (const d of defenders.values()) d.actor.dispose();
+      people.clear(); heroes.clear(); animals.clear(); defenders.clear();
+      ballGeo.dispose(); ballMat.dispose(); magicMat.dispose();
       stage.scene.remove(group);
       cast.dispose();
       ringGeo.dispose();

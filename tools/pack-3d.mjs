@@ -10,6 +10,15 @@
 //                  Medium rig: no meshes (the packs ship each set of clips with
 //                  a mannequin; that's most of their weight)
 //   <Hero>.glb     the Adventurers characters, copied as they are
+//   gear.glb       what the people hold (bow, crossbow, staff, sword…): geometry
+//                  only, each mesh's material named after the character texture
+//                  it's painted on (the app puts that character's material on it,
+//                  so no texture is loaded twice)
+//
+// Colour variants (VARIANTS): the hexagon pack's buildings come in blue, red,
+// green and yellow with exactly the same geometry and different UVs. A variant
+// is packed as the blue model's meshes with only its own UVs (key
+// `<model>_red` etc.), so a colour costs a UV array, not a second model.
 //
 // Add a model: put its file in KIT, re-run, commit assets/3d/game.
 import fs from 'node:fs';
@@ -39,13 +48,37 @@ add('decoration/nature', ['tree_single_A', 'tree_single_B', 'tree_single_A_cut',
   'hills_B_trees', 'mountain_A_grass_trees', 'mountain_B_grass_trees', 'mountain_C_grass', 'cloud_small', 'cloud_big',
   'waterlily_A', 'waterplant_A', 'waterplant_B']);
 add('decoration/props', ['barrel', 'crate_A_big', 'crate_B_small', 'crate_long_empty', 'sack', 'wheelbarrow', 'resource_lumber',
-  'resource_stone', 'flag_blue', 'flag_red', 'tent', 'weaponrack', 'target', 'bucket_water', 'bucket_arrows', 'ladder', 'pallet']);
+  'resource_stone', 'flag_blue', 'flag_red', 'flag_green', 'flag_yellow', 'tent', 'weaponrack', 'target', 'bucket_water', 'bucket_arrows',
+  'ladder', 'pallet', 'crate_open', 'crate_B_big', 'crate_long_A', 'crate_long_C', 'bucket_empty']);
+add('buildings/neutral', ['fence_wood_straight_gate', 'projectile_catapult']);
+
+/** model (blue key) -> colours packed as UV-only variants */
+// (only the colours the keep uses: each one is a UV array)
+const VARIANTS = {
+  building_home_A: ['red', 'green', 'yellow'],
+  building_home_B: ['red', 'green', 'yellow'],
+  building_tower_B: ['red', 'green'],
+  building_tavern: ['green'],
+  building_barracks: ['red'],
+  building_blacksmith: ['red'],
+  building_lumbermill: ['red'],
+  building_windmill: ['yellow'],
+  building_well: ['red'],
+  building_archeryrange: ['red'],
+};
+
+/** What people hold: key -> file under the Adventurers' gltf assets. */
+const GEAR = ['bow_withString', 'arrow_bow', 'crossbow_2handed', 'arrow_crossbow', 'staff', 'wand', 'sword_1handed', 'shield_round_color',
+  'spellbook_open', 'mug_full'];
 
 const CHARACTERS = ['Knight', 'Barbarian', 'Mage', 'Ranger', 'Rogue', 'Rogue_Hooded'];
 
 /** clip name -> animation file it comes from */
 const CLIPS = {
   General: ['Idle_A', 'Idle_B', 'Interact', 'PickUp', 'Use_Item', 'Hit_A', 'Death_A', 'Throw'],
+  CombatRanged: ['Ranged_Bow_Idle', 'Ranged_Bow_Aiming_Idle', 'Ranged_Bow_Draw', 'Ranged_Bow_Release', 'Ranged_2H_Aiming', 'Ranged_2H_Shoot',
+    'Ranged_Magic_Spellcasting', 'Ranged_Magic_Shoot'],
+  CombatMelee: ['Melee_1H_Attack_Chop', 'Melee_Blocking', 'Melee_2H_Idle'],
   MovementBasic: ['Walking_A', 'Walking_B', 'Running_A'],
   Simulation: ['Cheering', 'Waving', 'Sit_Chair_Down', 'Sit_Chair_Idle', 'Sit_Floor_Down', 'Sit_Floor_Idle', 'Lie_Idle', 'Push_Ups'],
   Tools: ['Hammering', 'Working_A', 'Digging', 'Chopping', 'Pickaxing', 'Holding_A', 'Sawing'],
@@ -101,6 +134,7 @@ function packKit() {
   const out = { asset: { version: '2.0', generator: 'Streak pack-3d' }, scene: 0, scenes: [{ nodes: [] }], nodes: [], meshes: [], accessors: [], bufferViews: [], materials: [], textures: [], images: [], samplers: [] };
   const bin = sink();
   const materialByName = new Map();
+  const placed = new Map();   // key -> { mesh0, json }
   let imageDone = false;
   for (const [key, rel] of Object.entries(KIT)) {
     const { json, bin: src } = readGltf(path.join(HEX, rel));
@@ -151,9 +185,51 @@ function packKit() {
     }
     out.nodes.push({ name: key, children: json.scenes[json.scene ?? 0].nodes.map((i) => i + node0) });
     out.scenes[0].nodes.push(out.nodes.length - 1);
+    placed.set(key, { mesh0, json });
+  }
+  // colour variants: the blue model's meshes, with the variant's own UVs
+  let variants = 0;
+  for (const [base, colours] of Object.entries(VARIANTS)) {
+    const b = placed.get(base);
+    if (!b) throw new Error(`no ${base} to vary`);
+    for (const colour of colours) {
+      const { json, bin: src } = readGltf(path.join(HEX, 'buildings', colour, `${base}_${colour}.gltf`));
+      if (json.meshes.length !== b.json.meshes.length) throw new Error(`${base}_${colour}: different meshes`);
+      const uv = (i) => {
+        const a = json.accessors[i];
+        const v = json.bufferViews[a.bufferView];
+        const start = (v.byteOffset ?? 0) + (a.byteOffset ?? 0);
+        const bytes = src.subarray(start, start + a.count * 2 * 4);
+        out.bufferViews.push({ buffer: 0, byteOffset: bin.push(bytes), byteLength: bytes.length });
+        out.accessors.push({ ...a, bufferView: out.bufferViews.length - 1, byteOffset: 0 });
+        return out.accessors.length - 1;
+      };
+      const mesh0 = out.meshes.length;
+      json.meshes.forEach((m, mi) => {
+        const baseMesh = out.meshes[b.mesh0 + mi];
+        out.meshes.push({
+          name: m.name,
+          primitives: m.primitives.map((p, pi) => {
+            const q = baseMesh.primitives[pi];
+            if (!q || out.accessors[q.attributes.POSITION].count !== json.accessors[p.attributes.POSITION].count) throw new Error(`${base}_${colour}: primitive ${pi} differs`);
+            return { ...q, attributes: { ...q.attributes, TEXCOORD_0: uv(p.attributes.TEXCOORD_0) } };
+          }),
+        });
+      });
+      const node0 = out.nodes.length;
+      for (const n of json.nodes) {
+        const c = { ...n };
+        if (n.mesh !== undefined) c.mesh = n.mesh + mesh0;
+        if (n.children) c.children = n.children.map((i) => i + node0);
+        out.nodes.push(c);
+      }
+      out.nodes.push({ name: `${base}_${colour}`, children: json.scenes[json.scene ?? 0].nodes.map((i) => i + node0) });
+      out.scenes[0].nodes.push(out.nodes.length - 1);
+      variants += 1;
+    }
   }
   const size = writeGlb(path.join(OUT, 'kit.glb'), out, bin.chunks);
-  console.log(`kit.glb: ${Object.keys(KIT).length} models, ${(size / 1024).toFixed(0)} kB`);
+  console.log(`kit.glb: ${Object.keys(KIT).length} models + ${variants} colour variants, ${(size / 1024).toFixed(0)} kB`);
 }
 
 /* --------------------------------------------------------------- anims -- */
@@ -207,6 +283,55 @@ function packAnims() {
   console.log(`anims.glb: ${out.animations.length} clips, ${(size / 1024).toFixed(0)} kB`);
 }
 
+/* ---------------------------------------------------------------- gear -- */
+
+function packGear() {
+  const out = { asset: { version: '2.0', generator: 'Streak pack-3d' }, scene: 0, scenes: [{ nodes: [] }], nodes: [], meshes: [], accessors: [], bufferViews: [], materials: [] };
+  const bin = sink();
+  const matByTexture = new Map();
+  for (const key of GEAR) {
+    const { json, bin: src } = readGltf(path.join(ADV, 'Assets', 'gltf', `${key}.gltf`));
+    const base = bin.push(src);
+    const view0 = out.bufferViews.length;
+    for (const v of json.bufferViews) out.bufferViews.push({ ...v, buffer: 0, byteOffset: (v.byteOffset ?? 0) + base });
+    const acc0 = out.accessors.length;
+    for (const a of json.accessors) out.accessors.push({ ...a, bufferView: a.bufferView + view0 });
+    // no textures: the material is named after the character texture it's painted on
+    const matMap = (json.materials ?? []).map((m) => {
+      const t = m.pbrMetallicRoughness?.baseColorTexture;
+      const tex = t ? json.images[json.textures[t.index].source].uri.replace(/_texture\.png$/, '') : 'plain';
+      if (!matByTexture.has(tex)) {
+        out.materials.push({ name: tex, pbrMetallicRoughness: { baseColorFactor: [1, 1, 1, 1], metallicFactor: 0, roughnessFactor: 1 } });
+        matByTexture.set(tex, out.materials.length - 1);
+      }
+      return matByTexture.get(tex);
+    });
+    const mesh0 = out.meshes.length;
+    for (const m of json.meshes) {
+      out.meshes.push({
+        name: m.name,
+        primitives: m.primitives.map((p) => ({
+          ...p,
+          attributes: Object.fromEntries(Object.entries(p.attributes).map(([k, v]) => [k, v + acc0])),
+          indices: p.indices !== undefined ? p.indices + acc0 : undefined,
+          material: p.material !== undefined ? matMap[p.material] : undefined,
+        })),
+      });
+    }
+    const node0 = out.nodes.length;
+    for (const n of json.nodes) {
+      const c = { ...n };
+      if (n.mesh !== undefined) c.mesh = n.mesh + mesh0;
+      if (n.children) c.children = n.children.map((i) => i + node0);
+      out.nodes.push(c);
+    }
+    out.nodes.push({ name: key, children: json.scenes[json.scene ?? 0].nodes.map((i) => i + node0) });
+    out.scenes[0].nodes.push(out.nodes.length - 1);
+  }
+  const size = writeGlb(path.join(OUT, 'gear.glb'), out, bin.chunks);
+  console.log(`gear.glb: ${GEAR.length} items, ${(size / 1024).toFixed(0)} kB`);
+}
+
 /* ---------------------------------------------------------- characters -- */
 
 function copyCharacters() {
@@ -218,5 +343,6 @@ function copyCharacters() {
 
 fs.mkdirSync(OUT, { recursive: true });
 packKit();
+packGear();
 packAnims();
 copyCharacters();
