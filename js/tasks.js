@@ -6,18 +6,18 @@
  * and the deadline rather than a checkbox.
  */
 
-import { supabase, describeError } from './supabase.js?v=86';
-import { requireSession, signOut, goTo, PICKER_PAGE } from './auth.js?v=86';
-import { requireActiveProfile } from './profiles.js?v=86';
+import { supabase, describeError } from './supabase.js?v=87';
+import { requireSession, signOut, goTo, PICKER_PAGE } from './auth.js?v=87';
+import { requireActiveProfile } from './profiles.js?v=87';
 import {
   el, clear, toast, topbar, emptyState, skeletonList, setBusy, showBanner,
   statRing, formatDate, todayISO, beat,
   applyProfileTheme,
-} from './ui.js?v=86';
-import { PRIORITIES, OBJECTIVE_STATUSES, OBJECTIVE_UNITS, options, labelFor } from './constants.js?v=86';
+} from './ui.js?v=87';
+import { PRIORITIES, OBJECTIVE_STATUSES, OBJECTIVE_UNITS, options, labelFor } from './constants.js?v=87';
 
-import { mountGreeting } from './greetings.js?v=86';
-import { claimTaskReward } from './rewards.js?v=86';
+import { mountGreeting } from './greetings.js?v=87';
+import { claimTaskReward } from './rewards.js?v=87';
 
 const state = {
   profile: null,

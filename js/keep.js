@@ -25,38 +25,38 @@
  * hero's raid special, and a tip in the defence log on where raids came from.
  */
 
-import './keep-debug.js?v=86';   // ?debug=1 only: the memory overlay; first, to see every canvas
-import { supabase, describeError } from './supabase.js?v=86';
-import { requireSession } from './auth.js?v=86';
-import { requireActiveProfile, listProfiles } from './profiles.js?v=86';
-import { el, clear, toast, setBusy, applyProfileTheme, emptyState, initials, skeletonList, fireConfetti } from './ui.js?v=86';
-import { announceWallet, COIN_SVG } from './gold.js?v=86';
-import { deviceTimezone, openChest } from './rewards.js?v=86';
-import { initNotifications, refreshNotifications, notify } from './notifications.js?v=86';
-import { createVillage } from './keep-life.js?v=86';
-import { leagueBadge, leagueOf, nextLeague, spanText, shieldLeft, seasonName, LEAGUES } from './keep-league.js?v=86';
-import { drawShieldDome } from './keep-world.js?v=86';
+import './keep-debug.js?v=87';   // ?debug=1 only: the memory overlay; first, to see every canvas
+import { supabase, describeError } from './supabase.js?v=87';
+import { requireSession } from './auth.js?v=87';
+import { requireActiveProfile, listProfiles } from './profiles.js?v=87';
+import { el, clear, toast, setBusy, applyProfileTheme, emptyState, initials, skeletonList, fireConfetti } from './ui.js?v=87';
+import { announceWallet, COIN_SVG } from './gold.js?v=87';
+import { deviceTimezone, openChest } from './rewards.js?v=87';
+import { initNotifications, refreshNotifications, notify } from './notifications.js?v=87';
+import { createVillage } from './keep-life.js?v=87';
+import { leagueBadge, leagueOf, nextLeague, spanText, shieldLeft, seasonName, LEAGUES } from './keep-league.js?v=87';
+import { drawShieldDome } from './keep-world.js?v=87';
 import {
   GAME_NAME, CHARACTERS, RARITIES, BUILDING_INFO, BUILDERS, MAX_CHARACTER_LEVEL, GRID, GUARDS, BUILD_CATEGORIES, categoryOf, PAINTABLE,
   characterInfo, statsAt, levelNow, isBuilding, secondsLeft, formatDuration, gemsToFinish,
   mineStock, formatNumber,
-} from './keep-data.js?v=86';
-import { readKeepPalette, characterCanvas, paintPortrait, TILE, TILT } from './keep-art.js?v=86';
-import { buildingIcon } from './keep-art-buildings.js?v=86';
-import { createBaseScene } from './keep-scene.js?v=86';
+} from './keep-data.js?v=87';
+import { readKeepPalette, characterCanvas, paintPortrait, TILE, TILT } from './keep-art.js?v=87';
+import { buildingIcon } from './keep-art-buildings.js?v=87';
+import { createBaseScene } from './keep-scene.js?v=87';
 import {
   BALANCE, buildingAt, troopAt, rulesMatch, rulesBehind, DEFENSES, TRAPS, wallMaterial, clearCost, landRulesMatch,
   upgradeCost, smithDiscount,
   campaignRulesMatch, rivalryRulesMatch, trophyPreview, achievementInfo,
-} from './keep-balance.js?v=86';
-import { openRaid, shortName } from './keep-battle.js?v=86';
-import { openCampaign, mapThumbnail } from './keep-campaign.js?v=86';
-import { openWorldMap } from './keep-worldmap.js?v=86';
-import { WORLDS, levelSpec, dailySpec, endlessSpec, weeklySpec, fromIndex, indexOf } from './keep-levels.js?v=86';
-import { heroStats, heroLevelFor } from './keep-td.js?v=86';
-import { keepSound } from './keep-sound.js?v=86';
-import { releaseCanvases, graphics, setGraphics } from './keep-paint.js?v=86';
-import { rangeOf, heroReach } from './keep-ranges.js?v=86';
+} from './keep-balance.js?v=87';
+import { openRaid, shortName } from './keep-battle.js?v=87';
+import { openCampaign, mapThumbnail } from './keep-campaign.js?v=87';
+import { openWorldMap } from './keep-worldmap.js?v=87';
+import { WORLDS, levelSpec, dailySpec, endlessSpec, weeklySpec, fromIndex, indexOf } from './keep-levels.js?v=87';
+import { heroStats, heroLevelFor } from './keep-td.js?v=87';
+import { keepSound } from './keep-sound.js?v=87';
+import { releaseCanvases, graphics, setGraphics } from './keep-paint.js?v=87';
+import { rangeOf, heroReach } from './keep-ranges.js?v=87';
 
 const NOT_SET_UP = new Set(['PGRST202', '42883', '42P01', 'PGRST205']);
 
@@ -189,6 +189,25 @@ async function loadCatalogue() {
  * when the keep was re-read (the app coming back to the foreground) while
  * its build was being saved: that was the Build bar's "Watchtower 3/2".
  */
+/**
+ * Buildings whose footprints overlap: none should (the server refuses them,
+ * and sql/2026-12-kindlekeep-overlaps.sql moved any old ones). A console
+ * warning names them if one ever turns up, rather than drawing one inside
+ * another in silence.
+ */
+function warnOverlaps(buildings) {
+  const size = (b) => state.types.get(b.type) ?? { width: 1, height: 1 };
+  for (let i = 0; i < buildings.length; i += 1) {
+    const a = buildings[i]; const sa = size(a);
+    for (let j = i + 1; j < buildings.length; j += 1) {
+      const b = buildings[j]; const sb = size(b);
+      if (a.x < b.x + sb.width && b.x < a.x + sa.width && a.y < b.y + sb.height && b.y < a.y + sa.height) {
+        console.warn(`Kindlekeep: the ${a.type} at ${a.x}, ${a.y} overlaps the ${b.type} at ${b.x}, ${b.y}. Run sql/2026-12-kindlekeep-overlaps.sql.`);
+      }
+    }
+  }
+}
+
 function mergeBuildings(rows) {
   for (const row of rows) {
     if (!row) continue;
@@ -3683,7 +3702,7 @@ function renderSetupNeeded(error) {
 
 export async function initKeepPage() {
   // The 3D keep's files start downloading now, while the session and the keep load
-  if (new URLSearchParams(window.location.search).get('2d') !== '1') import('./keep-3d.js?v=86').then((m) => m.prefetch3d()).catch(() => {});
+  if (new URLSearchParams(window.location.search).get('2d') !== '1') import('./keep-3d.js?v=87').then((m) => m.prefetch3d()).catch(() => {});
   await requireSession();
   const profile = await requireActiveProfile();
   state.profile = profile;
@@ -3719,6 +3738,7 @@ export async function initKeepPage() {
     state.wallet = await call('game_open', { p_profile: profile.id, p_timezone: deviceTimezone() }, `Couldn’t open ${GAME_NAME}.`);
     const [keep, profiles] = await Promise.all([loadKeep(profile.id), listProfiles(), loadCatalogue(), loadGuardTypes(), loadLandRules()]);
     state.buildings = keep.buildings;
+    warnOverlaps(state.buildings);
     state.obstacles = keep.obstacles;
     state.characters = keep.characters;
     state.guards = keep.guards;

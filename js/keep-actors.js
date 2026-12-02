@@ -19,8 +19,8 @@
  * in diagonal pairs), sitting, and a curl-up.
  */
 
-import { loadModel, toX, toZ, ELEVATION } from './keep-3d.js?v=86';
-import { TILE } from './keep-art.js?v=86';
+import { loadModel, toX, toZ, ELEVATION } from './keep-3d.js?v=87';
+import { TILE } from './keep-art.js?v=87';
 
 /** Which character each kind of person is. */
 export const BODY = {

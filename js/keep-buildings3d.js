@@ -14,9 +14,9 @@
  * palette, shared.
  */
 
-import { HIDDEN_FROM_SCOUTS, levelNow, isBuilding, buildProgress } from './keep-data.js?v=86';
-import { rangeOf } from './keep-ranges.js?v=86';
-import { instanced } from './keep-world3d.js?v=86';
+import { HIDDEN_FROM_SCOUTS, levelNow, isBuilding, buildProgress } from './keep-data.js?v=87';
+import { rangeOf } from './keep-ranges.js?v=87';
+import { instanced } from './keep-world3d.js?v=87';
 
 const rgb = (THREE, c) => new THREE.Color().setRGB(c[0] / 255, c[1] / 255, c[2] / 255, THREE.SRGBColorSpace);
 
@@ -236,7 +236,7 @@ function lookout(THREE, ctx) {
   const wood = mat(THREE, ctx, P.wood);
   const dark = mat(THREE, ctx, P.woodDark);
   const stage = ctx.stage;
-  const H = 2.2 + stage * 0.3;           // the platform's height grows with the stage
+  const H = 1.55 + stage * 0.2;          // the platform's height grows with the stage (kept low: it stands in front of what's behind it)
   const W = Math.min(ctx.w, ctx.h) * 0.62;
   const legGeo = ctx.geo('lookoutLeg', () => new THREE.CylinderGeometry(0.07, 0.09, 1, 6));
   for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
@@ -740,6 +740,24 @@ export function createBuildings(THREE, kit, root, valley, P) {
       m.scale.set(k, k * Math.max(1, top / (s.y * k) * 0.7), k);
       m.position.set(-s.cx * k, 0, -s.cz * k);
       obj.add(m);
+    }
+    // Nothing reaches past its own footprint: a model wider than its tiles
+    // (a banner, a prop at the edge, a kit model's eaves) is scaled down as a
+    // whole until it fits, so buildings that don't overlap on the grid never
+    // overlap in 3D either.
+    obj.updateMatrixWorld(true);
+    const bb = new THREE.Box3().setFromObject(obj);
+    const over = Math.max(bb.max.x / (w / 2), -bb.min.x / (w / 2), bb.max.z / (h / 2), -bb.min.z / (h / 2));
+    if (over > 1.02) {
+      const k = 1.0 / over;
+      const inner = new THREE.Group();
+      for (const c of [...obj.children]) inner.add(c);
+      inner.scale.setScalar(k);
+      obj.add(inner);
+      top *= k;
+      if (perch !== null) perch *= k;
+      if (live.muzzle) live.muzzle *= k;
+      if (live.smoke) live.smoke = live.smoke.map((v) => v * k);
     }
     return { obj, spin, top, perch, live };
   }
