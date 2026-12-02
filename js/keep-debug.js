@@ -12,7 +12,7 @@
  * so counting them never keeps one alive.
  */
 
-import { spriteStats } from './keep-paint.js?v=76';
+import { spriteStats } from './keep-paint.js?v=77';
 
 const ON = typeof location !== 'undefined' && new URLSearchParams(location.search).get('debug') === '1';
 

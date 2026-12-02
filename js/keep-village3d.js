@@ -10,7 +10,7 @@
  * its name, so it's the same person every visit.
  */
 
-import { loadCast, villagerLook, BODY, createAnimal, animalMaterials, groundOf } from './keep-actors.js?v=76';
+import { loadCast, villagerLook, BODY, createAnimal, animalMaterials, groundOf } from './keep-actors.js?v=77';
 
 /** The clip for what a person is doing (keep-life's anim and doing). */
 function clipFor(v) {
@@ -54,6 +54,44 @@ export async function createVillage3d(stage, P) {
   const ringGeo = new THREE.RingGeometry(0.22, 0.27, 32).rotateX(-Math.PI / 2);
   const ringMat = new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(P.btnGold[0] / 255, P.btnGold[1] / 255, P.btnGold[2] / 255, THREE.SRGBColorSpace), transparent: true, opacity: 0.9, depthWrite: false });
   let lastT = null;
+
+  // a torch for whoever carries one (guards on watch at night, villagers in a raid):
+  // a stick, a flame and a warm glow, in the model's own units (a person is 2.35 tall)
+  const glowTex = (() => {
+    const cv = document.createElement('canvas');
+    cv.width = 64; cv.height = 64;
+    const c = cv.getContext('2d');
+    const g = c.createRadialGradient(32, 32, 0, 32, 32, 32);
+    g.addColorStop(0, 'rgba(255,255,255,1)');
+    g.addColorStop(0.3, 'rgba(255,255,255,0.5)');
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    c.fillStyle = g;
+    c.fillRect(0, 0, 64, 64);
+    const tex = new THREE.CanvasTexture(cv);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  })();
+  const torchGeo = { stick: new THREE.CylinderGeometry(0.05, 0.06, 0.95, 6), flame: new THREE.ConeGeometry(0.13, 0.32, 7) };
+  const torchMats = {
+    stick: new THREE.MeshStandardMaterial({ color: 0x6b4426, roughness: 0.9 }),
+    flame: new THREE.MeshBasicMaterial({ color: 0xffb340 }),
+    glow: new THREE.SpriteMaterial({ map: glowTex, color: 0xffa040, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, opacity: 0.85 }),
+  };
+  function makeTorch() {
+    const g = new THREE.Group();
+    const stick = new THREE.Mesh(torchGeo.stick, torchMats.stick);
+    stick.position.y = 0.25;
+    const flame = new THREE.Mesh(torchGeo.flame, torchMats.flame);
+    flame.position.y = 0.86;
+    const glow = new THREE.Sprite(torchMats.glow);
+    glow.position.y = 0.9;
+    glow.scale.set(2.4, 2.4, 1);
+    glow.renderOrder = 7;
+    g.add(stick, flame, glow);
+    g.userData.flame = flame;
+    g.userData.glow = glow;
+    return g;
+  }
 
   const inView = (view, x, z) => x > view.x0 - 2 && x < view.x1 + 2 && z > view.z0 - 2 && z < view.z1 + 3;
 
@@ -108,6 +146,15 @@ export async function createVillage3d(stage, P) {
         if (!shown) continue;
         const clip = clipFor(v);
         e.actor.play(clip, 0.3);
+        // a torch in the right hand while it carries one, flickering
+        const torch = v.item === 'torch';
+        if (torch && !e.torch) { e.torch = makeTorch(); e.actor.hold(e.torch, 'r'); }
+        else if (!torch && e.torch) { e.actor.hold(null, 'r'); e.torch = null; }
+        if (e.torch) {
+          const k = 0.85 + Math.sin(f.t * 13 + v.i) * 0.08 + Math.sin(f.t * 21 + v.i * 2) * 0.05;
+          e.torch.userData.flame.scale.set(1, k * 1.1, 1);
+          e.torch.userData.glow.scale.setScalar(2.2 + (k - 0.85) * 4);
+        }
         // facing: the way it's going; at work, toward what it works at (keep-life's facing)
         let yaw = null;
         if (step > 0.0015) yaw = Math.atan2(dx, dz);
@@ -178,6 +225,9 @@ export async function createVillage3d(stage, P) {
       cast.dispose();
       ringGeo.dispose();
       ringMat.dispose();
+      for (const g of Object.values(torchGeo)) g.dispose();
+      for (const m of Object.values(torchMats)) m.dispose();
+      glowTex.dispose();
       for (const m of Object.values(mats)) m.dispose();
     },
   };

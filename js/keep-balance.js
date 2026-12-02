@@ -634,7 +634,10 @@ export const BALANCE = {
       dig: 3, unload: 2,                 // miners: at the mine, at the vault
       hammer: [4, 9], idle: [2, 6], farm: [5, 10], salute: 1.6, forge: [5, 12], bake: [6, 12],
     },
-    night: { from: 21, to: 6 },          // Morocco time: villagers home, guards with torches
+    // Morocco time: villagers home, guards with torches. strength: how dark the
+    // 3D night gets, 0 (as bright as noon) to 1; 0.4 keeps the village at about
+    // 75% of its daytime brightness, a bright moonlit night (keep-3d.js setTime).
+    night: { from: 21, to: 6, strength: 0.4 },
     evening: { from: 18.5, share: 0.6 },
     /**
      * The day, in Morocco hours: out of the houses and a stretch at sunrise,

@@ -19,8 +19,8 @@
  * in diagonal pairs), sitting, and a curl-up.
  */
 
-import { loadModel, toX, toZ, ELEVATION } from './keep-3d.js?v=76';
-import { TILE } from './keep-art.js?v=76';
+import { loadModel, toX, toZ, ELEVATION } from './keep-3d.js?v=77';
+import { TILE } from './keep-art.js?v=77';
 
 /** Which character each kind of person is. */
 export const BODY = {
@@ -168,6 +168,9 @@ function createPerson(THREE, root, clips, natural, look) {
   let currentName = '';
   let yaw = 0;
   let wantYaw = 0;
+  // the rig's hand slots (the loader drops the dot: handslot.r is handslotr): what it holds hangs there
+  const hands = {};
+  root.traverse((o) => { if (o.name === 'handslotr') hands.r = o; else if (o.name === 'handslotl') hands.l = o; });
   const action = (name) => {
     if (!actions.has(name)) {
       const clip = clips.get(name) ?? clips.get('Idle_A');
@@ -214,6 +217,17 @@ function createPerson(THREE, root, clips, natural, look) {
     /** Sets where it stands: tiles, and how high (tiles). */
     place(x, z, y = 0) { holder.position.set(x, y, z); },
     face(y) { yaw = y; wantYaw = y; holder.rotation.y = y; },
+    /**
+     * Puts something in a hand ('r' or 'l'), or takes it away (null). It's
+     * in the model's own units (a character is 2.35 tall) and follows the
+     * hand through every clip.
+     */
+    hold(obj, side = 'r') {
+      const slot = hands[side];
+      if (!slot) return;
+      for (const c of [...slot.children]) slot.remove(c);
+      if (obj) slot.add(obj);
+    },
     dispose() { mixer.stopAllAction(); mixer.uncacheRoot(root); },
   };
 }

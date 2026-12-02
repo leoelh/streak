@@ -14,9 +14,9 @@
  * palette, shared.
  */
 
-import { HIDDEN_FROM_SCOUTS, levelNow, isBuilding, buildProgress } from './keep-data.js?v=76';
-import { rangeOf } from './keep-ranges.js?v=76';
-import { instanced } from './keep-world3d.js?v=76';
+import { HIDDEN_FROM_SCOUTS, levelNow, isBuilding, buildProgress } from './keep-data.js?v=77';
+import { rangeOf } from './keep-ranges.js?v=77';
+import { instanced } from './keep-world3d.js?v=77';
 
 const rgb = (THREE, c) => new THREE.Color().setRGB(c[0] / 255, c[1] / 255, c[2] / 255, THREE.SRGBColorSpace);
 
@@ -181,7 +181,7 @@ export function createBuildings(THREE, kit, root, valley, P) {
   const group = new THREE.Group();
   group.name = 'buildings';
   root.add(group);
-  const ctx = { P, mats: new Map(), lampMat: new THREE.MeshStandardMaterial({ color: rgb(THREE, P.glow), emissive: rgb(THREE, P.glow), emissiveIntensity: 0.2 }) };
+  const ctx = { P, mats: new Map(), lampMat: new THREE.MeshStandardMaterial({ color: 0xffd28a, emissive: 0xffa040, emissiveIntensity: 0.2 }) };
   const boxes = new Map();
   const size = (key) => { if (!boxes.has(key)) { const b = kit.box(key); boxes.set(key, { x: b.max.x - b.min.x, y: b.max.y - b.min.y, z: b.max.z - b.min.z, cx: (b.max.x + b.min.x) / 2, cz: (b.max.z + b.min.z) / 2 }); } return boxes.get(key); };
   const objects = new Map();   // id -> { sig, obj, spin: [], orb }
@@ -375,7 +375,7 @@ export function createBuildings(THREE, kit, root, valley, P) {
     tex.colorSpace = THREE.SRGBColorSpace;
     return tex;
   })();
-  const glowMat = new THREE.SpriteMaterial({ map: glowTex, color: rgb(THREE, P.glow), blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, opacity: 0 });
+  const glowMat = new THREE.SpriteMaterial({ map: glowTex, color: 0xffa84a, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, opacity: 0 });
   const glows = [];
   const glowAt = (i, x, y, z, s) => {
     let sp = glows[i];
@@ -433,12 +433,13 @@ export function createBuildings(THREE, kit, root, valley, P) {
     // lit windows: only once the light's going
     let gi = 0;
     if (f.night > 0.05) {
-      glowMat.opacity = Math.min(1, f.night) * 0.9;
+      // warm lamplight at doors and windows: it's what makes a bright night read as night
+      glowMat.opacity = Math.min(1, f.night * 1.4) * 0.95;
       for (const b of data.buildings) {
         if (!LIT.has(b.type) || !objects.has(b.id)) continue;
         const d = def(f, b.type);
         const lamp = b.type === 'lantern';
-        glowAt(gi, b.x + d.width / 2, lamp ? 1.2 : 0.55, b.y + d.height - (lamp ? 0.5 : 0.15), lamp ? 1.6 : 1.2 + d.width * 0.35);
+        glowAt(gi, b.x + d.width / 2, lamp ? 1.2 : 0.6, b.y + d.height - (lamp ? 0.5 : 0.1), lamp ? 2.2 : 1.6 + d.width * 0.5);
         gi += 1;
       }
     }

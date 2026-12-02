@@ -23,7 +23,8 @@
  * geometry, material, texture and the GL context when the page goes.
  */
 
-import { TILE, TILT } from './keep-art.js?v=76';
+import { TILE, TILT } from './keep-art.js?v=77';
+import { BALANCE } from './keep-balance.js?v=77';
 
 export const THREE_VERSION = '0.170.0';
 const CDN = `https://cdn.jsdelivr.net/npm/three@${THREE_VERSION}`;
@@ -92,22 +93,39 @@ export const ELEVATION = Math.asin(TILT);   // the camera's look down from the h
 function lerpColor(THREE, out, a, b, t) { return out.copy(a).lerp(b, t); }
 
 /**
- * The sky by the hour (Morocco time, 0–24): sun height and colour, the
- * light's strength, the sky and fog colours.
+ * The light by the hour (Morocco time, 0–24). The day keys give the sun's
+ * colour and strength, the sky (hemisphere top), the ground's bounce, the
+ * hemisphere's strength and the fog/background: warm orange and pink at
+ * dawn and dusk. Night is blended over them by how far into the night the
+ * hour is (`nightness`), and it's a bright moonlit night, never a dark one:
+ * a cool blue sky light carries most of it, the moon is a soft key light
+ * (so its shadows are light), and lamps, windows and torches glow warm.
+ * How deep the night goes is one number, BALANCE.village.night.strength.
  */
 const KEYS = [
-  // hour, sun colour, sun strength, sky (hemisphere top), ground bounce, fog/background
-  [0, 0xa9bbf0, 1.25, 0x7c90c8, 0x3f4860, 0x3a4a78],
-  [5, 0xb0bff0, 1.3, 0x8296cc, 0x434c62, 0x40507e],
-  [6.3, 0xffa36b, 1.2, 0xf2b08f, 0x4a3b2c, 0xe8b39a],
-  [8, 0xffe1b0, 2.4, 0xbfd8f2, 0x5a5136, 0xcfe0ee],
-  [12, 0xfff1d8, 2.8, 0xc6e0fb, 0x5f5a3c, 0xd6e6f3],
-  [17, 0xffdca8, 2.5, 0xc0d6ee, 0x5a5036, 0xd2dfea],
-  [19, 0xff9a5c, 1.6, 0xf0a880, 0x4b3828, 0xe9ad8d],
-  [20.3, 0xb6a8e6, 1.35, 0x8a88c4, 0x464660, 0x4a4c7c],
-  [21.5, 0xa9bbf0, 1.25, 0x7c90c8, 0x3f4860, 0x3a4a78],
-  [24, 0xa9bbf0, 1.25, 0x7c90c8, 0x3f4860, 0x3a4a78],
+  // hour, sun colour, sun strength, sky, ground bounce, sky strength, fog/background
+  [4.5, 0xc0c8f0, 1.4, 0x9eb0e6, 0x58628a, 1.4, 0x6e7fb4],
+  [5.6, 0xff9fb0, 1.5, 0xf2b4c8, 0x5f4a58, 1.35, 0xf0b9c8],    // dawn: pink
+  [6.6, 0xffa765, 1.9, 0xf8c49a, 0x5e4a36, 1.25, 0xf2c3a2],    // sunrise: orange
+  [8, 0xffe1b0, 2.5, 0xbfd8f2, 0x5a5136, 1.15, 0xcfe0ee],
+  [12, 0xfff1d8, 2.8, 0xc6e0fb, 0x5f5a3c, 1.15, 0xd6e6f3],
+  [17, 0xffdca8, 2.6, 0xc0d6ee, 0x5a5036, 1.15, 0xd2dfea],
+  [18.6, 0xff9a52, 2.2, 0xf7b48a, 0x5c4630, 1.2, 0xf2b392],    // golden hour: orange
+  [19.6, 0xff8a8a, 1.8, 0xeea2b8, 0x5c4656, 1.3, 0xe9a8bc],    // dusk: pink
+  [20.6, 0xc6b0f0, 1.5, 0xa9a6e0, 0x56587e, 1.4, 0x8a8cc4],
+  [21.5, 0xc0c8f0, 1.4, 0x9eb0e6, 0x58628a, 1.4, 0x6e7fb4],
 ];
+// the moonlit night the day keys blend into
+const NIGHT = { moon: 0xb4c6ff, sky: 0x9ab2ff, ground: 0x56659c, fog: 0x4f62a0 };
+const DAY_SUN = 2.8;
+const DAY_SKY = 1.15;
+
+/** 0 by day, 1 deep in the night, easing in through dusk and out through dawn. */
+function nightness(hour) {
+  const ease = (x) => { const k = Math.min(1, Math.max(0, x)); return k * k * (3 - 2 * k); };
+  if (hour >= 12) return ease((hour - 19.8) / 1.7);
+  return 1 - ease((hour - 4.6) / 1.6);
+}
 
 /* =============================================================== stage == */
 
@@ -194,26 +212,37 @@ export function createStage(canvas, lib, { quality = 'high' } = {}) {
 
   /** The time of day (hour 0–24) and how overcast it is (0–1). */
   function setTime(hour, overcast = 0) {
+    const h = ((hour % 24) + 24) % 24;
+    // the day keys run 4.5–21.5; outside that it's their ends (night blends over them anyway)
+    const kh = Math.min(KEYS[KEYS.length - 1][0], Math.max(KEYS[0][0], h));
     let i = 0;
-    while (i < KEYS.length - 2 && hour >= KEYS[i + 1][0]) i += 1;
+    while (i < KEYS.length - 2 && kh >= KEYS[i + 1][0]) i += 1;
     const a = KEYS[i];
     const b = KEYS[i + 1];
-    const t = Math.min(1, Math.max(0, (hour - a[0]) / (b[0] - a[0])));
-    lerpColor(THREE, sun.color, tmpA.set(a[1]), tmpB.set(b[1]), t);
-    sun.intensity = (a[2] + (b[2] - a[2]) * t) * (1 - overcast * 0.45);
-    lerpColor(THREE, hemi.color, tmpA.set(a[3]), tmpB.set(b[3]), t);
-    lerpColor(THREE, hemi.groundColor, tmpA.set(a[4]), tmpB.set(b[4]), t);
-    hemi.intensity = 1.15 - overcast * 0.2;
-    lerpColor(THREE, scene.background, tmpA.set(a[5]), tmpB.set(b[5]), t);
+    const t = Math.min(1, Math.max(0, (kh - a[0]) / (b[0] - a[0])));
+    const n = nightness(h);
+    const strength = Math.min(1, Math.max(0, BALANCE.village.night.strength ?? 0.3));
+    // the night's light: the moon a soft key, the blue sky light carrying the rest
+    const moonI = DAY_SUN * (1 - strength) * 0.45;
+    const skyI = DAY_SKY * (1 + (1 - strength) * 0.55);
+    lerpColor(THREE, sun.color, tmpA.set(a[1]), tmpB.set(b[1]), t).lerp(tmpA.set(NIGHT.moon), n);
+    sun.intensity = ((a[2] + (b[2] - a[2]) * t) * (1 - n) + moonI * n) * (1 - overcast * 0.45);
+    lerpColor(THREE, hemi.color, tmpA.set(a[3]), tmpB.set(b[3]), t).lerp(tmpA.set(NIGHT.sky), n);
+    lerpColor(THREE, hemi.groundColor, tmpA.set(a[4]), tmpB.set(b[4]), t).lerp(tmpA.set(NIGHT.ground), n);
+    hemi.intensity = ((a[5] + (b[5] - a[5]) * t) * (1 - n) + skyI * n) - overcast * 0.2;
+    lerpColor(THREE, scene.background, tmpA.set(a[6]), tmpB.set(b[6]), t).lerp(tmpA.set(NIGHT.fog), n);
     if (overcast) scene.background.lerp(tmpA.set(0x8a929c), overcast * 0.5);
     scene.fog.color.copy(scene.background);
-    // the sun swings from east to west through the day, the moon is cooler and higher
-    const day = hour >= 6 && hour <= 20;
-    const k = day ? (hour - 6) / 14 : 0.5;
+    // light shadows by moonlight: the moon is softer than the sun
+    sun.shadow.intensity = 1 - n * 0.45;
+    // the sun swings from east to west through the day; the moon stands higher, and still
+    const day = h >= 5 && h <= 21;
+    const k = day ? (h - 5) / 16 : 0.5;
     const az = -0.9 + k * 1.2;
-    sunOff.set(-22 * Math.cos(az) - 6, day ? 18 + Math.sin(k * Math.PI) * 22 : 40, -16 + 10 * Math.sin(az));
+    const sunPos = [-22 * Math.cos(az) - 6, 14 + Math.sin(k * Math.PI) * 26, -16 + 10 * Math.sin(az)];
+    sunOff.set(sunPos[0] * (1 - n) + -14 * n, sunPos[1] * (1 - n) + 40 * n, sunPos[2] * (1 - n) + -20 * n);
     sun.position.set(view.cx + sunOff.x, sunOff.y, view.cz + sunOff.z);
-    night = day ? Math.max(0, Math.min(1, hour < 7 ? (7 - hour) : hour > 19 ? (hour - 19) : 0)) : 1;
+    night = n;
   }
 
   /* --- weather: rain streaks or snowflakes round the view --- */
