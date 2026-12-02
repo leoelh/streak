@@ -9,7 +9,7 @@
  * Imports no ui.js (ui.js builds the bar and imports this), like turns.js.
  */
 
-import { supabase } from './supabase.js?v=82';
+import { supabase } from './supabase.js?v=83';
 
 const MISSING = new Set(['42P01', 'PGRST205']);
 const EVENT = 'kindlekeep:wallet';
