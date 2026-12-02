@@ -19,8 +19,8 @@
  * in diagonal pairs), sitting, and a curl-up.
  */
 
-import { loadModel, toX, toZ, ELEVATION } from './keep-3d.js?v=99';
-import { TILE } from './keep-art.js?v=99';
+import { loadModel, toX, toZ, ELEVATION } from './keep-3d.js?v=100';
+import { TILE } from './keep-art.js?v=100';
 
 /**
  * How tall people stand, in tiles, next to buildings: a cottage is about 1.9
@@ -41,6 +41,62 @@ export const BODY = {
   giant: 'Barbarian', golem: 'Barbarian', stonegolem: 'Barbarian', wallbreaker: 'Barbarian',
 };
 const BODIES = ['Knight', 'Barbarian', 'Mage', 'Ranger', 'Rogue', 'Rogue_Hooded'];
+/** The Skeletons pack's bodies: loaded only when someone needs one (cast.need), so the keep doesn't carry them. */
+const SKELETON_BODIES = ['Skeleton_Warrior', 'Skeleton_Mage', 'Skeleton_Rogue', 'Skeleton_Minion'];
+
+/**
+ * Every hero's own look, built from the KayKit Adventurers and Skeletons:
+ * a body, the parts it leaves off (hide), what it holds in each hand, a tint
+ * over the body's texture, a size (× SIZES.hero), and the clips it fights
+ * with (attack: a melee swing or a shot; shot: the loosing clip of a ranged
+ * attack; idle: how it stands in a portrait). Two heroes never share all of
+ * body, gear, headwear and tint. Spawned troops (mosslings, stonelings,
+ * skeletons) are here too.
+ */
+export const HERO_LOOKS = {
+  knight: { body: 'Knight', gear: [['sword_1handed', 'r'], ['shield_round_color', 'l']], tint: 0xffd2bc, scale: 1, attack: 'Melee_1H_Attack_Chop', idle: 'Melee_Blocking' },
+  archer: { body: 'Ranger', hide: /Cape/, gear: [['bow_withString', 'l']], tint: 0xd2eec0, scale: 0.95, attack: 'Ranged_Bow_Aiming_Idle', shot: 'Ranged_Bow_Release', idle: 'Ranged_Bow_Idle' },
+  scout: { body: 'Rogue', hide: /Cape/, gear: [['dagger', 'r']], tint: 0xc4dcff, scale: 0.82, attack: 'Melee_1H_Attack_Stab', idle: 'Idle_B' },
+  rogue: { body: 'Rogue', gear: [['dagger', 'r'], ['dagger', 'l']], tint: 0xe2caff, scale: 0.95, attack: 'Melee_Dualwield_Attack_Slice', idle: 'Idle_A' },
+  bomber: { body: 'Barbarian', hide: /BearHat/, gear: [['smokebomb', 'r']], tint: 0xffd29a, scale: 0.85, attack: 'Idle_A', shot: 'Throw', idle: 'Idle_B' },
+  healer: { body: 'Mage', hide: /Hat/, gear: [['wand', 'r'], ['spellbook_open', 'l']], tint: 0xfff0b4, scale: 0.95, attack: 'Ranged_Magic_Spellcasting', idle: 'Idle_A' },
+  giant: { body: 'Barbarian', gear: [['axe_2handed', 'r']], tint: 0xe0c4a0, scale: 1.55, attack: 'Melee_2H_Attack_Chop', idle: 'Melee_2H_Idle' },
+  wizard: { body: 'Mage', gear: [['staff', 'r']], tint: 0xb2caff, scale: 1, attack: 'Ranged_Magic_Spellcasting', shot: 'Ranged_Magic_Shoot', idle: 'Idle_A' },
+  ram: { body: 'Barbarian', gear: [['axe_1handed', 'r'], ['shield_spikes_color', 'l']], tint: 0xd4b088, scale: 1.2, attack: 'Melee_1H_Attack_Chop', idle: 'Melee_Blocking' },
+  golem: { body: 'Skeleton_Warrior', hide: /Helmet|Cloak/, gear: [], tint: 0x9fd08a, scale: 1.75, attack: 'Melee_Unarmed_Attack_Punch_A', idle: 'Melee_Unarmed_Idle' },
+  wallbreaker: { body: 'Skeleton_Minion', gear: [['smokebomb', 'r'], ['smokebomb', 'l']], tint: 0xffe0c4, scale: 0.8, attack: 'Melee_Unarmed_Attack_Punch_A', idle: 'Idle_B' },
+  shieldmaiden: { body: 'Knight', hide: /Helmet/, gear: [['sword_1handed', 'r'], ['shield_square_color', 'l']], tint: 0xd2dcee, scale: 1.05, attack: 'Melee_Block_Attack', idle: 'Melee_Blocking' },
+  monk: { body: 'Rogue_Hooded', hide: /Mask/, gear: [['staff', 'r']], tint: 0xead0aa, scale: 0.98, attack: 'Ranged_Magic_Spellcasting', idle: 'Idle_A' },
+  firemage: { body: 'Mage', hide: /Cape/, gear: [['wand', 'r'], ['spellbook_closed', 'l']], tint: 0xffaa92, scale: 0.98, attack: 'Ranged_Magic_Spellcasting', shot: 'Ranged_Magic_Shoot', idle: 'Idle_B' },
+  tamer: { body: 'Ranger', hide: /Quiver/, gear: [['axe_1handed', 'r']], tint: 0xe6d0aa, scale: 1, attack: 'Melee_1H_Attack_Slice_Diagonal', idle: 'Idle_A' },
+  skyrider: { body: 'Rogue_Hooded', gear: [['crossbow_1handed', 'r']], tint: 0xb0ecdf, scale: 0.95, attack: 'Ranged_1H_Aiming', shot: 'Ranged_1H_Shoot', idle: 'Idle_B' },
+  frostwitch: { body: 'Mage', hide: /Cape/, gear: [['Skeleton_Staff', 'r']], tint: 0xd4f6ff, scale: 1.02, attack: 'Ranged_Magic_Spellcasting', shot: 'Ranged_Magic_Shoot', idle: 'Idle_A' },
+  stonegolem: { body: 'Skeleton_Warrior', gear: [['Skeleton_Axe', 'r'], ['Skeleton_Shield_Large_A', 'l']], tint: 0xbab4aa, scale: 1.9, attack: 'Melee_1H_Attack_Chop', idle: 'Melee_Blocking' },
+  shadow: { body: 'Skeleton_Rogue', gear: [['Skeleton_Blade', 'r'], ['dagger', 'l']], tint: 0x9a90c0, scale: 0.95, attack: 'Melee_Dualwield_Attack_Slice', idle: 'Idle_B' },
+  captain: { body: 'Knight', hide: /Visor/, gear: [['sword_2handed_color', 'r']], tint: 0xffe49a, scale: 1.08, attack: 'Melee_2H_Attack_Chop', idle: 'Melee_2H_Idle' },
+  necromancer: { body: 'Skeleton_Mage', gear: [['Skeleton_Staff', 'r'], ['spellbook_open', 'l']], tint: 0xd0b0ff, scale: 1, attack: 'Ranged_Magic_Spellcasting', shot: 'Ranged_Magic_Shoot', idle: 'Idle_A' },
+  berserker: { body: 'Barbarian', gear: [['axe_1handed', 'r'], ['axe_1handed', 'l']], tint: 0xffb8a4, scale: 1.12, attack: 'Melee_Dualwield_Attack_Slice', idle: 'Idle_B' },
+  paladin: { body: 'Knight', gear: [['sword_1handed', 'r'], ['shield_badge_color', 'l']], tint: 0xfff6dc, scale: 1.12, attack: 'Melee_1H_Attack_Chop', idle: 'Melee_Blocking' },
+  sniper: { body: 'Skeleton_Rogue', hide: /Cape/, gear: [['Skeleton_Crossbow', 'r']], tint: 0xece2c6, scale: 1, attack: 'Ranged_2H_Aiming', shot: 'Ranged_2H_Shoot', idle: 'Ranged_2H_Aiming' },
+  // what heroes leave behind or call up
+  mossling: { body: 'Skeleton_Minion', hide: /Cloak/, gear: [], tint: 0x9fd08a, scale: 0.7, attack: 'Melee_Unarmed_Attack_Punch_A', idle: 'Idle_A' },
+  stoneling: { body: 'Skeleton_Minion', hide: /Cloak/, gear: [], tint: 0xbab4aa, scale: 0.68, attack: 'Melee_Unarmed_Attack_Punch_A', idle: 'Idle_A' },
+  skeleton: { body: 'Skeleton_Minion', gear: [['Skeleton_Blade', 'r']], tint: 0xffffff, scale: 0.85, attack: 'Melee_1H_Attack_Chop', idle: 'Idle_A' },
+  // the keep's guards
+  spearman: { body: 'Knight', hide: /Cape|Visor/, gear: [['sword_1handed', 'r'], ['shield_round_color', 'l']], tint: 0xffffff, scale: 1, attack: 'Melee_1H_Attack_Stab', idle: 'Idle_A' },
+  archerguard: { body: 'Ranger', gear: [['bow_withString', 'l']], tint: 0xffffff, scale: 1, attack: 'Ranged_Bow_Aiming_Idle', shot: 'Ranged_Bow_Release', idle: 'Ranged_Bow_Idle' },
+  knightguard: { body: 'Knight', gear: [['sword_1handed', 'r'], ['shield_square_color', 'l']], tint: 0xffffff, scale: 1.05, attack: 'Melee_1H_Attack_Chop', idle: 'Melee_Blocking' },
+};
+
+/** A hero's look (a spare Knight for anyone without one). */
+export function heroLook(key) {
+  return HERO_LOOKS[key] ?? { body: BODY[key] ?? 'Knight', gear: [], tint: 0xffffff, scale: 1, attack: 'Melee_1H_Attack_Chop', idle: 'Idle_A' };
+}
+
+/** The bodies a set of heroes needs (to load before cast.hero). */
+export function bodiesFor(keys) {
+  return [...new Set(keys.map((k) => heroLook(k).body))];
+}
 // villagers wear plain clothes: the adventurers' armour and hats left off
 const VILLAGER_BODIES = ['Rogue', 'Ranger', 'Barbarian', 'Rogue_Hooded', 'Mage', 'Rogue'];
 const VILLAGER_HIDE = /Helmet|Visor|Hat|Cape|Quiver|Mask|BearHat/;
@@ -63,11 +119,17 @@ export async function loadCast(stage) {
   // character whose texture it's painted on (tools/pack-3d.mjs names them)
   const gearByKey = new Map(gearFile.scene.children.map((n) => [n.name, n]));
   const bodyMaterial = new Map();
-  for (const [texture, body] of [['ranger', 'Ranger'], ['rogue', 'Rogue'], ['mage', 'Mage'], ['knight', 'Knight'], ['barbarian', 'Barbarian']]) {
-    let m = null;
-    byBody.get(body)?.scene.traverse((o) => { if (!m && o.isMesh) m = o.material; });
-    if (m) bodyMaterial.set(texture, m);
+  const TEXTURE_BODY = [['ranger', 'Ranger'], ['rogue', 'Rogue'], ['mage', 'Mage'], ['knight', 'Knight'], ['barbarian', 'Barbarian'],
+    ['skeleton', 'Skeleton_Warrior'], ['skeleton', 'Skeleton_Mage'], ['skeleton', 'Skeleton_Rogue'], ['skeleton', 'Skeleton_Minion']];
+  function findMaterials() {
+    for (const [texture, body] of TEXTURE_BODY) {
+      if (bodyMaterial.has(texture) || !byBody.has(body)) continue;
+      let m = null;
+      byBody.get(body).scene.traverse((o) => { if (!m && o.isMesh && o.material?.name !== 'Glow') m = o.material; });
+      if (m) bodyMaterial.set(texture, m);
+    }
   }
+  findMaterials();
   const gearTemplates = new Map();
   function gearTemplate(key) {
     if (gearTemplates.has(key)) return gearTemplates.get(key);
@@ -97,7 +159,9 @@ export async function loadCast(stage) {
     if (templates.has(key)) return templates.get(key);
     const root = SkeletonUtils.clone(byBody.get(body).scene);
     const parts = [];
-    root.traverse((o) => { if (o.isSkinnedMesh) parts.push(o); });
+    const rigid = [];   // a Skeleton's helmet, hat or hood: a plain mesh riding the head bone
+    root.traverse((o) => { if (o.isSkinnedMesh) parts.push(o); else if (o.isMesh) rigid.push(o); });
+    if (hide) for (const o of rigid) if (hide.test(o.name)) o.parent.remove(o);
     const keep = parts.filter((p) => !(hide && hide.test(p.name)));
     // a part drawn smaller: scaled round the middle of its base (a hat stays on the head)
     const shrunk = [];
@@ -113,11 +177,18 @@ export async function loadCast(stage) {
       shrunk.push(g);
     }
     let merged = null;
+    // one material (the Adventurers), or one group per material (a skeleton's glowing eyes)
+    const mats = [...new Set(keep.map((p) => p.material))];
+    const ordered = mats.length > 1 ? mats.flatMap((m) => keep.filter((p) => p.material === m)) : keep;
     try {
-      merged = BufferGeometryUtils.mergeGeometries(keep.map((p) => p.geometry), false);
+      merged = BufferGeometryUtils.mergeGeometries(ordered.map((p) => p.geometry), mats.length > 1);
+      if (merged && mats.length > 1) {
+        // mergeGeometries makes a group per part: give each the index of its part's material
+        merged.groups.forEach((g, i) => { g.materialIndex = mats.indexOf(ordered[i].material); });
+      }
     } catch { merged = null; }
     if (merged) {
-      const mesh = new THREE.SkinnedMesh(merged, keep[0].material);
+      const mesh = new THREE.SkinnedMesh(merged, mats.length > 1 ? mats : keep[0].material);
       mesh.name = `${body}_merged`;
       keep[0].parent.add(mesh);
       mesh.bind(keep[0].skeleton, keep[0].bindMatrix);
@@ -190,10 +261,36 @@ export async function loadCast(stage) {
      * height (tiles) }.
      */
     person(look) {
+      if (!byBody.has(look.body)) look = { ...look, body: 'Knight' };   // not loaded (cast.need first): never a blank
       const tpl = template(look.body, look.hide ?? null);
       const root = SkeletonUtils.clone(tpl);
-      if (look.tint && look.tint !== 0xffffff) root.traverse((o) => { if (o.isMesh) o.material = dyed(o.material, look.tint); });
+      // the tint dyes the body's texture; a skeleton's glowing eyes keep their glow
+      const dye = (m) => (m.name === 'Glow' ? m : dyed(m, look.tint));
+      if (look.tint && look.tint !== 0xffffff) root.traverse((o) => { if (o.isMesh) o.material = Array.isArray(o.material) ? o.material.map(dye) : dye(o.material); });
       return createPerson(THREE, root, clips, natural, look);
+    },
+    /** Whether a body is loaded (cast.need loads it). */
+    has(body) { return byBody.has(body); },
+    /** Loads the bodies these looks need (the Skeletons on demand). */
+    async need(bodies) {
+      const missing = bodies.filter((b) => !byBody.has(b) && (BODIES.includes(b) || SKELETON_BODIES.includes(b)));
+      if (!missing.length) return;
+      const got = await Promise.all(missing.map((b) => loadModel(`${b}.glb`)));
+      missing.forEach((b, i) => byBody.set(b, got[i]));
+      findMaterials();
+      // gear made before its texture's body was here wore a stand-in: make it again
+      for (const [key, tpl] of gearTemplates) if (tpl && /^Skeleton_/.test(key)) gearTemplates.delete(key);
+    },
+    /**
+     * A hero as it looks (HERO_LOOKS): its body, tint and size, its gear in
+     * its hands. height: tiles for SIZES.hero (× the look's scale).
+     */
+    hero(key, height = SIZES.hero) {
+      const L = heroLook(key);
+      const actor = this.person({ body: L.body, hide: L.hide ?? null, tint: L.tint, height: height * (L.scale ?? 1) });
+      for (const [g, hand] of L.gear ?? []) actor.hold(this.gear(g), hand);
+      actor.look = L;
+      return actor;
     },
     dispose() {
       for (const t of templates.values()) t.traverse((o) => { if (o.isSkinnedMesh) o.geometry.dispose(); });

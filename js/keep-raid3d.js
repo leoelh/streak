@@ -23,50 +23,29 @@
  * Field tiles (the battle's) to 3D: X = x - margin, Z = y - margin.
  */
 
-import { loadCast, BODY, SIZES, createAnimal, animalMaterials } from './keep-actors.js?v=99';
+import { loadCast, SIZES, createAnimal, animalMaterials, heroLook, bodiesFor } from './keep-actors.js?v=100';
 
-/** Who each troop is, and how big: a hero's look, a scale over SIZES.hero, a tint. */
-const LOOK = {
-  giant: { body: 'Barbarian', scale: 1.55, tint: 0xd9c6a8 },
-  golem: { body: 'Barbarian', scale: 1.75, tint: 0x9fc98f },
-  stonegolem: { body: 'Barbarian', scale: 1.85, tint: 0xb4b0a8 },
-  mossling: { body: 'Barbarian', scale: 0.7, tint: 0x9fc98f },
-  stoneling: { body: 'Barbarian', scale: 0.65, tint: 0xb4b0a8 },
-  ram: { body: 'Barbarian', scale: 1.15, tint: 0xe2c9a6 },
-  wallbreaker: { body: 'Barbarian', scale: 0.85 },
-  bomber: { body: 'Barbarian', scale: 0.95 },
-};
-/** What each body carries into a raid. */
-const GEAR = {
-  Knight: { r: 'sword_1handed', l: 'shield_round_color' },
-  Ranger: { l: 'bow_withString' },
-  Mage: { r: 'staff' },
-  Rogue: { r: 'sword_1handed' },
-  Rogue_Hooded: { l: 'bow_withString' },
-};
 const FLYERS = new Set(['scout', 'skyrider']);
 const MAX = { people: 70, shots: 90, fallen: 24 };
 /** A raid is seen from further out than the keep: everyone on the field is drawn this much bigger. */
 const RAID_SCALE = 1.3;
 
-/** The clip for a person by what it's doing (the battle's unit). */
-function clipFor(u, moving, body, events) {
-  if (moving) return u.charging > 0 || u.rage > 0 || FLYERS.has(u.key) ? 'Running_A' : 'Running_A';
+/** The clip for a person by what it's doing (the battle's unit): its own look's attack, shot and stance. */
+function clipFor(u, moving, look, events) {
+  if (moving) return 'Running_A';
   if (u.attacking) {
     if (u.targets === 'allies') return 'Ranged_Magic_Spellcasting';
-    if (u.projectile) {
-      if (body === 'Mage') return events?.shot ? 'Ranged_Magic_Shoot' : 'Ranged_Magic_Spellcasting';
-      if (body === 'Ranger' || body === 'Rogue_Hooded') return events?.shot ? 'Ranged_Bow_Release' : 'Ranged_Bow_Aiming_Idle';
-      return 'Ranged_2H_Aiming';
-    }
-    return 'Melee_1H_Attack_Chop';
+    if (events?.shot && look.shot) return look.shot;
+    return look.attack ?? 'Melee_1H_Attack_Chop';
   }
-  return body === 'Knight' ? 'Melee_2H_Idle' : 'Idle_A';
+  return look.idle === 'Melee_2H_Idle' || look.idle === 'Melee_Blocking' || look.idle === 'Melee_Unarmed_Idle' ? look.idle : 'Idle_A';
 }
 
-export async function createRaid3d(stage, { margin, P, field, rects = [], noDrop = 2 }) {
+export async function createRaid3d(stage, { margin, P, field, rects = [], noDrop = 2, keys = [] }) {
   const { THREE } = stage;
   const cast = await loadCast(stage);
+  // the bodies this raid's heroes, guards and what they call up are made of (the Skeletons only if needed)
+  await cast.need(bodiesFor([...keys, 'mossling', 'stoneling', 'skeleton', 'spearman', 'archerguard', 'knightguard']));
   const group = new THREE.Group();
   group.name = 'raid';
   stage.scene.add(group);
@@ -86,13 +65,7 @@ export async function createRaid3d(stage, { margin, P, field, rects = [], noDrop
     if (u.key === 'wolf') return { animal: createAnimal(THREE, 'dog', mats), get object() { return this.animal.object; } };
     if (u.key === 'batteringram') return siegeRam();
     if (u.key === 'catapult') return siegeCatapult();
-    const L = LOOK[u.key] ?? { body: BODY[u.key] ?? 'Knight', scale: 1 };
-    const height = (u.team === 'def' && u.ref !== 'hero' ? SIZES.guard : SIZES.hero) * (L.scale ?? 1) * RAID_SCALE;
-    const actor = cast.person({ body: L.body, height, tint: L.tint });
-    const g = GEAR[L.body];
-    if (g?.r) actor.hold(cast.gear(g.r), 'r');
-    if (g?.l) actor.hold(cast.gear(g.l), 'l');
-    actor.body = L.body;
+    const actor = cast.hero(u.key, (u.team === 'def' && u.ref !== 'hero' ? SIZES.guard : SIZES.hero) * RAID_SCALE);
     return actor;
   }
   function release(key, a) {
@@ -468,7 +441,7 @@ export async function createRaid3d(stage, { margin, P, field, rects = [], noDrop
         }
         if (!en.actor.machine) {
           const recent = { shot: now - en.shotAt < 0.35 };
-          const clip = now - en.hitAt < 0.25 && !moving && !u.attacking ? 'Hit_A' : clipFor(u, moving, en.actor.body, recent);
+          const clip = now - en.hitAt < 0.25 && !moving && !u.attacking ? 'Hit_A' : clipFor(u, moving, en.actor.look ?? heroLook(u.key), recent);
           en.actor.play(clip, 0.15);
         }
         en.actor.update(dt, moving ? step / Math.max(dt, 0.001) : 0, yaw);

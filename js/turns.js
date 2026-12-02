@@ -18,7 +18,7 @@
  * lags behind the board you're looking at.
  */
 
-import { supabase, describeError } from './supabase.js?v=99';
+import { supabase, describeError } from './supabase.js?v=100';
 
 /* PostgREST's "no such table": the games migration hasn't been run yet, so
    there is nothing to count and nothing worth a toast on every page. */

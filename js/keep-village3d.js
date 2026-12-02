@@ -20,7 +20,7 @@
  * heroes by the hall.
  */
 
-import { loadCast, villagerLook, BODY, SIZES, createAnimal, animalMaterials, groundOf } from './keep-actors.js?v=99';
+import { loadCast, villagerLook, BODY, SIZES, createAnimal, animalMaterials, groundOf, heroLook } from './keep-actors.js?v=100';
 
 /** The clip for what a person is doing (keep-life's anim and doing). */
 function clipFor(v) {
@@ -62,7 +62,6 @@ const GUARD_GEAR = {
   knightguard: { r: 'sword_1handed', l: 'shield_round_color' },
   archerguard: { l: 'bow_withString' },
 };
-const BODY_GEAR = { Knight: { r: 'sword_1handed', l: 'shield_round_color' }, Ranger: { l: 'bow_withString' }, Mage: { r: 'staff' }, Rogue: { r: 'crossbow_2handed' } };
 
 const seedOf = (name) => { let s = 0; for (const ch of name) s = (s * 31 + ch.charCodeAt(0)) % 100003; return s / 100003; };
 
@@ -307,17 +306,16 @@ export async function createVillage3d(stage, P) {
         want.add(id);
         let e = heroes.get(id);
         if (!e) {
-          const body = BODY[h.key] ?? 'Knight';
-          const actor = cast.person({ body, height: SIZES.hero });
-          const g = BODY_GEAR[body];
-          if (g?.r) actor.hold(cast.gear(g.r), 'r');
-          if (g?.l) actor.hold(cast.gear(g.l), 'l');
+          // each hero in its own look; a Skeleton body is fetched the first time one's needed
+          const look = heroLook(h.key);
+          if (!cast.has(look.body)) { cast.need([look.body]).catch(() => {}); continue; }
+          const actor = cast.hero(h.key, SIZES.hero);
           const ring = new THREE.Mesh(ringGeo, ringMat);
           ring.visible = h.home;
           group.add(actor.object, ring);
           e = { actor, ring };
           heroes.set(id, e);
-          actor.play(h.k % 2 ? 'Idle_B' : 'Idle_A', 0);
+          actor.play(look.idle ?? (h.k % 2 ? 'Idle_B' : 'Idle_A'), 0);
           actor.face(h.k % 2 ? -0.35 : 0.35);
         }
         const [x, z] = groundOf(h.x, h.y);

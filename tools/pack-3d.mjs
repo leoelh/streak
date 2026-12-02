@@ -31,6 +31,7 @@ const OUT = path.join(ROOT, 'assets', '3d', 'game');
 const HEX = path.join(PACKS, 'KayKit_Medieval_Hexagon_Pack_1.0_FREE', 'Assets', 'gltf');
 const ADV = path.join(PACKS, 'KayKit_Adventurers_2.0_FREE');
 const ANIM = path.join(PACKS, 'KayKit_Character_Animations_1.1', 'Animations', 'gltf', 'Rig_Medium');
+const SKEL = path.join(PACKS, 'KayKit_Skeletons_1.1_FREE');
 
 /** key -> file under the hexagon pack's gltf folder */
 const KIT = {};
@@ -65,18 +66,24 @@ const VARIANTS = {
   building_archeryrange: ['red'],
 };
 
-/** What people hold: key -> file under the Adventurers' gltf assets. */
+/** What people hold: key -> file under the Adventurers' gltf assets (the heroes' weapons, shields and books). */
 const GEAR = ['bow_withString', 'arrow_bow', 'crossbow_2handed', 'arrow_crossbow', 'staff', 'wand', 'sword_1handed', 'shield_round_color',
-  'spellbook_open', 'mug_full'];
+  'spellbook_open', 'mug_full', 'dagger', 'axe_1handed', 'axe_2handed', 'sword_2handed', 'sword_2handed_color', 'shield_badge_color',
+  'shield_square_color', 'shield_spikes_color', 'smokebomb', 'crossbow_1handed', 'spellbook_closed'];
+/** And from the Skeletons pack (painted on the skeleton texture). */
+const SKELETON_GEAR = ['Skeleton_Axe', 'Skeleton_Blade', 'Skeleton_Crossbow', 'Skeleton_Staff', 'Skeleton_Shield_Large_A', 'Skeleton_Shield_Small_B'];
 
 const CHARACTERS = ['Knight', 'Barbarian', 'Mage', 'Ranger', 'Rogue', 'Rogue_Hooded'];
+/** The Skeletons pack's characters: same Medium rig, so every clip plays on them. */
+const SKELETONS = ['Skeleton_Warrior', 'Skeleton_Mage', 'Skeleton_Rogue', 'Skeleton_Minion'];
 
 /** clip name -> animation file it comes from */
 const CLIPS = {
   General: ['Idle_A', 'Idle_B', 'Interact', 'PickUp', 'Use_Item', 'Hit_A', 'Death_A', 'Throw'],
   CombatRanged: ['Ranged_Bow_Idle', 'Ranged_Bow_Aiming_Idle', 'Ranged_Bow_Draw', 'Ranged_Bow_Release', 'Ranged_2H_Aiming', 'Ranged_2H_Shoot',
-    'Ranged_Magic_Spellcasting', 'Ranged_Magic_Shoot'],
-  CombatMelee: ['Melee_1H_Attack_Chop', 'Melee_Blocking', 'Melee_2H_Idle'],
+    'Ranged_Magic_Spellcasting', 'Ranged_Magic_Shoot', 'Ranged_1H_Aiming', 'Ranged_1H_Shoot', 'Ranged_Magic_Summon'],
+  CombatMelee: ['Melee_1H_Attack_Chop', 'Melee_Blocking', 'Melee_2H_Idle', 'Melee_1H_Attack_Stab', 'Melee_1H_Attack_Slice_Diagonal',
+    'Melee_2H_Attack_Chop', 'Melee_2H_Attack_Spin', 'Melee_Dualwield_Attack_Slice', 'Melee_Unarmed_Attack_Punch_A', 'Melee_Unarmed_Idle', 'Melee_Block_Attack'],
   MovementBasic: ['Walking_A', 'Walking_B', 'Running_A'],
   Simulation: ['Cheering', 'Waving', 'Sit_Chair_Down', 'Sit_Chair_Idle', 'Sit_Floor_Down', 'Sit_Floor_Idle', 'Lie_Idle', 'Push_Ups'],
   Tools: ['Hammering', 'Working_A', 'Digging', 'Chopping', 'Pickaxing', 'Holding_A', 'Sawing'],
@@ -287,8 +294,9 @@ function packGear() {
   const out = { asset: { version: '2.0', generator: 'Streak pack-3d' }, scene: 0, scenes: [{ nodes: [] }], nodes: [], meshes: [], accessors: [], bufferViews: [], materials: [] };
   const bin = sink();
   const matByTexture = new Map();
-  for (const key of GEAR) {
-    const { json, bin: src } = readGltf(path.join(ADV, 'Assets', 'gltf', `${key}.gltf`));
+  for (const key of [...GEAR, ...SKELETON_GEAR]) {
+    const dir = key.startsWith('Skeleton_') ? path.join(SKEL, 'assets', 'gltf') : path.join(ADV, 'Assets', 'gltf');
+    const { json, bin: src } = readGltf(path.join(dir, `${key}.gltf`));
     const base = bin.push(src);
     const view0 = out.bufferViews.length;
     for (const v of json.bufferViews) out.bufferViews.push({ ...v, buffer: 0, byteOffset: (v.byteOffset ?? 0) + base });
@@ -327,7 +335,7 @@ function packGear() {
     out.scenes[0].nodes.push(out.nodes.length - 1);
   }
   const size = writeGlb(path.join(OUT, 'gear.glb'), out, bin.chunks);
-  console.log(`gear.glb: ${GEAR.length} items, ${(size / 1024).toFixed(0)} kB`);
+  console.log(`gear.glb: ${GEAR.length + SKELETON_GEAR.length} items, ${(size / 1024).toFixed(0)} kB`);
 }
 
 /* ---------------------------------------------------------- characters -- */
@@ -336,7 +344,10 @@ function copyCharacters() {
   for (const c of CHARACTERS) {
     fs.copyFileSync(path.join(ADV, 'Characters', 'gltf', `${c}.glb`), path.join(OUT, `${c}.glb`));
   }
-  console.log(`characters: ${CHARACTERS.join(', ')}`);
+  for (const c of SKELETONS) {
+    fs.copyFileSync(path.join(SKEL, 'characters', 'gltf', `${c}.glb`), path.join(OUT, `${c}.glb`));
+  }
+  console.log(`characters: ${[...CHARACTERS, ...SKELETONS].join(', ')}`);
 }
 
 fs.mkdirSync(OUT, { recursive: true });
