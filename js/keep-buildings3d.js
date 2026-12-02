@@ -14,9 +14,9 @@
  * palette, shared.
  */
 
-import { HIDDEN_FROM_SCOUTS, levelNow, isBuilding, buildProgress } from './keep-data.js?v=90';
-import { rangeOf } from './keep-ranges.js?v=90';
-import { instanced } from './keep-world3d.js?v=90';
+import { HIDDEN_FROM_SCOUTS, levelNow, isBuilding, buildProgress } from './keep-data.js?v=91';
+import { rangeOf } from './keep-ranges.js?v=91';
+import { instanced } from './keep-world3d.js?v=91';
 
 const rgb = (THREE, c) => new THREE.Color().setRGB(c[0] / 255, c[1] / 255, c[2] / 255, THREE.SRGBColorSpace);
 
@@ -67,11 +67,8 @@ const STAGES = {
     [['building_mine', 0, -0.15, FIT], mineCart, ['resource_stone', -0.75, 0.72, 0.5], ['bucket_empty', 0.82, -0.2, 0.25]],
   ],
   vault: [[strongroom], [strongroom], [strongroom]],
-  guardpost: [
-    [['tent', -0.35, -0.2, 1.2], ['weaponrack', 0.6, 0.55, 0.7]],
-    [['tent', -0.4, -0.25, 1.2], ['tent', 0.6, -0.4, 0.9, 1], ['weaponrack', 0.55, 0.6, 0.7]],
-    [['tent', -0.45, -0.3, 1.25], ['tent', 0.6, -0.45, 1, 1], ['weaponrack', 0.6, 0.6, 0.75], banner(-0.8, 0.7, 'btnBlue', null, 0.85)],
-  ],
+  // a guard camp: striped army tents, a weapon rack, shields, a brazier, a bench; a palisade corner at the top stage
+  guardpost: [[guardCamp], [guardCamp], [guardCamp, banner(-0.82, 0.78, 'btnRed', null, 0.8)]],
   // The defences are the only towers. Their roofs are left off (`hide`), so
   // whoever defends stands on top in plain view: `perch` marks the part they
   // stand on (keep-village3d.js puts them there).
@@ -114,10 +111,11 @@ const STAGES = {
     [['building_lumbermill', 0, 0, FIT], ['resource_lumber', 0.7, 0.75, 0.55], ['ladder', -0.8, 0.7, 0.5]],
   ],
   farm: [[field], [field, scarecrow], [field, scarecrow, ['building_windmill_yellow', -0.6, -0.58, 0.95]]],
+  // the kit's market at the back, and stalls with striped awnings and goods in front
   market: [
-    [['building_market', 0, 0, FIT]],
-    [['building_market', 0, 0, FIT], ['crate_A_big', 0.85, 0.8, 0.35]],
-    [['building_market', 0, 0, FIT], ['crate_A_big', 0.85, 0.8, 0.35], ['barrel', -0.85, 0.8, 0.3], banner(0.85, -0.8, 'btnGold', null, 0.85)],
+    [['building_market', -0.15, -0.3, 1.45], stall(0.45, 0.5, 'btnRed', 'fruit')],
+    [['building_market', -0.15, -0.3, 1.45], stall(0.45, 0.5, 'btnRed', 'fruit'), stall(-0.5, 0.55, 'btnBlue', 'bread')],
+    [['building_market', -0.15, -0.3, 1.45], stall(0.45, 0.5, 'btnRed', 'fruit'), stall(-0.5, 0.55, 'btnBlue', 'bread'), stall(0.72, -0.55, 'btnGreen', 'cloth'), banner(-0.85, -0.85, 'btnGold', null, 0.8)],
   ],
   tavern: [
     [['building_tavern_green', 0, -0.1, FIT]],
@@ -359,37 +357,199 @@ function cannon(THREE, ctx) {
 /** A pyramid roof over w × d (tiles), `h` high. */
 const roofGeo = (THREE, ctx) => ctx.geo('pyramid', () => new THREE.ConeGeometry(Math.SQRT1_2, 1, 4, 1).rotateY(Math.PI / 4));
 
-/** The vault: a squat stone strongroom with a slate roof, an iron door, a chest and piles of gold (more by stage). */
+/**
+ * The vault: a stone treasury that fills its plot. Corner pillars, a red
+ * hipped roof with a gold ridge and a gold coin on its gable, an arched iron
+ * door studded with gold between two gold banners; in front, open chests of
+ * gold, gold piles and stacked bars, more by stage.
+ */
 function strongroom(THREE, ctx) {
   const g = new THREE.Group();
   const P = ctx.P;
   const W = Math.min(ctx.w, ctx.h);
   const st = ctx.stage;
+  const box = ctx.geo('box', () => new THREE.BoxGeometry(1, 1, 1));
   const stone = mat(THREE, ctx, P.stone);
   const stoneLight = mat(THREE, ctx, P.stoneLight);
-  const slate = mat(THREE, ctx, P.roofDark, { flatShading: true });
+  const roofM = mat(THREE, ctx, P.roofDark, { flatShading: true });
   const iron = mat(THREE, ctx, P.outline, { metalness: 0.5, roughness: 0.5 });
   const gold = mat(THREE, ctx, P.btnGold, { metalness: 0.7, roughness: 0.3, emissive: rgb(THREE, P.btnGold), emissiveIntensity: 0.12 });
-  const box = ctx.geo('box', () => new THREE.BoxGeometry(1, 1, 1));
-  const bw = W * 0.62; const bd = W * 0.5; const bh = 0.62 + st * 0.08;
-  const body = solid(THREE, box, stone, 0, bh / 2, -W * 0.12); body.scale.set(bw, bh, bd); g.add(body);
-  const plinth = solid(THREE, box, stoneLight, 0, 0.06, -W * 0.12); plinth.scale.set(bw + 0.12, 0.12, bd + 0.12); g.add(plinth);
-  const roof = solid(THREE, roofGeo(THREE, ctx), slate, 0, bh + 0.24, -W * 0.12); roof.scale.set(bw + 0.14, 0.5, bd + 0.14); g.add(roof);
-  if (st >= 3) g.add(solid(THREE, ctx.geo('ball', () => new THREE.SphereGeometry(0.1, 10, 8)), gold, 0, bh + 0.52, -W * 0.12));
-  // gold trim under the eaves and an iron-banded door
-  const trim = solid(THREE, box, gold, 0, bh - 0.03, -W * 0.12); trim.scale.set(bw + 0.04, 0.06, bd + 0.04); g.add(trim);
-  const door = solid(THREE, box, iron, 0, 0.27, -W * 0.12 + bd / 2 + 0.01); door.scale.set(0.3, 0.46, 0.04); g.add(door);
-  for (const y of [0.15, 0.39]) { const band = solid(THREE, box, gold, 0, y, -W * 0.12 + bd / 2 + 0.035); band.scale.set(0.32, 0.035, 0.02); g.add(band); }
-  // a chest and gold piles in front
-  const chest = solid(THREE, box, mat(THREE, ctx, P.woodDark), -W * 0.3, 0.12, W * 0.32); chest.scale.set(0.34, 0.22, 0.22); g.add(chest);
-  const lid = solid(THREE, box, gold, -W * 0.3, 0.245, W * 0.32); lid.scale.set(0.36, 0.04, 0.24); g.add(lid);
+  const wood = mat(THREE, ctx, P.woodDark);
+  const bw = W * 0.74; const bd = W * 0.5; const bh = 0.95 + st * 0.12; const z0 = -W * 0.14;
+  const plinth = solid(THREE, box, stoneLight, 0, 0.07, z0); plinth.scale.set(bw + 0.14, 0.14, bd + 0.14); g.add(plinth);
+  const body = solid(THREE, box, stone, 0, bh / 2 + 0.1, z0); body.scale.set(bw, bh, bd); g.add(body);
+  // pillars at the corners, capped
+  const pillar = ctx.geo('vaultPillar', () => new THREE.CylinderGeometry(0.09, 0.1, 1, 8));
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+    const p = solid(THREE, pillar, stoneLight, sx * bw / 2, (bh + 0.1) / 2, z0 + sz * bd / 2); p.scale.y = bh + 0.1; g.add(p);
+    const cap = solid(THREE, box, stoneLight, sx * bw / 2, bh + 0.14, z0 + sz * bd / 2); cap.scale.set(0.24, 0.08, 0.24); g.add(cap);
+  }
+  // the hipped roof with a gold ridge, and a gold coin on the front
+  const roof = solid(THREE, roofGeo(THREE, ctx), roofM, 0, bh + 0.42, z0); roof.scale.set(bw + 0.2, 0.62, bd + 0.2); g.add(roof);
+  const ridge = solid(THREE, box, gold, 0, bh + 0.74, z0); ridge.scale.set(0.08, 0.06, 0.08); g.add(ridge);
+  const coin = solid(THREE, ctx.geo('vaultCoin', () => new THREE.CylinderGeometry(0.16, 0.16, 0.04, 16).rotateX(Math.PI / 2)), gold, 0, bh - 0.12, z0 + bd / 2 + 0.03);
+  g.add(coin);
+  const trim = solid(THREE, box, gold, 0, bh + 0.08, z0); trim.scale.set(bw + 0.06, 0.06, bd + 0.06); g.add(trim);
+  // the arched iron door, studded
+  const door = solid(THREE, box, iron, 0, 0.42, z0 + bd / 2 + 0.01); door.scale.set(0.36, 0.62, 0.05); g.add(door);
+  const arch = solid(THREE, ctx.geo('vaultArch', () => new THREE.CylinderGeometry(0.18, 0.18, 0.05, 12, 1, false, 0, Math.PI).rotateX(Math.PI / 2).rotateZ(Math.PI / 2)), iron, 0, 0.73, z0 + bd / 2 + 0.01);
+  g.add(arch);
+  const stud = ctx.geo('stud', () => new THREE.SphereGeometry(0.022, 6, 4));
+  for (const y of [0.22, 0.42, 0.62]) for (const x of [-0.12, 0, 0.12]) g.add(solid(THREE, stud, gold, x, y, z0 + bd / 2 + 0.04));
+  // gold banners either side of the door
+  for (const sx of [-1, 1]) g.add(banner(sx * 0.42 - 0.1, z0 + bd / 2 + 0.16, 'btnGold', null, 0.6)(THREE, ctx));   // kept inside the plot (the cloth hangs to +x)
+  // in front: chests of gold, piles and bars
+  const chest = (x, z, turn) => {
+    const c = new THREE.Group();
+    const b = solid(THREE, box, wood, 0, 0.1, 0); b.scale.set(0.34, 0.2, 0.22); c.add(b);
+    const band = solid(THREE, box, gold, 0, 0.1, 0); band.scale.set(0.36, 0.04, 0.24); c.add(band);
+    const lid = solid(THREE, box, wood, 0, 0.27, -0.12); lid.scale.set(0.34, 0.2, 0.04); lid.rotation.x = -0.35; c.add(lid);
+    const heap = solid(THREE, ctx.geo('heap', () => new THREE.SphereGeometry(0.15, 8, 5, 0, Math.PI * 2, 0, Math.PI / 2)), gold, 0, 0.19, 0); heap.scale.set(1, 0.5, 0.7); c.add(heap);
+    c.position.set(x, 0, z);
+    c.rotation.y = turn;
+    return c;
+  };
+  g.add(chest(-W * 0.3, W * 0.3, 0.3));
+  if (st >= 2) g.add(chest(W * 0.08, W * 0.4, -0.2));
   const pile = ctx.geo('pile', () => new THREE.ConeGeometry(0.26, 0.26, 9));
-  const piles = [[W * 0.27, W * 0.3, 1], [W * 0.4, W * 0.08, 0.8], [W * 0.06, W * 0.4, 0.75], [-W * 0.38, -W * 0.05, 0.7]].slice(0, 2 + st);
-  for (const [x, z, k] of piles) { const p = solid(THREE, pile, gold, x, 0.13 * k, z); p.scale.setScalar(k * (0.9 + st * 0.12)); g.add(p); }
-  // coins spilled on the ground
-  const coin = ctx.geo('coin', () => new THREE.CylinderGeometry(0.06, 0.06, 0.02, 10));
-  for (const [x, z] of [[0.1, 0.55], [0.32, 0.6], [-0.05, 0.25], [0.55, 0.38], [-0.12, 0.62]]) g.add(solid(THREE, coin, gold, x * W * 0.6, 0.012, z * W * 0.6));
+  for (const [x, z, k] of [[W * 0.33, W * 0.28, 1], [W * 0.4, W * 0.06, 0.75], [-W * 0.42, W * 0.02, 0.7]].slice(0, st)) {
+    const p = solid(THREE, pile, gold, x, 0.13 * k, z); p.scale.setScalar(k); g.add(p);
+  }
+  // a little stack of gold bars
+  const bar = ctx.geo('goldBar', () => new THREE.BoxGeometry(0.16, 0.05, 0.08));
+  for (const [x, y, z, r] of [[0, 0.025, 0, 0], [0.09, 0.025, 0.02, 0.1], [0.045, 0.075, 0.01, -0.1]]) {
+    const m = solid(THREE, bar, gold, W * 0.2 + x, y, W * 0.12 + z); m.rotation.y = r; g.add(m);
+  }
   return g;
+}
+
+/** A coloured stripe of canvas: a cone whose faces alternate two colours (made once a pair). */
+function stripedCone(THREE, ctx, a, b, segments = 8) {
+  return ctx.geo(`stripe:${a}:${b}:${segments}`, () => {
+    const geo = new THREE.ConeGeometry(1, 1, segments, 1, true).toNonIndexed();
+    const n = geo.attributes.position.count;
+    const col = new Float32Array(n * 3);
+    const ca = rgb(THREE, ctx.P[a]); const cb = rgb(THREE, ctx.P[b] ?? ctx.P.stoneLight);
+    for (let i = 0; i < n; i += 1) {
+      const face = Math.floor(i / 3);
+      const c = Math.floor(face / 1) % 2 ? ca : cb;
+      col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    geo.computeVertexNormals();
+    return geo;
+  });
+}
+
+/** The guard camp: striped army tents, a weapon rack, shields on a stand, a brazier and a bench; a palisade corner at the top stage. */
+function guardCamp(THREE, ctx) {
+  const g = new THREE.Group();
+  const P = ctx.P;
+  const st = ctx.stage;
+  const W = Math.min(ctx.w, ctx.h);
+  const box = ctx.geo('box', () => new THREE.BoxGeometry(1, 1, 1));
+  const canvas = ctx.mats.get('stripes') ?? (() => { const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, side: THREE.DoubleSide, flatShading: true }); ctx.mats.set('stripes', m); return m; })();
+  const wood = mat(THREE, ctx, P.wood);
+  const dark = mat(THREE, ctx, P.woodDark);
+  const tent = (x, z, r, h) => {
+    const t = new THREE.Group();
+    const cone = new THREE.Mesh(stripedCone(THREE, ctx, 'btnRed', 'linen', 10), canvas);
+    cone.scale.set(r, h, r);
+    cone.position.y = h / 2;
+    cone.castShadow = true; cone.receiveShadow = true;
+    t.add(cone);
+    // the door: a dark flap on the front
+    const flap = solid(THREE, ctx.geo('flap', () => new THREE.ConeGeometry(0.5, 1, 3).rotateY(Math.PI / 6)), dark, 0, h * 0.25, r * 0.62);
+    flap.scale.set(r * 0.6, h * 0.5, 0.08);
+    t.add(flap);
+    const pole = solid(THREE, ctx.geo('tentPole', () => new THREE.CylinderGeometry(0.02, 0.02, 0.4, 5)), dark, 0, h + 0.18, 0);
+    t.add(pole);
+    const pennant = solid(THREE, ctx.geo('pennant', () => new THREE.ConeGeometry(0.06, 0.22, 3).rotateZ(-Math.PI / 2).translate(0.11, 0, 0)), mat(THREE, ctx, P.btnGold), 0, h + 0.32, 0);
+    t.add(pennant);
+    t.position.set(x, 0, z);
+    return t;
+  };
+  g.add(tent(-W * 0.18, -W * 0.18, W * 0.3, 1.05));
+  if (st >= 2) g.add(tent(W * 0.3, -W * 0.28, W * 0.2, 0.78));
+  // the weapon rack and a stand of round shields
+  if (ctx.kit.has('weaponrack')) {
+    const rack = ctx.kit.clone('weaponrack');
+    const b = ctx.kit.box('weaponrack');
+    const k = 0.62 / Math.max(b.max.x - b.min.x, b.max.z - b.min.z);
+    rack.scale.setScalar(k);
+    rack.position.set(W * 0.32 - (b.max.x + b.min.x) / 2 * k, 0, W * 0.2 - (b.max.z + b.min.z) / 2 * k);
+    g.add(rack);
+  }
+  const shieldGeo = ctx.geo('shield', () => new THREE.CylinderGeometry(0.13, 0.13, 0.03, 12).rotateX(Math.PI / 2));
+  const bossGeo = ctx.geo('boss', () => new THREE.SphereGeometry(0.035, 6, 4));
+  [['btnRed', -0.12], ['btnBlue', 0.12]].forEach(([c, x]) => {
+    const sh = solid(THREE, shieldGeo, mat(THREE, ctx, P[c]), -W * 0.38 + x, 0.2, W * 0.36);
+    sh.rotation.x = -0.25;
+    g.add(sh);
+    g.add(solid(THREE, bossGeo, mat(THREE, ctx, P.btnGold, { metalness: 0.5, roughness: 0.4 }), -W * 0.38 + x, 0.21, W * 0.38));
+  });
+  // a brazier: an iron bowl on legs with a fire in it (it glows at night)
+  const bowl = solid(THREE, ctx.geo('brazier', () => new THREE.CylinderGeometry(0.13, 0.07, 0.1, 8)), mat(THREE, ctx, P.outline, { metalness: 0.4 }), W * 0.02, 0.3, W * 0.3);
+  g.add(bowl);
+  const stand = solid(THREE, box, mat(THREE, ctx, P.outline), W * 0.02, 0.13, W * 0.3); stand.scale.set(0.04, 0.26, 0.04); g.add(stand);
+  const fire = new THREE.Mesh(ctx.geo('flame', () => new THREE.ConeGeometry(0.08, 0.2, 6)), ctx.fireMat);
+  fire.position.set(W * 0.02, 0.43, W * 0.3);
+  g.add(fire);
+  // a log to sit on
+  const log = solid(THREE, ctx.geo('log', () => new THREE.CylinderGeometry(0.07, 0.07, 0.5, 7).rotateZ(Math.PI / 2)), wood, -W * 0.05, 0.07, W * 0.44);
+  g.add(log);
+  // at the top stage, a palisade corner at the back
+  if (st >= 3) {
+    const stake = ctx.geo('stake', () => new THREE.CylinderGeometry(0.06, 0.06, 0.7, 6).translate(0, 0.35, 0));
+    for (let i = 0; i < 7; i += 1) {
+      const along = i < 4;
+      const sx = along ? -W * 0.46 + i * 0.16 : -W * 0.46;
+      const sz = along ? -W * 0.46 : -W * 0.46 + (i - 3) * 0.16;
+      g.add(solid(THREE, stake, dark, sx, 0, sz));
+    }
+  }
+  g.userData.glow = [W * 0.02, 0.45, W * 0.3];
+  return g;
+}
+
+/**
+ * A market stall: four posts, a striped awning and a counter of goods
+ * (fruit: red, yellow and green; bread: loaves; cloth: bolts in colours).
+ */
+function stall(x, z, colour, goods) {
+  return (THREE, ctx) => {
+    const g = new THREE.Group();
+    const P = ctx.P;
+    const box = ctx.geo('box', () => new THREE.BoxGeometry(1, 1, 1));
+    const wood = mat(THREE, ctx, P.wood);
+    const dark = mat(THREE, ctx, P.woodDark);
+    const canvas = ctx.mats.get('stripes') ?? (() => { const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, side: THREE.DoubleSide, flatShading: true }); ctx.mats.set('stripes', m); return m; })();
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) { const p = solid(THREE, box, dark, sx * 0.24, 0.32, sz * 0.15); p.scale.set(0.04, 0.64, 0.04); g.add(p); }
+    const counter = solid(THREE, box, wood, 0, 0.26, 0.04); counter.scale.set(0.56, 0.08, 0.34); g.add(counter);
+    const front = solid(THREE, box, dark, 0, 0.13, 0.2); front.scale.set(0.56, 0.24, 0.03); g.add(front);
+    // the awning: a striped canopy, tipped toward the front
+    const awning = new THREE.Mesh(stripedCone(THREE, ctx, colour, 'linen', 4), canvas);
+    awning.rotation.y = Math.PI / 4;
+    awning.scale.set(0.46, 0.2, 0.34);
+    awning.position.set(0, 0.74, 0);
+    awning.castShadow = true;
+    g.add(awning);
+    // the goods
+    if (goods === 'fruit') {
+      const ball = ctx.geo('fruit', () => new THREE.SphereGeometry(0.04, 6, 5));
+      const tones = [P.btnRed, P.btnGold, P.leaf, P.btnRed];
+      for (let i = 0; i < 12; i += 1) g.add(solid(THREE, ball, mat(THREE, ctx, tones[i % 4]), -0.2 + (i % 6) * 0.08, 0.33, -0.04 + Math.floor(i / 6) * 0.1));
+    } else if (goods === 'bread') {
+      const loaf = ctx.geo('loaf', () => new THREE.SphereGeometry(0.06, 7, 5));
+      for (let i = 0; i < 5; i += 1) { const l = solid(THREE, loaf, mat(THREE, ctx, P.woodLight ?? P.wood), -0.18 + i * 0.09, 0.33, 0.02 + (i % 2) * 0.06); l.scale.set(1.3, 0.7, 0.8); g.add(l); }
+    } else {
+      const bolt = ctx.geo('bolt', () => new THREE.CylinderGeometry(0.04, 0.04, 0.24, 7).rotateZ(Math.PI / 2));
+      const tones = [P.btnBlue, P.btnRed, P.btnGreen, P.btnGold];
+      for (let i = 0; i < 4; i += 1) g.add(solid(THREE, bolt, mat(THREE, ctx, tones[i]), -0.12 + (i % 2) * 0.25, 0.34 + Math.floor(i / 2) * 0.07, 0.02));
+    }
+    g.position.set(x, 0, z);
+    return g;
+  };
 }
 
 /** A mine cart full of gold on the mine's rails. */
@@ -688,7 +848,7 @@ export function createBuildings(THREE, kit, root, valley, P) {
         const o = part(THREE, { ...ctx, w, h, top, stage, mainTop, turretTop });
         obj.add(o);
         if (o.userData.perch) perch = o.userData.perch;
-        for (const k of ['turret', 'barrel', 'muzzle', 'orb', 'flag', 'smoke']) if (o.userData[k] !== undefined) live[k] = o.userData[k];
+        for (const k of ['turret', 'barrel', 'muzzle', 'orb', 'flag', 'smoke', 'glow']) if (o.userData[k] !== undefined) live[k] = o.userData[k];
         if (o.userData.flags) (live.flags ??= []).push(...o.userData.flags);
         continue;
       }
@@ -1165,7 +1325,9 @@ export function createBuildings(THREE, kit, root, valley, P) {
         if (!LIT.has(b.type) || !objects.has(b.id)) continue;
         const d = def(f, b.type);
         const lamp = b.type === 'lantern';
-        glowAt(gi, b.x + d.width / 2, lamp ? 1.2 : 0.6, b.y + d.height - (lamp ? 0.5 : 0.1), lamp ? 2.2 : 1.6 + d.width * 0.5);
+        const own = objects.get(b.id).live?.glow;   // a fire of its own (the guard camp's brazier)
+        if (own) glowAt(gi, b.x + d.width / 2 + own[0], own[1], b.y + d.height / 2 + own[2], 1.8);
+        else glowAt(gi, b.x + d.width / 2, lamp ? 1.2 : 0.6, b.y + d.height - (lamp ? 0.5 : 0.1), lamp ? 2.2 : 1.6 + d.width * 0.5);
         gi += 1;
       }
     }

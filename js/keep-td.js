@@ -17,8 +17,8 @@
  * pays is the server's to decide, so this may use Math.random for spread.
  */
 
-import { BALANCE, troopAt } from './keep-balance.js?v=90';
-import { prepareLevelMap, along } from './keep-maps.js?v=90';
+import { BALANCE, troopAt } from './keep-balance.js?v=91';
+import { prepareLevelMap, along } from './keep-maps.js?v=91';
 
 const C = BALANCE.campaign;
 const STEP = 1 / 60;
