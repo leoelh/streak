@@ -13,22 +13,22 @@
 
 import {
   supabase, describeError, constraintOf, columnOf, plainError,
-} from './supabase.js?v=98';
-import { requireSession, signOut, goTo, PICKER_PAGE } from './auth.js?v=98';
-import { requireActiveProfile } from './profiles.js?v=98';
+} from './supabase.js?v=99';
+import { requireSession, signOut, goTo, PICKER_PAGE } from './auth.js?v=99';
+import { requireActiveProfile } from './profiles.js?v=99';
 import {
   el, clear, toast, topbar, emptyState, skeletonList, setBusy, showBanner,
   failField, clearFieldErrors, attachTip,
   countUp, formatDate, todayISO, applyProfileTheme, prefersReducedMotion,
   formatMoney, formatSignedMoney, compactMoney, useCurrency, initMoney,
-} from './ui.js?v=98';
-import { mountGreeting } from './greetings.js?v=98';
-import { SESSIONS, SETUPS, INSTRUMENTS, loadOptions } from './constants.js?v=98';
+} from './ui.js?v=99';
+import { mountGreeting } from './greetings.js?v=99';
+import { SESSIONS, SETUPS, INSTRUMENTS, loadOptions } from './constants.js?v=99';
 import {
   equityAreaChart, rateBarsChart, outcomeDonut, rollingRateChart,
   metricBarsChart, multiEquityChart, seriesColor,
   signedBarChart, countBarChart,
-} from './charts.js?v=98';
+} from './charts.js?v=99';
 
 export const BACKTEST_STATUSES = [
   { value: 'active', label: 'Active' },
