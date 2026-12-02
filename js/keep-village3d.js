@@ -20,7 +20,7 @@
  * heroes by the hall.
  */
 
-import { loadCast, villagerLook, BODY, SIZES, createAnimal, animalMaterials, groundOf } from './keep-actors.js?v=94';
+import { loadCast, villagerLook, BODY, SIZES, createAnimal, animalMaterials, groundOf } from './keep-actors.js?v=95';
 
 /** The clip for what a person is doing (keep-life's anim and doing). */
 function clipFor(v) {
@@ -364,7 +364,7 @@ export async function createVillage3d(stage, P) {
      */
     defend: {
       aim(id, x, z) { const d = defenders.get(id); if (d) d.target = { x, z, at: now }; },
-      fire(id, x, z) {
+      fire(id, x, z, quiet = false) {
         const d = defenders.get(id);
         if (!d) return false;
         d.target = { x, z, at: now };
@@ -372,7 +372,8 @@ export async function createVillage3d(stage, P) {
         d.mode = 'shoot';
         d.until = now + 0.8;
         d.actor.play(d.cfg.shoot, 0.1);
-        shot(d.cfg.shot, { x: d.x, y: d.y + 0.75, z: d.z }, { x, z, y: 0.35 });
+        // quiet: a raid draws the battle's own shot, so the defender only looses it
+        if (!quiet) shot(d.cfg.shot, { x: d.x, y: d.y + 0.75, z: d.z }, { x, z, y: 0.35 });
         return true;
       },
       shoot(kind, from, to) { shot(kind, from, to); },

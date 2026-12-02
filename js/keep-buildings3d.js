@@ -14,9 +14,9 @@
  * palette, shared.
  */
 
-import { HIDDEN_FROM_SCOUTS, levelNow, isBuilding, buildProgress } from './keep-data.js?v=94';
-import { rangeOf } from './keep-ranges.js?v=94';
-import { instanced } from './keep-world3d.js?v=94';
+import { HIDDEN_FROM_SCOUTS, levelNow, isBuilding, buildProgress } from './keep-data.js?v=95';
+import { rangeOf } from './keep-ranges.js?v=95';
+import { instanced } from './keep-world3d.js?v=95';
 
 const rgb = (THREE, c) => new THREE.Color().setRGB(c[0] / 255, c[1] / 255, c[2] / 255, THREE.SRGBColorSpace);
 
@@ -922,6 +922,30 @@ export function createBuildings(THREE, kit, root, valley, P) {
     return { obj, spin, top, perch, live };
   }
 
+  /** What's left of a building that fell in a raid: the kit's ruin, low, with stones round it. */
+  function rubble(w, h, seed) {
+    const obj = new THREE.Group();
+    const key = 'building_destroyed';
+    if (kit.has(key)) {
+      const s = size(key);
+      const k = Math.min((w * 0.9) / s.x, (h * 0.9) / s.z);
+      const m = kit.clone(key);
+      m.scale.set(k, k * 0.8, k);
+      m.rotation.y = Math.floor(seed * 4) * (Math.PI / 2);
+      m.position.set(-s.cx * k, 0, -s.cz * k);
+      obj.add(m);
+    }
+    if (kit.has('resource_stone')) {
+      for (const [x, z] of [[-0.35, 0.4], [0.4, 0.3]]) {
+        const st = kit.clone('resource_stone');
+        st.scale.setScalar(0.5 * Math.min(w, h) / 2);
+        st.position.set(x * w / 2, 0, z * h / 2);
+        obj.add(st);
+      }
+    }
+    return { obj, spin: [], top: 0.6, perch: null, live: {} };
+  }
+
   /* --- walls and paths: instanced --- */
   // Walls join up by themselves: a segment from each wall tile to its east and
   // south neighbours, and a post wherever the run isn't straight through (a
@@ -1261,19 +1285,21 @@ export function createBuildings(THREE, kit, root, valley, P) {
       if (!d || !f.visible(b)) continue;
       if (f.moved(b.id)) continue;
       const level = attack ? b.level : levelNow(b, now);
-      if (b.type === 'wall') { walls.push({ x: b.x, y: b.y, level }); continue; }
+      // in a raid: what's fallen (the battle's state; a shared object, read at once)
+      const fallen = attack ? Boolean(data.battle?.stateOf(b.id)?.destroyed) : false;
+      if (b.type === 'wall') { if (!fallen) walls.push({ x: b.x, y: b.y, level }); continue; }
       if (b.type === 'path') { paths.push({ x: b.x, y: b.y }); continue; }
       seen.add(b.id);
       const building = !attack && isBuilding(b, now);
       const total = building ? (data.levels.get(`${b.type}:${b.upgrading_to}`)?.build_seconds ?? 0) : 0;
       const site = building ? (buildProgress(b, total, now) ?? 0) : null;
       const perLevel = (STAGES[b.type]?.length ?? 0) >= d.max_level && d.max_level > 3;
-      const sig = `${b.type}:${perLevel ? `L${level}` : stageOf(level, d.max_level)}:${level < 1 ? Math.floor((site ?? 0) * 3) : ''}:${site !== null}:${d.width}x${d.height}`;
+      const sig = fallen ? `rubble:${d.width}x${d.height}` : `${b.type}:${perLevel ? `L${level}` : stageOf(level, d.max_level)}:${level < 1 ? Math.floor((site ?? 0) * 3) : ''}:${site !== null}:${d.width}x${d.height}`;
       let e = objects.get(b.id);
       if (!e || e.sig !== sig) {
         if (e) group.remove(e.obj);
         const seed = hashId(b.id);
-        const made = build(b.type, level, d.max_level, d.width, d.height, site, seed);
+        const made = fallen ? rubble(d.width, d.height, seed) : build(b.type, level, d.max_level, d.width, d.height, site, seed);
         e = { sig, obj: made.obj, spin: made.spin, type: b.type, perch: made.perch ?? null, live: made.live ?? {}, seed: hashId(b.id), aim: null, kick: 0 };
         group.add(e.obj);
         objects.set(b.id, e);

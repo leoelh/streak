@@ -15,18 +15,18 @@
  * own randomness is the sim's seeded generator, so a replay is exact.
  */
 
-import { el, clear, prefersReducedMotion, fireConfetti, countUp } from './ui.js?v=94';
-import { COIN_SVG } from './gold.js?v=94';
-import { BALANCE, DEFENSES, TRAPS, buildingAt } from './keep-balance.js?v=94';
-import { createBattle, createReplay, roundPos } from './keep-sim.js?v=94';
-import { releaseCanvases, blob } from './keep-paint.js?v=94';
-import { createBaseScene } from './keep-scene.js?v=94';
-import { TILE, TILT, drawCharacter, characterCanvas, rgba, mix, readKeepPalette } from './keep-art.js?v=94';
-import { HEIGHTS } from './keep-art-buildings.js?v=94';
-import { characterInfo, formatNumber, GUARDS } from './keep-data.js?v=94';
-import { leagueOf, leagueBadge } from './keep-league.js?v=94';
-import { createVillage } from './keep-life.js?v=94';
-import { heroReach, drawRange as drawRangeRing } from './keep-ranges.js?v=94';
+import { el, clear, prefersReducedMotion, fireConfetti, countUp } from './ui.js?v=95';
+import { COIN_SVG } from './gold.js?v=95';
+import { BALANCE, DEFENSES, TRAPS, buildingAt } from './keep-balance.js?v=95';
+import { createBattle, createReplay, roundPos } from './keep-sim.js?v=95';
+import { releaseCanvases, blob } from './keep-paint.js?v=95';
+import { createBaseScene } from './keep-scene.js?v=95';
+import { TILE, TILT, drawCharacter, characterCanvas, rgba, mix, readKeepPalette } from './keep-art.js?v=95';
+import { HEIGHTS } from './keep-art-buildings.js?v=95';
+import { characterInfo, formatNumber, GUARDS } from './keep-data.js?v=95';
+import { leagueOf, leagueBadge } from './keep-league.js?v=95';
+import { createVillage } from './keep-life.js?v=95';
+import { heroReach, drawRange as drawRangeRing } from './keep-ranges.js?v=95';
 
 /** How tall each troop is drawn, in world pixels (a tile is 32 across). */
 // How tall each piece stands on the field. People have adult proportions
@@ -270,6 +270,11 @@ export function openRaid(opts) {
   const village = createVillage({ mode: 'raid' });
   village.setLayout(attack.layout.map((b) => ({ id: b.id, type: b.type, x: b.x, y: b.y, w: b.w, h: b.h, level: b.level, building: false })));
 
+  // In 3D (as the keep is), the troops, shots and the drop zone are drawn in
+  // the same stage as the defender's keep (keep-raid3d.js); the 2D overlay
+  // keeps what reads as UI: health bars, numbers, the aim, effects.
+  let raid3d = null;
+  let world3d = null;
   const scene = createBaseScene(canvas, {
     beforeDraw: frame,
     busy: () => true,
@@ -277,6 +282,27 @@ export function openRaid(opts) {
     onTap: tap,
     locked: () => true,
     life: village,
+    three: new URLSearchParams(window.location.search).get('2d') !== '1',
+    loadingText: live ? 'Marching to their keep…' : 'Setting up the replay…',
+    async onThree(three) {
+      const { createRaid3d } = await import('./keep-raid3d.js?v=95');
+      const layer = await createRaid3d(three.stage, { margin: M, P: palette(), field: F, rects: dropRects, noDrop: NO_DROP });
+      if (closed) { layer.dispose(); return; }
+      raid3d = layer;
+      world3d = three.keep;
+      if (new URLSearchParams(window.location.search).get('debug') === '1') window.__raid3d = layer;
+    },
+    offThree() {
+      raid3d?.dispose();
+      raid3d = null;
+      world3d = null;
+      if (window.__raid3d) delete window.__raid3d;
+    },
+    before3d(three, f) {
+      if (!raid3d) return;
+      raid3d.zone(live && phase === 'battle', live && phase === 'battle' && Boolean(selected || drag?.moved));
+      raid3d.update({ S, alpha, t: clock, view: f.view });
+    },
   });
   const view = {};
   scene.setData({
@@ -399,6 +425,14 @@ export function openRaid(opts) {
 
   function onEvent(e) {
     const P = palette();
+    if (raid3d) {
+      raid3d.event(e);
+      // a defence that shot: its defender (or the cannon) turns and looses it; the shot itself is the battle's
+      if (e.type === 'shot' && e.team === 'def' && e.id && world3d) {
+        const p = S.projectiles.findLast((q) => q.from && q.sx === e.x && q.sy === e.y);
+        if (p) world3d.defend.fire(e.id, p.tx - M, p.ty - M, true);
+      }
+    }
     switch (e.type) {
       case 'hitBuilding': {
         flash.set(e.id, 1);
@@ -524,7 +558,7 @@ export function openRaid(opts) {
     lastP = P;
     const k = 1 / cam.s;   // world pixels per screen pixel
     const strong = live && phase === 'battle' && Boolean(selected || drag?.moved);
-    drawZone(c, P, strong, k);
+    if (!raid3d) drawZone(c, P, strong, k);
     drawZones(c, P);
 
     if (range && range.until > clock) drawRange(c, P, k);
@@ -535,15 +569,17 @@ export function openRaid(opts) {
     for (const u of S.units) if (!born.has(u.id)) born.set(u.id, clock);
     const units = S.units.map((u) => ({ u, x: u.px + (u.x - u.px) * alpha, y: u.py + (u.y - u.py) * alpha }));
     settle(units);
-    const items = units.map((it) => ({ it, y: pieces.get(it.u.id).y + pieces.get(it.u.id).oy }));
-    for (const f of fallen) items.push({ f, y: f.y - 2 });
-    items.sort((a, b) => a.y - b.y);
-    for (const e of items) {
-      if (e.f) drawFallen(c, e.f, P, t);
-      else drawUnit(c, e.it, P, t);
+    if (!raid3d) {
+      const items = units.map((it) => ({ it, y: pieces.get(it.u.id).y + pieces.get(it.u.id).oy }));
+      for (const f of fallen) items.push({ f, y: f.y - 2 });
+      items.sort((a, b) => a.y - b.y);
+      for (const e of items) {
+        if (e.f) drawFallen(c, e.f, P, t);
+        else drawUnit(c, e.it, P, t);
+      }
+      for (const p of S.projectiles) drawProjectile(c, p, P);
     }
     for (let i = fallen.length - 1; i >= 0; i -= 1) if (clock - fallen[i].at > FALL_SECONDS) fallen.splice(i, 1);
-    for (const p of S.projectiles) drawProjectile(c, p, P);
 
     // Health bars over everything solid.
     for (const b of battle.buildings) {
