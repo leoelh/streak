@@ -20,7 +20,7 @@
  * heroes by the hall.
  */
 
-import { loadCast, villagerLook, BODY, SIZES, createAnimal, animalMaterials, groundOf } from './keep-actors.js?v=91';
+import { loadCast, villagerLook, BODY, SIZES, createAnimal, animalMaterials, groundOf } from './keep-actors.js?v=92';
 
 /** The clip for what a person is doing (keep-life's anim and doing). */
 function clipFor(v) {
@@ -150,7 +150,14 @@ export async function createVillage3d(stage, P) {
     }
   }
 
-  function updateDefenders(perches, view, dt) {
+  // Idle defenders face out, away from the town hall (where attackers come
+  // from), and look slowly round: a sweep of LOOK radians either side, each
+  // on its own rhythm. Raising the weapon, they keep to a narrower arc.
+  const LOOK = 0.7;
+  const outward = (p, hall) => Math.atan2(p.x - hall.x, p.z - hall.z);
+  const sweep = (d, k = 1) => Math.sin(now * (0.18 + d.seed * 0.12) + d.seed * 40) * LOOK * k;
+
+  function updateDefenders(perches, view, dt, hall = { x: 16, z: 16 }) {
     const seen = new Set();
     for (const p of perches ?? []) {
       const cfg = DEFENDERS[p.type];
@@ -162,7 +169,7 @@ export async function createVillage3d(stage, P) {
         for (const [key, hand] of cfg.gear) actor.hold(cast.gear(key), hand);
         group.add(actor.object);
         // to start with, looking out from the middle of the keep
-        const yaw = Math.atan2(p.x - 16, p.z - 16);
+        const yaw = outward(p, hall);
         actor.face(yaw);
         actor.play(cfg.idle, 0);
         d = { actor, cfg, id: p.id, seed: p.seed, yaw, next: now + 1 + rnd(p.seed, 1) * 4, mode: 'idle', until: 0, target: null };
@@ -176,24 +183,22 @@ export async function createVillage3d(stage, P) {
       if (d.target && now - d.target.at < 6) {
         d.yaw = Math.atan2(d.target.x - p.x, d.target.z - p.z);
         if (d.mode !== 'shoot' || now > d.until) { d.mode = 'aim'; d.actor.play(cfg.aim, 0.2); }
-      } else if (now >= d.next) {
-        d.target = null;
-        const r = rnd(d.seed, Math.floor(now * 7));
-        const out = Math.atan2(p.x - 16, p.z - 16);
-        if (d.mode !== 'idle') {
-          d.mode = 'idle'; d.actor.play(cfg.idle, 0.4);
-          d.next = now + 2 + r * 3;
-        } else if (r < 0.55) {
-          // look out somewhere else over the land
-          d.yaw = out + (rnd(d.seed, now) - 0.5) * 2.4;
-          d.next = now + 3 + r * 4;
-        } else {
-          // raise the weapon and watch for a while
-          d.mode = 'watch';
-          d.actor.play(cfg.draw && r > 0.8 ? cfg.draw : cfg.aim, 0.35);
-          d.yaw = out + (rnd(d.seed, now + 3) - 0.5) * 1.6;
-          d.next = now + 2.5 + r * 2.5;
+      } else {
+        if (now >= d.next) {
+          d.target = null;
+          const r = rnd(d.seed, Math.floor(now * 7));
+          if (d.mode !== 'idle') {
+            d.mode = 'idle'; d.actor.play(cfg.idle, 0.4);
+            d.next = now + 4 + r * 5;
+          } else {
+            // now and then, raise the weapon and watch for a while
+            d.mode = 'watch';
+            d.actor.play(cfg.draw && r > 0.6 ? cfg.draw : cfg.aim, 0.35);
+            d.next = now + 3 + r * 3;
+          }
         }
+        // facing out from the town hall, looking slowly round
+        d.yaw = outward(p, hall) + sweep(d, d.mode === 'watch' ? 0.5 : 1);
       }
       if (d.mode === 'watch' && cfg.draw && d.actor.clip === cfg.draw && now > d.next - 1.5) d.actor.play(cfg.aim, 0.3);
       if (shown) d.actor.update(dt, 0, d.yaw);
@@ -251,7 +256,7 @@ export async function createVillage3d(stage, P) {
       const dt = lastT === null ? 0 : Math.min(0.1, Math.max(0, f.t - lastT));
       lastT = f.t;
       now = f.t;
-      updateDefenders(f.perches, f.view, dt);
+      updateDefenders(f.perches, f.view, dt, f.hall ?? undefined);
       stepShots();
       if (!scene) { for (const [v, e] of people) e.actor.object.visible = false; return; }
       const view = f.view;
@@ -372,6 +377,8 @@ export async function createVillage3d(stage, P) {
       },
       shoot(kind, from, to) { shot(kind, from, to); },
       get list() { return [...defenders.keys()]; },
+      /** For tests: each defender's facing now and the way out from the town hall (radians). */
+      facing(hall) { return [...defenders.values()].map((d) => ({ id: d.id, now: d.actor.object.rotation.y, out: outward(d, hall) })); },
     },
     dispose() {
       for (const e of people.values()) e.actor.dispose();

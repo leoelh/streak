@@ -28,7 +28,7 @@
 
 import {
   BALANCE, DEFENSES, TRAPS, PASSIVE, countsToward, troopAt, buildingAt, abilityAt, guardAt, serverRules,
-} from './keep-balance.js?v=91';
+} from './keep-balance.js?v=92';
 
 export function mulberry32(seed) {
   let a = seed >>> 0;

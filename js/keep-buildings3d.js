@@ -14,9 +14,9 @@
  * palette, shared.
  */
 
-import { HIDDEN_FROM_SCOUTS, levelNow, isBuilding, buildProgress } from './keep-data.js?v=91';
-import { rangeOf } from './keep-ranges.js?v=91';
-import { instanced } from './keep-world3d.js?v=91';
+import { HIDDEN_FROM_SCOUTS, levelNow, isBuilding, buildProgress } from './keep-data.js?v=92';
+import { rangeOf } from './keep-ranges.js?v=92';
+import { instanced } from './keep-world3d.js?v=92';
 
 const rgb = (THREE, c) => new THREE.Color().setRGB(c[0] / 255, c[1] / 255, c[2] / 255, THREE.SRGBColorSpace);
 
@@ -1228,7 +1228,7 @@ export function createBuildings(THREE, kit, root, valley, P) {
       if (e.aim && t - e.aim.at < 6) want = Math.atan2(e.aim.x - e.x, e.aim.z - e.z);
       else {
         // idle: look out away from the middle of the keep, sweeping slowly
-        const out = Math.atan2(e.x - 16, e.z - 16);
+        const out = Math.atan2(e.x - hall.x, e.z - hall.z);
         want = out + Math.sin(t * 0.25 + e.seed * 20) * 0.9;
       }
       let d = want - L.turret.rotation.y;
@@ -1244,6 +1244,7 @@ export function createBuildings(THREE, kit, root, valley, P) {
 
   let lastT = null;
   const perchList = [];
+  const hall = { x: 16, z: 16 };   // the town hall's middle (tiles): the defences look away from it
   function update(f) {
     const { data, now, t } = f;
     const dt = lastT === null ? 0 : Math.min(0.1, Math.max(0, t - lastT));
@@ -1285,6 +1286,7 @@ export function createBuildings(THREE, kit, root, valley, P) {
       e.x = b.x + d.width / 2;
       e.z = b.y + d.height / 2;
       e.level = level;
+      if (b.type === 'townhall') { hall.x = e.x; hall.z = e.z; }
       animateLive(e, t, dt);
       // the ground it stands on, and its contact shadow
       if (!NO_GROUND.has(b.type) && padN < 300) {
@@ -1406,6 +1408,8 @@ export function createBuildings(THREE, kit, root, valley, P) {
 
   return {
     update,
+    /** The town hall's middle (tiles): what the defences face away from. */
+    hall,
     /** Where each defence's defender stands: [{ id, type, x, z, y, level, seed }] (tiles). */
     perches() {
       perchList.length = 0;
