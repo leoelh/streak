@@ -16,11 +16,11 @@
  * in keep-art-buildings.js, the landscape in keep-world.js.
  */
 
-import { characterInfo, RARITIES } from './keep-data.js?v=100';
+import { characterInfo, RARITIES } from './keep-data.js?v=101';
 import {
   TAU, rgba, mix, shade, rrect, circle, ellipse, paint, pathOf, line, blob, canvasScale, litGrad,
-} from './keep-paint.js?v=100';
-import { drawRig, villagerLook, HATS } from './keep-rig.js?v=100';
+} from './keep-paint.js?v=101';
+import { drawRig, villagerLook, HATS } from './keep-rig.js?v=101';
 
 export { rgba, mix };
 export const TILE = 32;      // world pixels per tile, across
@@ -797,7 +797,8 @@ export const ENEMY_ART = {
 };
 
 /** Keys the raid uses for pieces that aren't heroes. */
-const ALIASES = { mossling: 'golem', stoneling: 'stonegolem' };
+// heroes with no painted drawing of their own borrow one (they're drawn in 3D; this is the painted keep's and the campaign's)
+const ALIASES = { mossling: 'golem', stoneling: 'stonegolem', shadow: 'rogue', captain: 'knight', necromancer: 'wizard', berserker: 'giant', paladin: 'knight', sniper: 'archer', skeleton: 'wallbreaker' };
 
 /**
  * Draws a character standing on (cx, cy), `size` pixels tall.

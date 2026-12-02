@@ -35,7 +35,7 @@
 
 import {
   BALANCE, DEFENSES, TRAPS, PASSIVE, countsToward, troopAt, buildingAt, abilityAt, guardAt, serverRules, toolsFor, raidGrowth, levelFactor,
-} from './keep-balance.js?v=100';
+} from './keep-balance.js?v=101';
 
 export function mulberry32(seed) {
   let a = seed >>> 0;
@@ -413,7 +413,7 @@ export function createBattle({ layout, seed, deck, defenders = [], balance = BAL
   }
 
   // rage makes a troop hit harder while it's in the ring
-  const hitOf = (u) => (u.rage > 0 ? u.damage * u.rageDamage : u.damage);
+  const hitOf = (u) => (u.rage > 0 ? u.damage * u.rageDamage : u.damage) * u.boost;
   const damageTo = (u, b) => (b.type === 'wall' && u.wallMultiplier ? hitOf(u) * u.wallMultiplier : hitOf(u));
 
   /** Who can hit whom: nothing on foot without a bow reaches a flyer. */
@@ -450,6 +450,13 @@ export function createBattle({ layout, seed, deck, defenders = [], balance = BAL
       freezes: s.freezes ?? null,
       freezeCd: 0,
       taunt: Boolean(s.taunt),
+      hidden: Math.round((s.stealth ?? 0) * tps),   // ticks unseen: nothing can target it
+      aura: s.aura ?? null,
+      berserk: s.berserk ?? null,
+      raise: s.raise ?? null,
+      raiseCd: 0,
+      siege: Boolean(s.siege),
+      boost: 1,           // a captain's aura on it this tick
       rage: 0,            // ticks of rage left (refreshed while in a rage ring)
       rageDamage: 1,
       rageSpeed: 1,
@@ -635,6 +642,10 @@ export function createBattle({ layout, seed, deck, defenders = [], balance = BAL
     if (u.takeTicks > 0) u.takeTicks -= 1;
     if (u.rage > 0) u.rage -= 1;
     if (u.charging > 0) u.charging -= 1;
+    if (u.hidden > 0) u.hidden -= 1;
+    if (u.raiseCd > 0) u.raiseCd -= 1;
+    // a berserker hurt below half rages until he's healed
+    if (u.berserk && u.hp < u.maxHp * u.berserk.below) { u.rage = Math.max(u.rage, 2); u.rageDamage = u.berserk.damage; u.rageSpeed = u.berserk.speed; }
     if (u.targets === 'allies') { stepHealer(u); return; }
 
     if (!engage(u)) march(u);
@@ -718,11 +729,11 @@ export function createBattle({ layout, seed, deck, defenders = [], balance = BAL
     if (u.cooldown > 0) u.cooldown -= 1;
     if (u.targets === 'allies') { stepHealer(u); return; }
     let foe = u.foe ? unitById(u.foe) : null;
-    if (foe && (!foe.alive || sq(foe.x - u.home.x) + sq(foe.y - u.home.y) > sq(u.leash))) foe = null;
+    if (foe && (!foe.alive || foe.hidden > 0 || sq(foe.x - u.home.x) + sq(foe.y - u.home.y) > sq(u.leash))) foe = null;
     if (!foe) {
       let bestD = sq(u.aggro);
       for (const o of state.units) {
-        if (o.team !== 'atk' || !o.alive || !canStrike(u, o)) continue;
+        if (o.team !== 'atk' || !o.alive || o.hidden > 0 || !canStrike(u, o)) continue;
         // Archer guards on the wall shoot what's in range; the rest guard their post.
         const d = u.step > 0 ? sq(o.x - u.home.x) + sq(o.y - u.home.y) : sq(o.x - u.x) + sq(o.y - u.y);
         const limit = u.step > 0 ? bestD : Math.min(bestD, sq(u.range));
@@ -785,7 +796,7 @@ export function createBattle({ layout, seed, deck, defenders = [], balance = BAL
     const half = Math.max(b.w, b.h) / 2;
     const reachG = d.range + half;
     const reachA = d.range + d.airRange + half;
-    const inReach = (u) => u.alive && u.team === 'atk' && (u.flying ? d.air : d.ground)
+    const inReach = (u) => u.alive && u.team === 'atk' && u.hidden <= 0 && (u.flying ? d.air : d.ground)
       && sq(u.x - b.cx) + sq(u.y - b.cy) <= sq(u.flying ? reachA : reachG);
     let target = b.target >= 0 ? unitById(b.target) : null;
     if (target && !inReach(target)) target = null;
@@ -1051,6 +1062,21 @@ export function createBattle({ layout, seed, deck, defenders = [], balance = BAL
       }
     }
     if (A.burn) addBurn(cx, cy, r, A.burn.dps, A.burn.seconds);
+    if (A.stealth) {
+      for (const o of state.units) if (o.alive && o.team === 'atk' && o.key === key) o.hidden = Math.max(o.hidden, Math.round(A.stealth * tps));
+    }
+    if (A.rage) {
+      for (const o of state.units) {
+        if (!o.alive || o.team !== 'atk' || (o !== u && sq(o.x - cx) + sq(o.y - cy) > sq(r))) continue;
+        o.rage = Math.max(o.rage, Math.round(A.rage.seconds * tps));
+        o.rageDamage = A.rage.damage;
+        o.rageSpeed = A.rage.speed;
+      }
+    }
+    if (A.selfHeal) {
+      u.hp = Math.min(u.maxHp, u.hp + Math.round(u.maxHp * A.selfHeal));
+      events.push({ type: 'heal', id: u.id, x: u.x, y: u.y, r: 0.6, team: 'atk' });
+    }
     if (A.summon) {
       for (let i = 0; i < A.summon.count; i += 1) {
         spawnTroop(A.summon.key, levels[key] ?? 1, Math.min(F, Math.max(0, u.x + (rng() - 0.5) * 1.2)), Math.min(F, Math.max(0, u.y + (rng() - 0.5) * 1.2)));
@@ -1073,6 +1099,22 @@ export function createBattle({ layout, seed, deck, defenders = [], balance = BAL
       if (w >= 0 && buildings[w].type === 'wall' && !buildings[w].destroyed) pressure[w] += 1;
     }
 
+    // auras: a captain's makes allies near him hit harder; a paladin's heals them every second
+    for (const u of state.units) u.boost = 1;
+    for (const c of state.units) {
+      if (!c.alive || c.team !== 'atk' || !c.aura) continue;
+      const r2 = sq(c.aura.radius);
+      const healNow = c.aura.heal && state.tick % tps === 0;
+      for (const o of state.units) {
+        if (!o.alive || o.team !== 'atk' || sq(o.x - c.x) + sq(o.y - c.y) > r2) continue;
+        if (c.aura.damage && o !== c && o.boost < c.aura.damage) o.boost = c.aura.damage;
+        if (healNow && o.hp < o.maxHp) {
+          o.hp = Math.min(o.maxHp, o.hp + Math.round(c.aura.heal * levelFactor(c.level, growth)));
+          events.push({ type: 'heal', id: o.id, x: o.x, y: o.y, r: 0.4, team: 'atk' });
+        }
+      }
+    }
+
     for (const u of state.units) {
       if (!u.alive) continue;
       if (u.team === 'atk') stepUnit(u);
@@ -1092,6 +1134,21 @@ export function createBattle({ layout, seed, deck, defenders = [], balance = BAL
           const ox = u.onDeath.count === 1 ? 0 : (i / (u.onDeath.count - 1) - 0.5) * 0.9;
           born.push([u.onDeath.key, u.level, u.x + ox, u.y + 0.2]);
         }
+      }
+    }
+    // a necromancer near someone who fell this tick raises a skeleton there
+    let raised = state.units.filter((o) => o.alive && o.key === 'skeleton').length + born.filter((b) => b[0] === 'skeleton').length;
+    for (const dead of state.units) {
+      if (dead.alive || dead.raisedFrom || dead.key === 'skeleton' || dead.siege) continue;
+      dead.raisedFrom = true;
+      for (const n of state.units) {
+        if (!n.alive || !n.raise || n.raiseCd > 0 || raised >= n.raise.max) continue;
+        if (sq(n.x - dead.x) + sq(n.y - dead.y) > sq(n.raise.radius)) continue;
+        n.raiseCd = Math.round(n.raise.every * tps);
+        raised += 1;
+        born.push(['skeleton', n.level, dead.x, dead.y]);
+        events.push({ type: 'raise', id: n.id, x: dead.x, y: dead.y });
+        break;
       }
     }
     state.units = state.units.filter((u) => u.alive);

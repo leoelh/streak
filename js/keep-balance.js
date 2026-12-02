@@ -128,7 +128,19 @@ export const BALANCE = {
     skyrider: { energy: 5, count: 1, health: 700, damage: 95, hitSpeed: 1.2, speed: 1.6, range: 1.4, targets: 'any', flying: true, weakTo: { archer: 1.5 } },
     frostwitch: { energy: 6, count: 1, health: 600, damage: 85, hitSpeed: 1.3, speed: 1.0, range: 3.5, targets: 'any', projectile: 'frost', freezes: { seconds: 3, every: 8 } },
     stonegolem: { energy: 8, count: 1, health: 5200, damage: 180, hitSpeed: 2.4, speed: 0.45, range: 0.9, targets: 'defenses', onDeath: { key: 'stoneling', count: 3 }, taunt: true },
-    // Not cards: what the golems break into, and the tamer's wolves.
+    // The six from the 24-hero roster. stealth: lands unseen for that many
+    // seconds; aura: allies within `radius` hit `damage` times as hard, or heal
+    // `heal` a second; berserk: below `below` of its health it rages; raise:
+    // something that dies within `radius` gets up again as a skeleton (one
+    // every `every` seconds, at most `max` up at once).
+    shadow: { energy: 3, count: 1, health: 380, damage: 130, hitSpeed: 0.9, speed: 1.8, range: 0.8, targets: 'defenses', stealth: 2 },
+    captain: { energy: 5, count: 1, health: 1100, damage: 85, hitSpeed: 1.1, speed: 1.0, range: 0.8, targets: 'any', aura: { radius: 3, damage: 1.25 } },
+    necromancer: { energy: 5, count: 1, health: 460, damage: 70, hitSpeed: 1.3, speed: 1.0, range: 3.2, targets: 'any', projectile: 'orb', raise: { radius: 6, every: 3, max: 6 } },
+    berserker: { energy: 4, count: 1, health: 820, damage: 95, hitSpeed: 1.0, speed: 1.3, range: 0.8, targets: 'any', berserk: { below: 0.5, damage: 1.5, speed: 1.3 } },
+    paladin: { energy: 7, count: 1, health: 2600, damage: 120, hitSpeed: 1.3, speed: 0.85, range: 0.8, targets: 'any', taunt: true, aura: { radius: 2.5, heal: 18 } },
+    sniper: { energy: 4, count: 1, health: 300, damage: 150, hitSpeed: 2.2, speed: 1.0, range: 6, targets: 'defenses', projectile: 'bolt' },
+    // Not cards: what the golems break into, the tamer's wolves, the necromancer's skeletons.
+    skeleton: { energy: 0, count: 1, health: 260, damage: 45, hitSpeed: 1.0, speed: 1.3, range: 0.8, targets: 'any' },
     mossling: { energy: 0, count: 1, health: 700, damage: 70, hitSpeed: 1.2, speed: 0.9, range: 0.8, targets: 'any' },
     stoneling: { energy: 0, count: 1, health: 600, damage: 60, hitSpeed: 1.2, speed: 0.9, range: 0.8, targets: 'any' },
     wolf: { energy: 0, count: 1, health: 480, damage: 62, hitSpeed: 0.8, speed: 1.8, range: 0.8, targets: 'any' },
@@ -168,6 +180,12 @@ export const BALANCE = {
     skyrider: { name: 'Dive bomb', blurb: 'Dives on its target: a heavy hit and a 2s stun.', charge: 8, at: 'target', radius: 1, damage: 240, freeze: 2 },
     frostwitch: { name: 'Blizzard', blurb: 'Freezes every defence within 4 tiles for 3s.', charge: 10, at: 'self', radius: 4, freeze: 3 },
     stonegolem: { name: 'Earthquake', blurb: 'Shakes every building within 3 tiles; walls crumble.', charge: 12, at: 'self', radius: 3, damage: 130, wallMultiplier: 3 },
+    shadow: { name: 'Vanish', blurb: 'Every Shadow Rogue on the field turns invisible for 3s: no defence or guard can target them.', charge: 6, at: 'self', stealth: 3 },
+    captain: { name: 'Rally', blurb: 'Troops within 3.5 tiles move 30% faster and hit 40% harder for 6s.', charge: 8, at: 'self', radius: 3.5, rage: { seconds: 6, damage: 1.4, speed: 1.3 } },
+    necromancer: { name: 'Raise the dead', blurb: 'Three skeletons climb out of the ground and fight.', charge: 10, at: 'self', summon: { key: 'skeleton', count: 3 } },
+    berserker: { name: 'Bloodlust', blurb: 'Heals a third of his health and rages for 6s.', charge: 8, at: 'self', radius: 0.5, selfHeal: 0.33, rage: { seconds: 6, damage: 1.5, speed: 1.3 } },
+    paladin: { name: 'Holy light', blurb: 'Heals every troop within 4 tiles by 350, and they take half damage for 5s.', charge: 12, at: 'self', radius: 4, heal: 350, buff: { take: 0.5, seconds: 5 } },
+    sniper: { name: 'Headshot', blurb: 'One huge bolt on its target: a heavy hit and a 1.5s stun.', charge: 8, at: 'target', radius: 0.5, damage: 480, freeze: 1.5 },
   },
 
   /**
@@ -451,6 +469,12 @@ export const BALANCE = {
       skyrider: { as: 'scout', name: 'Dive bomb', blurb: 'Swoops on the toughest enemy in reach and stuns it.', cooldown: 11, damage: 120, stun: 2.2, range: 240 },
       frostwitch: { as: 'golem', name: 'Deep freeze', blurb: 'Freezes every enemy round her solid.', cooldown: 18, damage: 50, radius: 100, root: 3.5 },
       stonegolem: { as: 'giant', name: 'Boulder toss', blurb: 'Hurls a boulder that stuns everything it lands on.', cooldown: 15, damage: 95, radius: 58, stun: 2.6, range: 220 },
+      shadow: { as: 'rogue', name: 'Shadow step', blurb: 'Slips through up to five enemies in a line, unseen.', cooldown: 11, damage: 60, targets: 5, range: 180 },
+      captain: { as: 'knight', name: 'Rally cry', blurb: 'A war cry round him: enemies thrown back.', cooldown: 13, damage: 55, radius: 66, knockback: 50 },
+      necromancer: { as: 'golem', name: 'Grasping dead', blurb: 'Bony hands hold every enemy round him to the spot.', cooldown: 17, damage: 45, radius: 95, root: 3 },
+      berserker: { as: 'knight', name: 'Whirlwind', blurb: 'Spins through everything round him and throws it back.', cooldown: 11, damage: 70, radius: 60, knockback: 44 },
+      paladin: { as: 'healer', name: 'Holy light', blurb: 'Heals every friend near him and slows every enemy.', cooldown: 18, heal: 160, radius: 100, slow: 0.5, slowFor: 4 },
+      sniper: { as: 'scout', name: 'Headshot', blurb: 'One bolt at the toughest enemy in reach: a big hit and a stun.', cooldown: 12, damage: 140, stun: 1.8, range: 300 },
     },
 
     spells: {
@@ -855,6 +879,7 @@ export function abilityAt(key, level = 1, balance = BALANCE) {
     wallDamage: a.wallDamage ? Math.round(a.wallDamage * k) : 0,
     heal: a.heal ? Math.round(a.heal * k) : 0,
     burn: a.burn ? { ...a.burn, dps: Math.round(a.burn.dps * k) } : null,
+    rage: a.rage ?? null,
   };
 }
 

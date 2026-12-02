@@ -13,7 +13,7 @@
  * imports nothing.
  */
 
-import { troopAt, BALANCE, raidGrowth } from './keep-balance.js?v=100';
+import { troopAt, BALANCE, raidGrowth } from './keep-balance.js?v=101';
 
 export const GAME_NAME = 'Kindlekeep';
 /** The plot, tiles across and down (BALANCE.land.grid). */
@@ -70,15 +70,15 @@ export const CHARACTERS = [
   },
   {
     key: 'ram', name: 'Oakhorn Ram', rarity: 'epic', role: 'Wall breaker',
-    blurb: 'A log on wheels with a very hard head. Goes for walls first and hits them three times as hard.',
+    blurb: 'A horned brute behind a spiked shield, with a very hard head. Goes for walls first and hits them three times as hard.',
   },
   {
     key: 'golem', name: 'Moss Golem', rarity: 'legendary', role: 'Unstoppable tank',
-    blurb: 'An old hill that woke up. Slow, enormous, and when it finally falls it breaks into mosslings.',
+    blurb: 'An old warrior grown over with moss, fists like boulders. Slow, enormous, and when it finally falls it breaks into mosslings.',
   },
   {
     key: 'wallbreaker', name: 'Wall Breaker', rarity: 'common', role: 'Demolition',
-    blurb: 'Small, quick and carrying far too much powder. Runs at the wall in the way and blows a hole in it.',
+    blurb: 'Little skeleton sappers with a powder bomb in each hand. Run at the wall in the way and blow a hole in it.',
   },
   {
     key: 'shieldmaiden', name: 'Shield Maiden', rarity: 'rare', role: 'Shield tank',
@@ -106,9 +106,68 @@ export const CHARACTERS = [
   },
   {
     key: 'stonegolem', name: 'Stone Golem', rarity: 'legendary', role: 'Huge tank',
-    blurb: 'A cliff that learned to walk. Very slow, very hard, and it breaks into three stonelings when it falls.',
+    blurb: 'A giant of old bone and stone with a skull shield. Very slow, very hard, and it breaks into three stonelings when it falls.',
+  },
+  {
+    key: 'shadow', name: 'Shadow Rogue', rarity: 'rare', role: 'Stealth assassin',
+    blurb: 'A hooded skeleton with two blades. Lands unseen, and goes for the defences before they know she’s there.',
+  },
+  {
+    key: 'captain', name: 'Banner Captain', rarity: 'epic', role: 'Leader (aura)',
+    blurb: 'A great two-handed sword and a voice that carries: troops near him hit a quarter harder.',
+  },
+  {
+    key: 'necromancer', name: 'Necromancer', rarity: 'epic', role: 'Raises the dead',
+    blurb: 'Whoever falls near him, friend or foe, gets up again as a skeleton on his side.',
+  },
+  {
+    key: 'berserker', name: 'Berserker', rarity: 'rare', role: 'Rages when hurt',
+    blurb: 'An axe in each hand. Hurt him past half and he only gets faster and angrier.',
+  },
+  {
+    key: 'paladin', name: 'Paladin', rarity: 'legendary', role: 'Holy tank',
+    blurb: 'Shield, sword and a quiet light round him that heals everyone close every second.',
+  },
+  {
+    key: 'sniper', name: 'Bone Sniper', rarity: 'rare', role: 'Long-range vs defences',
+    blurb: 'A skeleton with a heavy crossbow. Picks defences off from six tiles away, slowly and very hard.',
   },
 ];
+
+/**
+ * How each hero is found (the server enforces it: game_character_types'
+ * unlock and unlock_at, the same table). starter: every keep starts with
+ * them; streak: the habit streak chest at that many days; townhall: in
+ * chests once your town hall reaches that level; campaign: beating that
+ * world's boss (level 20); achievement: that achievement's chest; season:
+ * a season chest from that league or higher.
+ */
+export const UNLOCKS = {
+  knight: { kind: 'starter' }, archer: { kind: 'starter' }, scout: { kind: 'starter' }, wallbreaker: { kind: 'starter' },
+  shieldmaiden: { kind: 'streak', at: 3 }, berserker: { kind: 'streak', at: 7 }, firemage: { kind: 'streak', at: 14 },
+  captain: { kind: 'streak', at: 30 }, frostwitch: { kind: 'streak', at: 60 }, paladin: { kind: 'streak', at: 100 },
+  rogue: { kind: 'townhall', at: 1 }, healer: { kind: 'townhall', at: 1 }, monk: { kind: 'townhall', at: 1 },
+  bomber: { kind: 'townhall', at: 2 }, sniper: { kind: 'townhall', at: 2 }, wizard: { kind: 'townhall', at: 3 }, skyrider: { kind: 'townhall', at: 4 },
+  shadow: { kind: 'campaign', at: 1 }, ram: { kind: 'campaign', at: 2 }, tamer: { kind: 'campaign', at: 3 }, giant: { kind: 'campaign', at: 4 }, golem: { kind: 'campaign', at: 5 },
+  stonegolem: { kind: 'achievement', key: 'raids_25' },
+  necromancer: { kind: 'season', key: 'gold' },
+};
+const WORLD_NAMES = ['Green Valley', 'Desert Canyon', 'Frozen Peaks', 'Murk Swamp', 'Ember Lands'];
+
+/** How to find a hero, in words ("Reach a 7-day habit streak"). */
+export function unlockText(key) {
+  const u = UNLOCKS[key];
+  if (!u) return 'Found in chests.';
+  switch (u.kind) {
+    case 'starter': return 'Every keep starts with this hero.';
+    case 'streak': return `Reach a ${u.at}-day habit streak: the streak chest brings this hero.`;
+    case 'townhall': return u.at <= 1 ? 'Found in chests from the start: tick habits for daily chests.' : `Found in chests once your town hall reaches level ${u.at}.`;
+    case 'campaign': return `Beat the boss of ${WORLD_NAMES[u.at - 1]} (world ${u.at}, level 20) in the campaign.`;
+    case 'achievement': return `Unlock the “${BALANCE.rivalry.achievements.find((a) => a.key === u.key)?.name ?? u.key}” achievement and open its chest.`;
+    case 'season': return `Finish a season in the ${u.key[0].toUpperCase()}${u.key.slice(1)} league or higher and open the season chest.`;
+    default: return 'Found in chests.';
+  }
+}
 
 /** The keep's guards, by kind. Cost, training time and town hall come from game_guard_types. */
 export const GUARDS = {

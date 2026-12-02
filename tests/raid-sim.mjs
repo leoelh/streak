@@ -347,6 +347,61 @@ function replayTest() {
     check(same && kinds('spell:') > 0 && kinds('siege:') > 0, `town hall 5, seed ${seed}: replay with ${tools} matches`);
     console.log(`  town hall 5, seed ${seed}: ${a.stars}★ ${a.destruction}%, ${tools}, replay ${same ? 'matches' : 'DIFFERS'}`);
   }
+  // The six from the 24-hero roster: their mechanics happen, and their raids replay exactly.
+  for (const seed of [5, 41]) {
+    const row = balanceLib.ROWS[1];
+    const { layout, defenders, th } = row.keep();
+    const deck = deckOf(['paladin', 'captain', 'berserker', 'necromancer', 'shadow', 'sniper', 'wallbreaker', 'knight'], 3);
+    const live = createBattle({ layout, seed, deck, defenders, tools: { th } });
+    const seen = { hidden: 0, boosted: 0, raised: 0, berserk: 0, healed: 0, specials: 0 };
+    const spot = [];
+    for (let y = 1; y < 37 && !spot.length; y += 0.5) for (let x = 0.5; x < 4; x += 0.5) if (live.canDrop(x, y)) { spot.push(x, y); break; }
+    let next = 0;
+    while (!live.state.over) {
+      const S = live.state;
+      if (S.tick >= next) {
+        for (const key of live.hand()) if (S.energy >= (live.rules.energy[key] ?? 1e9)) { if (!live.deploy(key, spot[0], spot[1])) { next = S.tick + 40; break; } }
+        for (const { key } of deck) { const st = live.abilityState(key); if (st?.ready) live.useAbility(key); }
+      }
+      for (const u of S.units) {
+        if (!u.alive || u.team !== 'atk') continue;
+        if (u.hidden > 0) seen.hidden += 1;
+        if (u.boost > 1) seen.boosted += 1;
+        if (u.berserk && u.rage > 0 && u.hp < u.maxHp * u.berserk.below) seen.berserk += 1;
+      }
+      for (const e of live.step()) {
+        if (e.type === 'raise') seen.raised += 1;
+        if (e.type === 'heal') seen.healed += 1;
+      }
+    }
+    seen.specials = live.state.deploys.filter((d) => d.ability).length;
+    const a = live.result();
+    const replay = createReplay({ layout, seed, deck, defenders, deploys: live.state.deploys, tools: { th } });
+    while (!replay.state.over && replay.state.tick < a.ticks) replay.step();
+    if (!replay.state.over) replay.retreat();
+    const b = replay.result();
+    const same = a.stars === b.stars && a.destruction === b.destruction && JSON.stringify(a.destroyed) === JSON.stringify(b.destroyed) && JSON.stringify(a.fallen) === JSON.stringify(b.fallen);
+    check(same, `new heroes, seed ${seed}: replay matches`);
+    check(seen.hidden > 0 && seen.boosted > 0 && seen.healed > 0 && seen.specials > 0, `new heroes, seed ${seed}: stealth, the captain's aura, the paladin's healing and specials all happened`);
+    console.log(`  new heroes, seed ${seed}: ${a.stars}★ ${a.destruction}%, stealth ${seen.hidden} troop-ticks, aura ${seen.boosted}, berserk ${seen.berserk}, raised ${seen.raised}, heals ${seen.healed}, ${seen.specials} specials, replay ${same ? 'matches' : 'DIFFERS'}`);
+  }
+  // The necromancer: a paladin that falls near him gets up again as a skeleton.
+  {
+    const row = balanceLib.ROWS[1];
+    const { layout, defenders, th } = row.keep();
+    const deck = deckOf(['paladin', 'necromancer', 'knight', 'berserker'], 3);
+    const b = createBattle({ layout, seed: 5, deck, defenders, tools: { th } });
+    let spot = null;
+    for (let y = 1; y < 37 && !spot; y += 0.5) for (let x = 0.5; x < 4; x += 0.5) if (b.canDrop(x, y)) { spot = [x, y]; break; }
+    let raised = 0;
+    while (!b.state.over) {
+      const key = b.hand()[0];
+      if (b.state.energy >= (b.rules.energy[key] ?? 1e9)) b.deploy(key, spot[0], spot[1]);
+      for (const e of b.step()) if (e.type === 'raise') raised += 1;
+    }
+    check(raised > 0, 'the necromancer raises the fallen');
+    console.log(`  necromancer: ${raised} raised`);
+  }
 }
 
 /* -------------------------------------------------------------- output -- */

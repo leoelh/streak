@@ -118,7 +118,13 @@ insert into public.game_battle_rules (id, rules) values (1, '{
     "tamer": 5000,
     "skyrider": 5000,
     "frostwitch": 6000,
-    "stonegolem": 8000
+    "stonegolem": 8000,
+    "shadow": 3000,
+    "captain": 5000,
+    "necromancer": 5000,
+    "berserker": 4000,
+    "paladin": 7000,
+    "sniper": 4000
   },
   "charge": {
     "knight": 160,
@@ -138,7 +144,13 @@ insert into public.game_battle_rules (id, rules) values (1, '{
     "tamer": 200,
     "skyrider": 160,
     "frostwitch": 200,
-    "stonegolem": 240
+    "stonegolem": 240,
+    "shadow": 120,
+    "captain": 160,
+    "necromancer": 200,
+    "berserker": 160,
+    "paladin": 240,
+    "sniper": 160
   },
   "cooldown": {
     "knight": 160,
@@ -158,7 +170,13 @@ insert into public.game_battle_rules (id, rules) values (1, '{
     "tamer": 200,
     "skyrider": 160,
     "frostwitch": 200,
-    "stonegolem": 240
+    "stonegolem": 240,
+    "shadow": 160,
+    "captain": 160,
+    "necromancer": 200,
+    "berserker": 160,
+    "paladin": 240,
+    "sniper": 160
   },
   "spells": {
     "fireball": {
