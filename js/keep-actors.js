@@ -19,8 +19,8 @@
  * in diagonal pairs), sitting, and a curl-up.
  */
 
-import { loadModel, toX, toZ, ELEVATION } from './keep-3d.js?v=88';
-import { TILE } from './keep-art.js?v=88';
+import { loadModel, toX, toZ, ELEVATION } from './keep-3d.js?v=89';
+import { TILE } from './keep-art.js?v=89';
 
 /**
  * How tall people stand, in tiles, next to buildings: a cottage is about 1.9
@@ -302,6 +302,7 @@ function createPerson(THREE, root, clips, natural, look) {
  * 'goat' | 'horse' | 'chicken'.
  */
 export function createAnimal(THREE, kind, mats) {
+  if (kind === 'rio' || kind === 'leah') return createCat(THREE, kind, mats);
   const S = {
     rio: { len: 0.34, h: 0.17, leg: 0.11, head: 0.13, coat: 'black', size: 1 },
     leah: { len: 0.33, h: 0.16, leg: 0.11, head: 0.13, coat: 'white', size: 1 },
@@ -410,6 +411,156 @@ export function createAnimal(THREE, kind, mats) {
   };
 }
 
+/**
+ * Rio and Leah: proper low-poly cats. A rounded, faceted body and head,
+ * pointed ears, a muzzle and a pink nose, eyes that catch the light, four
+ * legs with round paws, and a tail of five joints that curves and sways.
+ * Three poses, blended: walking (legs in diagonal pairs, a little bob, the
+ * tail up), sitting (haunches folded, front legs straight, tail round the
+ * feet) and curled up (lying down, head turned onto the paws, the tail
+ * wrapped round). Rio is black with a white chest and white paws and green
+ * eyes; Leah is white with orange ears, an orange patch on her back and an
+ * orange tail, and amber eyes.
+ */
+const catGeos = new WeakMap();
+function catGeometry(THREE) {
+  let g = catGeos.get(THREE);
+  if (!g) {
+    g = {
+      ball: new THREE.SphereGeometry(1, 9, 7),
+      ear: new THREE.ConeGeometry(1, 1, 4).translate(0, 0.5, 0),
+      leg: new THREE.CylinderGeometry(1, 0.85, 1, 6).translate(0, -0.5, 0),
+      tail: new THREE.CylinderGeometry(0.85, 1, 1, 6).translate(0, 0.5, 0),
+      box: new THREE.BoxGeometry(1, 1, 1),
+    };
+    catGeos.set(THREE, g);
+  }
+  return g;
+}
+
+function createCat(THREE, kind, M) {
+  const G = catGeometry(THREE);
+  const rio = kind === 'rio';
+  const coat = rio ? M.catBlack : M.catWhite;
+  const accent = rio ? M.catWhite : M.catOrange;     // Rio's chest and paws; Leah's ears, patch and tail
+  const SCALE = 1.12;            // next to people about knee-high to shoulder (SIZES)
+  const LEG = 0.13;              // leg length
+  const H = LEG + 0.075;         // the body's middle above the ground
+  const root = new THREE.Group();
+  const cat = new THREE.Group();
+  cat.scale.setScalar(SCALE);
+  root.add(cat);
+  const mesh = (geo, mat, x, y, z, sx, sy, sz, parent) => {
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(x, y, z);
+    m.scale.set(sx, sy, sz);
+    m.castShadow = true;
+    (parent ?? cat).add(m);
+    return m;
+  };
+  // the body pivots at the hips, so sitting tips the front up
+  const hips = new THREE.Group();
+  hips.position.set(0, H, -0.1);
+  cat.add(hips);
+  const torso = mesh(G.ball, coat, 0, 0.005, 0.1, 0.1, 0.085, 0.19, hips);
+  mesh(G.ball, coat, 0, 0.02, 0.2, 0.085, 0.08, 0.09, hips);          // the shoulders
+  if (rio) mesh(G.ball, accent, 0, -0.02, 0.255, 0.06, 0.065, 0.04, hips);   // white chest
+  else mesh(G.ball, accent, 0.01, 0.065, 0.06, 0.065, 0.035, 0.09, hips);      // orange patch on her back
+  // the head, on the shoulders
+  const head = new THREE.Group();
+  head.position.set(0, 0.075, 0.27);
+  hips.add(head);
+  mesh(G.ball, coat, 0, 0.02, 0, 0.078, 0.068, 0.072, head);
+  mesh(G.ball, rio ? coat : M.catWhite, 0, -0.008, 0.055, 0.04, 0.03, 0.03, head);   // muzzle
+  mesh(G.box, M.catNose, 0, 0.004, 0.083, 0.016, 0.011, 0.01, head);
+  for (const sx of [-1, 1]) {
+    const ear = mesh(G.ear, rio ? coat : accent, sx * 0.042, 0.065, -0.008, 0.03, 0.055, 0.022, head);
+    ear.rotation.z = -sx * 0.32;
+    ear.rotation.y = sx * 0.3;
+    const eye = mesh(G.ball, rio ? M.green : M.amber, sx * 0.03, 0.03, 0.06, 0.016, 0.019, 0.01, head);
+    eye.castShadow = false;
+  }
+  // four legs, each from its own hip or shoulder, with a paw
+  const legs = [];
+  for (const [sx, front] of [[-1, true], [1, true], [-1, false], [1, false]]) {
+    const pivot = new THREE.Group();
+    pivot.position.set(sx * 0.055, H - 0.02, front ? 0.15 : -0.08);
+    cat.add(pivot);
+    mesh(G.leg, coat, 0, 0, 0, 0.024, LEG, 0.024, pivot);
+    mesh(G.ball, rio ? accent : coat, 0, -LEG + 0.01, 0.01, 0.03, 0.022, 0.036, pivot);
+    legs.push({ pivot, front, phase: (sx > 0) === front ? 0 : Math.PI });
+  }
+  // the tail: five joints from the base, each a pivot
+  const tail = [];
+  let joint = new THREE.Group();
+  joint.position.set(0, 0.035, -0.075);   // on the rump (the torso's back end)
+  hips.add(joint);
+  for (let i = 0; i < 5; i += 1) {
+    const r = 0.022 - i * 0.002;
+    mesh(G.tail, rio ? coat : accent, 0, 0, 0, r, 0.065, r, joint);
+    tail.push(joint);
+    const next = new THREE.Group();
+    next.position.set(0, 0.062, 0);
+    joint.add(next);
+    joint = next;
+  }
+  mesh(G.ball, rio ? coat : accent, 0, 0.01, 0, 0.018, 0.022, 0.018, joint);   // the tip
+
+  let t = Math.random() * 10;
+  let pose = 'walk';
+  let yaw = 0;
+  let wantYaw = 0;
+  let sit = 0;
+  let curl = 0;
+  let stride = 0;
+  return {
+    object: root,
+    setPose(p) { pose = p; },
+    update(dt, speed = 0, face = null) {
+      t += dt;
+      if (face !== null) wantYaw = face;
+      let d = wantYaw - yaw;
+      d = Math.atan2(Math.sin(d), Math.cos(d));
+      yaw += d * Math.min(1, dt * 7);
+      root.rotation.y = yaw;
+      const lying = pose === 'curl' || pose === 'nap';
+      curl += ((lying ? 1 : 0) - curl) * Math.min(1, dt * 3);
+      sit += ((pose === 'sit' && !lying ? 1 : 0) - sit) * Math.min(1, dt * 4);
+      const moving = speed > 0.02 && curl < 0.5 && sit < 0.5;
+      // walking: legs in diagonal pairs at the pace of the ground
+      stride += moving ? (speed / (0.32 * SCALE)) * Math.PI * 2 * dt : 0;
+      const swing = moving ? Math.min(0.75, 0.4 + speed * 0.5) : 0;
+      for (const l of legs) {
+        const walk = Math.sin(stride + l.phase) * swing;
+        // sitting folds the hind legs forward and keeps the front ones upright; curled up, all tucked
+        const sitK = l.front ? 0.55 : -1.25;
+        const curlK = l.front ? 1.45 : -1.45;   // tucked under: front paws back, hind paws forward
+        l.pivot.rotation.x = walk * (1 - sit) * (1 - curl) + sit * sitK * (1 - curl) + curl * curlK;
+        l.pivot.position.y = H - 0.02 - curl * (LEG - 0.02) - (l.front ? 0 : sit * 0.06);
+      }
+      // the body: a bob when walking, tipped up when sitting, down on the ground when curled
+      hips.rotation.x = -sit * 0.62 * (1 - curl);
+      hips.position.y = H - sit * 0.06 - curl * (LEG - 0.005) + (moving ? Math.abs(Math.sin(stride)) * 0.008 : 0);
+      hips.rotation.y = curl * 0.35;
+      hips.rotation.z = curl * 0.22;
+      head.rotation.x = sit * 0.5 + curl * 0.45 + Math.sin(t * 0.8) * 0.04 * (1 - curl);
+      head.rotation.y = curl * 1.25 + (1 - curl) * Math.sin(t * 0.5) * 0.25 * (moving ? 0.3 : 1);
+      head.position.y = 0.075 - curl * 0.05;
+      // the tail: up and curving when walking, round the feet when sitting, wrapped round when curled
+      for (let i = 0; i < tail.length; i += 1) {
+        const sway = Math.sin(t * (moving ? 4.5 : 1.6) - i * 0.6) * (0.18 + i * 0.05) * (1 - curl);
+        const up = i === 0 ? -0.6 : 0.18;                      // the base rises, the rest curls over
+        const down = i === 0 ? -0.95 : 0.06;                   // sitting: out along the ground
+        const wrap = i === 0 ? -1.75 : 0;                      // curled: flat behind
+        tail[i].rotation.x = up * (1 - sit) * (1 - curl) + down * sit * (1 - curl) + wrap * curl;
+        tail[i].rotation.z = sway + curl * (i === 0 ? 0 : 0.55) + sit * (i === 0 ? 0 : 0.5);
+      }
+    },
+    place(x, z, y = 0) { root.position.set(x, y, z); },
+    dispose() {},
+  };
+}
+
 /** The animals' shared materials (from the palette). */
 export function animalMaterials(THREE, P) {
   const c = (v) => new THREE.Color().setRGB(v[0] / 255, v[1] / 255, v[2] / 255, THREE.SRGBColorSpace);
@@ -418,6 +569,9 @@ export function animalMaterials(THREE, P) {
     black: m([38, 34, 40]), white: m([244, 240, 232]), orange: m([226, 132, 52]), green: m([120, 214, 96], { emissive: c([60, 120, 40]) }),
     amber: m([240, 178, 54], { emissive: c([110, 70, 10]) }), tan: m(P.dirtLight), cream: m([236, 228, 206]), bay: m([110, 66, 38]),
     mane: m([44, 30, 24]), horn: m([200, 190, 170]), hen: m([238, 232, 220]), red: m([214, 58, 44]),
+    // the cats: faceted, low-poly fur
+    catBlack: m([40, 36, 44], { flatShading: true, roughness: 0.8 }), catWhite: m([246, 242, 236], { flatShading: true }),
+    catOrange: m([232, 138, 58], { flatShading: true }), catNose: m([232, 150, 160]),
   };
 }
 

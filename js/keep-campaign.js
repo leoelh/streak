@@ -10,26 +10,26 @@
  * (keep.js) through `finish`; nothing here decides gold.
  */
 
-import { el, clear, prefersReducedMotion, fireConfetti, toast } from './ui.js?v=88';
-import { COIN_SVG } from './gold.js?v=88';
-import { BALANCE } from './keep-balance.js?v=88';
-import { createBattle, towerStats, heroStats, heroLevelFor, enemyDef } from './keep-td.js?v=88';
-import { prepareLevelMap, MAP_W, MAP_H } from './keep-maps.js?v=88';
-import { drawCharacter, characterCanvas, readKeepPalette, rgba, worldSkin, ENEMY_ART } from './keep-art.js?v=88';
-import { biome } from './keep-campaign-art.js?v=88';
-import { drawTowerArt } from './keep-art-buildings.js?v=88';
-import { drawTree } from './keep-world.js?v=88';
+import { el, clear, prefersReducedMotion, fireConfetti, toast } from './ui.js?v=89';
+import { COIN_SVG } from './gold.js?v=89';
+import { BALANCE } from './keep-balance.js?v=89';
+import { createBattle, towerStats, heroStats, heroLevelFor, enemyDef } from './keep-td.js?v=89';
+import { prepareLevelMap, MAP_W, MAP_H } from './keep-maps.js?v=89';
+import { drawCharacter, characterCanvas, readKeepPalette, rgba, worldSkin, ENEMY_ART } from './keep-art.js?v=89';
+import { biome } from './keep-campaign-art.js?v=89';
+import { drawTowerArt } from './keep-art-buildings.js?v=89';
+import { drawTree } from './keep-world.js?v=89';
 import {
   beginFrame, bucketFor, clearSprites, blob, gameText,
   canvasScale, fitScale, releaseCanvases, graphics, setGraphics, lowerGraphicsForNow,
   stampMarker, canvasAlive, takeCanvas, giveBack,
-} from './keep-paint.js?v=88';
+} from './keep-paint.js?v=89';
 import {
   paintMapGround, drawRiverShimmer, drawCrackGlow, drawEntrance, bridgeSpots, drawBridge,
   drawProjectile, drawEffect, drawRange, drawHealth, drawStatus,
-} from './keep-campaign-art.js?v=88';
-import { keepSound } from './keep-sound.js?v=88';
-import { characterInfo } from './keep-data.js?v=88';
+} from './keep-campaign-art.js?v=89';
+import { keepSound } from './keep-sound.js?v=89';
+import { characterInfo } from './keep-data.js?v=89';
 
 const C = BALANCE.campaign;
 const TOWER_ART = { archer: ['archer', [1, 3, 5]], cannon: ['cannon', [1, 3, 5]], mage: ['magetower', [1, 2, 3]], barracks: ['barracks', [1, 2, 3]] };

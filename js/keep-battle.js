@@ -15,18 +15,18 @@
  * own randomness is the sim's seeded generator, so a replay is exact.
  */
 
-import { el, clear, prefersReducedMotion, fireConfetti, countUp } from './ui.js?v=88';
-import { COIN_SVG } from './gold.js?v=88';
-import { BALANCE, DEFENSES, TRAPS, buildingAt } from './keep-balance.js?v=88';
-import { createBattle, createReplay, roundPos } from './keep-sim.js?v=88';
-import { releaseCanvases, blob } from './keep-paint.js?v=88';
-import { createBaseScene } from './keep-scene.js?v=88';
-import { TILE, TILT, drawCharacter, characterCanvas, rgba, mix, readKeepPalette } from './keep-art.js?v=88';
-import { HEIGHTS } from './keep-art-buildings.js?v=88';
-import { characterInfo, formatNumber, GUARDS } from './keep-data.js?v=88';
-import { leagueOf, leagueBadge } from './keep-league.js?v=88';
-import { createVillage } from './keep-life.js?v=88';
-import { heroReach, drawRange as drawRangeRing } from './keep-ranges.js?v=88';
+import { el, clear, prefersReducedMotion, fireConfetti, countUp } from './ui.js?v=89';
+import { COIN_SVG } from './gold.js?v=89';
+import { BALANCE, DEFENSES, TRAPS, buildingAt } from './keep-balance.js?v=89';
+import { createBattle, createReplay, roundPos } from './keep-sim.js?v=89';
+import { releaseCanvases, blob } from './keep-paint.js?v=89';
+import { createBaseScene } from './keep-scene.js?v=89';
+import { TILE, TILT, drawCharacter, characterCanvas, rgba, mix, readKeepPalette } from './keep-art.js?v=89';
+import { HEIGHTS } from './keep-art-buildings.js?v=89';
+import { characterInfo, formatNumber, GUARDS } from './keep-data.js?v=89';
+import { leagueOf, leagueBadge } from './keep-league.js?v=89';
+import { createVillage } from './keep-life.js?v=89';
+import { heroReach, drawRange as drawRangeRing } from './keep-ranges.js?v=89';
 
 /** How tall each troop is drawn, in world pixels (a tile is 32 across). */
 // How tall each piece stands on the field. People have adult proportions
