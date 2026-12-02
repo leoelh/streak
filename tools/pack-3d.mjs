@@ -36,11 +36,10 @@ const ANIM = path.join(PACKS, 'KayKit_Character_Animations_1.1', 'Animations', '
 const KIT = {};
 const add = (dir, names) => { for (const n of names) KIT[n.replace(/_blue$/, '')] = `${dir}/${n}.gltf`; };
 add('buildings/blue', ['building_castle_blue', 'building_tower_A_blue', 'building_tower_B_blue', 'building_tower_base_blue',
-  'building_tower_catapult_blue', 'building_archeryrange_blue', 'building_barracks_blue', 'building_blacksmith_blue',
-  'building_church_blue', 'building_home_A_blue', 'building_home_B_blue', 'building_lumbermill_blue', 'building_market_blue',
-  'building_mine_blue', 'building_tavern_blue', 'building_well_blue', 'building_windmill_blue', 'building_watermill_blue']);
+  'building_archeryrange_blue', 'building_barracks_blue', 'building_blacksmith_blue', 'building_home_A_blue', 'building_home_B_blue', 'building_lumbermill_blue', 'building_market_blue',
+  'building_mine_blue', 'building_tavern_blue', 'building_well_blue', 'building_windmill_blue']);
 add('buildings/neutral', ['building_scaffolding', 'building_stage_A', 'building_stage_B', 'building_stage_C', 'building_destroyed',
-  'building_dirt', 'building_grain', 'building_bridge_A', 'wall_straight', 'wall_corner_A_outside', 'fence_wood_straight',
+  'building_dirt', 'building_bridge_A', 'wall_straight', 'wall_corner_A_outside', 'fence_wood_straight',
   'fence_stone_straight']);
 add('decoration/nature', ['tree_single_A', 'tree_single_B', 'tree_single_A_cut', 'tree_single_B_cut', 'trees_A_small', 'trees_A_medium',
   'trees_A_large', 'trees_B_small', 'trees_B_medium', 'trees_B_large', 'trees_A_cut', 'trees_B_cut', 'rock_single_A', 'rock_single_B',
@@ -50,7 +49,7 @@ add('decoration/nature', ['tree_single_A', 'tree_single_B', 'tree_single_A_cut',
 add('decoration/props', ['barrel', 'crate_A_big', 'crate_B_small', 'crate_long_empty', 'sack', 'wheelbarrow', 'resource_lumber',
   'resource_stone', 'flag_blue', 'flag_red', 'flag_green', 'flag_yellow', 'tent', 'weaponrack', 'target', 'bucket_water', 'bucket_arrows',
   'ladder', 'pallet', 'crate_open', 'crate_B_big', 'crate_long_A', 'crate_long_C', 'bucket_empty']);
-add('buildings/neutral', ['fence_wood_straight_gate', 'projectile_catapult']);
+add('buildings/neutral', ['fence_wood_straight_gate']);
 
 /** model (blue key) -> colours packed as UV-only variants */
 // (only the colours the keep uses: each one is a UV array)

@@ -10,16 +10,16 @@
  * edited where they live, on the Tasks page.
  */
 
-import { supabase, describeError } from './supabase.js?v=78';
-import { requireSession, signOut, goTo, PICKER_PAGE } from './auth.js?v=78';
-import { requireActiveProfile } from './profiles.js?v=78';
+import { supabase, describeError } from './supabase.js?v=79';
+import { requireSession, signOut, goTo, PICKER_PAGE } from './auth.js?v=79';
+import { requireActiveProfile } from './profiles.js?v=79';
 import {
   el, clear, toast, topbar, emptyState, setBusy, showBanner, swatchPicker,
   formatDate, todayISO, applyProfileTheme,
-} from './ui.js?v=78';
-import { EVENT_COLOURS, PRIORITIES, eventColour, labelFor } from './constants.js?v=78';
-import { mountGreeting } from './greetings.js?v=78';
-import { claimTaskReward } from './rewards.js?v=78';
+} from './ui.js?v=79';
+import { EVENT_COLOURS, PRIORITIES, eventColour, labelFor } from './constants.js?v=79';
+import { mountGreeting } from './greetings.js?v=79';
+import { claimTaskReward } from './rewards.js?v=79';
 
 const state = {
   profile: null,
