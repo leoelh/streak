@@ -32,7 +32,7 @@
  * (keep-paint.js); figures drawn once (portraits) skip the cache.
  */
 
-import { TAU, rgba, mix, sprite, bucketFor, blob, hash2, rrect } from './keep-paint.js?v=96';
+import { TAU, rgba, mix, sprite, bucketFor, blob, hash2, rrect } from './keep-paint.js?v=97';
 
 /* ============================================================ skeleton == */
 

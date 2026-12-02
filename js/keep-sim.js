@@ -35,7 +35,7 @@
 
 import {
   BALANCE, DEFENSES, TRAPS, PASSIVE, countsToward, troopAt, buildingAt, abilityAt, guardAt, serverRules, toolsFor, raidGrowth, levelFactor,
-} from './keep-balance.js?v=96';
+} from './keep-balance.js?v=97';
 
 export function mulberry32(seed) {
   let a = seed >>> 0;
@@ -1063,7 +1063,7 @@ export function createBattle({ layout, seed, deck, defenders = [], balance = BAL
 
   function step() {
     if (state.over) return [];
-    events = [];
+    // events from between ticks (a spell, a special, a drop) are kept: this tick's come after them
     for (const u of state.units) { u.px = u.x; u.py = u.y; }
     // the breach: how many of the raid are hitting each wall
     pressure.fill(0);
@@ -1101,7 +1101,9 @@ export function createBattle({ layout, seed, deck, defenders = [], balance = BAL
     state.tick += 1;
     if (state.destroyedCount >= countable && countable > 0) end('destroyed');
     else if (state.tick >= maxTicks) end('time');
-    return events;
+    const out = events;
+    events = [];
+    return out;
   }
 
   function end(reason) {

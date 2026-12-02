@@ -15,18 +15,18 @@
  * own randomness is the sim's seeded generator, so a replay is exact.
  */
 
-import { el, clear, prefersReducedMotion, fireConfetti, countUp } from './ui.js?v=96';
-import { COIN_SVG } from './gold.js?v=96';
-import { BALANCE, DEFENSES, TRAPS, buildingAt } from './keep-balance.js?v=96';
-import { createBattle, createReplay, roundPos } from './keep-sim.js?v=96';
-import { releaseCanvases, blob, graphics } from './keep-paint.js?v=96';
-import { createBaseScene } from './keep-scene.js?v=96';
-import { TILE, TILT, drawCharacter, characterCanvas, rgba, mix, readKeepPalette } from './keep-art.js?v=96';
-import { HEIGHTS } from './keep-art-buildings.js?v=96';
-import { characterInfo, formatNumber, GUARDS } from './keep-data.js?v=96';
-import { leagueOf, leagueBadge } from './keep-league.js?v=96';
-import { createVillage } from './keep-life.js?v=96';
-import { heroReach, drawRange as drawRangeRing } from './keep-ranges.js?v=96';
+import { el, clear, prefersReducedMotion, fireConfetti, countUp } from './ui.js?v=97';
+import { COIN_SVG } from './gold.js?v=97';
+import { BALANCE, DEFENSES, TRAPS, buildingAt } from './keep-balance.js?v=97';
+import { createBattle, createReplay, roundPos } from './keep-sim.js?v=97';
+import { releaseCanvases, blob, graphics } from './keep-paint.js?v=97';
+import { createBaseScene } from './keep-scene.js?v=97';
+import { TILE, TILT, drawCharacter, characterCanvas, rgba, mix, readKeepPalette } from './keep-art.js?v=97';
+import { HEIGHTS } from './keep-art-buildings.js?v=97';
+import { characterInfo, formatNumber, GUARDS } from './keep-data.js?v=97';
+import { leagueOf, leagueBadge } from './keep-league.js?v=97';
+import { createVillage } from './keep-life.js?v=97';
+import { heroReach, drawRange as drawRangeRing } from './keep-ranges.js?v=97';
 
 /** How tall each troop is drawn, in world pixels (a tile is 32 across). */
 // How tall each piece stands on the field. People have adult proportions
@@ -53,6 +53,18 @@ export const shortName = (key) => SHORT[key] ?? (characterInfo(key)?.name ?? key
 const clock2 = (seconds) => {
   const s = Math.max(0, Math.ceil(seconds));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+};
+
+/** The attacker's tools, drawn small: each fills with currentColor (its colour comes from the CSS). */
+const TOOL_SVG = {
+  fireball: '<svg viewBox="0 0 24 24"><path d="M13 2c1 3-1 4-1 6 0 1.3 1 2 2 2 1.6 0 2.3-1.6 2-3 2.3 1.8 4 4.4 4 7.5A8 8 0 1 1 6.3 9c.4 1.6 1.4 2.6 2.7 2.6C11 11.6 10 8 13 2Z"/></svg>',
+  lightning: '<svg viewBox="0 0 24 24"><path d="M14 1 4 14h6l-2 9 11-14h-6.5L14 1Z"/></svg>',
+  heal: '<svg viewBox="0 0 24 24"><path d="M9 2h6v7h7v6h-7v7H9v-7H2V9h7V2Z"/></svg>',
+  freeze: '<svg viewBox="0 0 24 24"><path d="M11 1h2v4.6l3-3 1.4 1.4L13 8.4V11h2.6L20 6.6 21.4 8l-3 3H23v2h-4.6l3 3-1.4 1.4-4.4-4.4H13v2.6l4.4 4.4-1.4 1.4-3-3V23h-2v-4.6l-3 3-1.4-1.4 4.4-4.4V13H8.4L4 17.4 2.6 16l3-3H1v-2h4.6l-3-3L4 6.6 8.4 11H11V8.4L6.6 4 8 2.6l3 3V1Z"/></svg>',
+  rage: '<svg viewBox="0 0 24 24"><path d="M12 1 15 8l7 1-5 5 1.5 8L12 18l-6.5 4L7 14 2 9l7-1 3-7Z"/></svg>',
+  batteringram: '<svg viewBox="0 0 24 24"><path d="M3 10 12 3l9 7v2H3v-2Zm1 3h16v4H4v-4Zm-1 5h4a2 2 0 1 1-4 0Zm14 0h4a2 2 0 1 1-4 0ZM1 14h3v2H1v-2Z"/></svg>',
+  catapult: '<svg viewBox="0 0 24 24"><path d="M19 2a3 3 0 1 1 0 6 3 3 0 0 1 0-6ZM16.5 7.5l1.4 1.4L9 17.8 7.6 16.4l8.9-8.9ZM2 17h20v3H2v-3Zm2 4h4v2H4v-2Zm12 0h4v2h-4v-2Z"/></svg>',
+  charge: '<svg viewBox="0 0 24 24"><path d="M3 3h3l9 9-9 9H3l9-9-9-9Zm8 0h3l9 9-9 9h-3l9-9-9-9Z"/></svg>',
 };
 
 function svg(markup, className) {
@@ -216,6 +228,42 @@ export function openRaid(opts) {
     }
   }
 
+  /* --- the tools (live): spells, siege and Charge!, by the attacker's town hall --- */
+  // Spells and siege float over the map's left edge, Charge! over its right, so the dock doesn't grow.
+  const toolEls = new Map();   // 'spell:fireball' -> { btn, count, shown }
+  const toolBar = el('div', { class: 'raid-tools', role: 'group', 'aria-label': 'Spells and siege' });
+  let chargeBtn = null;
+  const toolInfo = (key) => {
+    const [kind, k] = key.split(':');
+    return kind === 'spell' ? { kind, k, ...BALANCE.spells[k] } : { kind, k, ...BALANCE.siege[k] };
+  };
+  if (live) {
+    const T = battle.tools();
+    const keys = [
+      ...Object.keys(BALANCE.spells).filter((k) => T.spells[k] > 0).map((k) => `spell:${k}`),
+      ...Object.keys(BALANCE.siege).filter((k) => T.siege[k] > 0).map((k) => `siege:${k}`),
+    ];
+    for (const key of keys) {
+      const info = toolInfo(key);
+      const count = el('b', { class: 'raid-tool__count num' });
+      const btn = el('button', {
+        class: `raid-tool raid-tool--${info.k}`, type: 'button', 'aria-pressed': 'false',
+        'aria-label': `${info.name}: ${info.blurb}`, title: `${info.name}: ${info.blurb}`,
+      }, [svg(TOOL_SVG[info.k], 'raid-tool__icon'), count,
+        info.kind === 'siege' ? el('span', { class: 'raid-tool__cost num', text: String(info.energy) }) : null]);
+      armTool(btn, key);
+      toolEls.set(key, { btn, count, shown: '' });
+      toolBar.append(btn);
+    }
+    chargeBtn = el('button', {
+      class: 'raid-charge', type: 'button', hidden: true,
+      'aria-label': `${BALANCE.charge.name} ${BALANCE.charge.blurb}`, title: BALANCE.charge.blurb,
+      onclick: () => doCharge(),
+    }, [svg(TOOL_SVG.charge, 'raid-charge__icon'), el('span', { class: 'raid-charge__name', text: BALANCE.charge.name })]);
+    if (toolEls.size) stage.append(toolBar);
+    stage.append(chargeBtn);
+  }
+
   let dock = null;
   let playBtn = null;
   let speedBtn = null;
@@ -289,7 +337,7 @@ export function openRaid(opts) {
     three: new URLSearchParams(window.location.search).get('2d') !== '1',
     loadingText: live ? 'Marching to their keep…' : 'Setting up the replay…',
     async onThree(three) {
-      const { createRaid3d } = await import('./keep-raid3d.js?v=96');
+      const { createRaid3d } = await import('./keep-raid3d.js?v=97');
       const layer = await createRaid3d(three.stage, { margin: M, P: palette(), field: F, rects: dropRects, noDrop: NO_DROP });
       if (closed) { layer.dispose(); return; }
       raid3d = layer;
@@ -304,7 +352,7 @@ export function openRaid(opts) {
     },
     before3d(three, f) {
       if (!raid3d) return;
-      raid3d.zone(live && phase === 'battle', live && phase === 'battle' && Boolean(selected || drag?.moved));
+      raid3d.zone(live && phase === 'battle', live && phase === 'battle' && dropping());
       raid3d.update({ S, alpha, t: clock, view: f.view, buildings: battle.buildings, heightOf: world3d?.heightOf, low: graphics() === 'low' });
     },
   });
@@ -580,6 +628,23 @@ export function openRaid(opts) {
       case 'block':
         addFx({ type: 'ring', x: wx(e.x), y: wy(e.y) - 24, r: 12, color: P.gold, width: 2.5, life: 0.25 });
         break;
+      case 'spell': {
+        const col = P[SPELL_COLOUR[e.key]] ?? P.gold;
+        const X = wx(e.x);
+        const Y = wy(e.y);
+        addFx({ type: 'ring', x: X, y: Y, r: e.r * TILE, color: col, width: 6, life: 0.6, fill: true });
+        addFx({ type: 'flash', x: X, y: Y - 10, r: e.r * TILE, life: 0.25 });
+        if (e.key === 'lightning') {
+          const pts = [];
+          for (let i = 0; i <= 6; i += 1) pts.push({ x: X + (i % 2 ? 1 : -1) * (i < 6 ? 10 + Math.random() * 12 : 0), y: Y - 320 + (320 * i) / 6 });
+          addFx({ type: 'bolt', points: pts, life: 0.5 });
+          shake(7);
+        }
+        if (e.key === 'fireball') { debris(X, Y - 8, 12, [P.fire, P.gold, P.stoneDark], 1.2); smoke(X, Y, e.r * TILE, 5, P); shake(6); }
+        addFx({ type: 'label', x: X, y: Y - 60, text: `${BALANCE.spells[e.key]?.name ?? 'Spell'}!`, life: 1.2 });
+        if (e.key === 'fireball' || e.key === 'lightning') raid3d?.dust(e.x - M, e.y - M, e.r * 1.2);
+        break;
+      }
       case 'chain':
         addFx({ type: 'bolt', points: e.points.map((q) => ({ x: wx(q.x), y: wy(q.y) - 20 })), life: 0.45 });
         break;
@@ -618,7 +683,7 @@ export function openRaid(opts) {
   function draw(c, { t, cam, P }) {
     lastP = P;
     const k = 1 / cam.s;   // world pixels per screen pixel
-    const strong = live && phase === 'battle' && Boolean(selected || drag?.moved);
+    const strong = live && phase === 'battle' && dropping();
     if (!raid3d) drawZone(c, P, strong, k);
     drawZones(c, P);
 
@@ -658,6 +723,77 @@ export function openRaid(opts) {
 
     drawFx(c, P, k);
     if (live && phase === 'battle') drawAim(c, P, t, k);
+  }
+
+  const SPELL_COLOUR = { fireball: 'fire', lightning: 'waterLight', heal: 'positive', freeze: 'waterLight', rage: 'magic' };
+
+  /** Where a spell would land: its ring on the ground, pulsing, in its colour. */
+  function drawSpellAim(c, P, t, k, spell, at) {
+    const sp = BALANCE.spells[spell];
+    const X = wx(at.x);
+    const Y = wy(at.y);
+    const r = sp.radius * TILE;
+    const col = P[SPELL_COLOUR[spell]] ?? P.gold;
+    const pulse = reduced ? 1 : 1 + Math.sin(t * 6) * 0.03;
+    c.save();
+    c.beginPath();
+    c.ellipse(X, Y, r * pulse, r * TILT * pulse, 0, 0, TAU);
+    c.fillStyle = rgba(col, 0.22);
+    c.fill();
+    c.setLineDash([10 * k, 6 * k]);
+    c.lineDashOffset = -(t * 40) % (16 * k);
+    c.lineWidth = 3 * k;
+    c.strokeStyle = rgba(col, 0.95);
+    c.stroke();
+    c.setLineDash([]);
+    c.beginPath();
+    c.ellipse(X, Y, 4 * k, 4 * k * TILT, 0, 0, TAU);
+    c.fillStyle = rgba(P.white);
+    c.fill();
+    const size = 12 * k;
+    c.font = `800 ${size}px ${P.mono}`;
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.lineWidth = 3 * k;
+    c.strokeStyle = rgba(P.ink, 0.8);
+    c.strokeText(sp.name, X, Y - r * TILT - 12 * k);
+    c.fillStyle = rgba(P.white);
+    c.fillText(sp.name, X, Y - r * TILT - 12 * k);
+    c.restore();
+  }
+
+  /** Where a machine would land: green where it may, red where it can't, and what it costs. */
+  function drawSiegeAim(c, P, k, machine, at) {
+    const ok = battle.canDrop(roundPos(at.x), roundPos(at.y));
+    const need = battle.tools().siegeCost[machine];
+    const X = wx(at.x);
+    const Y = wy(at.y);
+    c.save();
+    c.beginPath();
+    c.ellipse(X, Y, 0.9 * TILE, 0.9 * TILE * TILT, 0, 0, TAU);
+    c.fillStyle = rgba(ok ? P.positive : P.negative, 0.28);
+    c.fill();
+    c.lineWidth = 2.5 * k;
+    c.strokeStyle = rgba(ok ? P.positive : P.negative, 0.95);
+    c.stroke();
+    if (machine === 'catapult') drawRangeRing(c, P, X, Y, { r: BALANCE.troops.catapult.range, colour: 'btnGold' }, { k, alpha: 0.7 });
+    if (S.energy < need) {
+      const size = 11 * k;
+      c.font = `800 ${size}px ${P.mono}`;
+      c.textAlign = 'center';
+      c.lineWidth = 3 * k;
+      c.strokeStyle = rgba(P.ink, 0.8);
+      c.strokeText(`needs ${need / 1000}`, X, Y - 30 * k);
+      c.fillStyle = rgba(P.white);
+      c.fillText(`needs ${need / 1000}`, X, Y - 30 * k);
+    }
+    c.restore();
+  }
+
+  /** Something that has to land outside the red is picked (a spell lands anywhere). */
+  function dropping() {
+    const key = drag?.moved ? drag.key : selected;
+    return Boolean(key) && !key.startsWith('spell:');
   }
 
   function bar(c, cx, y, w, h, frac, color, P) {
@@ -730,13 +866,16 @@ export function openRaid(opts) {
       const x = wx(z.x);
       const y = wy(z.y);
       const r = z.r * TILE;
-      const flick = reduced ? 0.8 : 0.7 + Math.sin(clock * 18 + z.x) * 0.15;
+      const fire = z.kind === 'fire';
+      const flick = reduced ? 0.8 : fire ? 0.7 + Math.sin(clock * 18 + z.x) * 0.15 : 0.75 + Math.sin(clock * 4 + z.x) * 0.1;
+      const inner = fire ? (P.fireCore ?? P.gold) : z.kind === 'heal' ? P.white : P.magic;
+      const outer = fire ? P.fire : z.kind === 'heal' ? P.positive : P.magic;
       c.save();
       c.globalAlpha = Math.min(1, z.left / 10) * flick;
       const g = c.createRadialGradient(x, y, 0, x, y, r);
-      g.addColorStop(0, rgba(P.fireCore ?? P.gold, 0.7));
-      g.addColorStop(0.6, rgba(P.fire, 0.45));
-      g.addColorStop(1, rgba(P.fire, 0));
+      g.addColorStop(0, rgba(inner, fire ? 0.7 : 0.35));
+      g.addColorStop(0.6, rgba(outer, fire ? 0.45 : 0.3));
+      g.addColorStop(1, rgba(outer, 0));
       c.fillStyle = g;
       c.beginPath();
       c.ellipse(x, y, r, r * TILT, 0, 0, TAU);
@@ -1091,6 +1230,8 @@ export function openRaid(opts) {
     const at = drag?.moved ? aim : (selected && keyAiming ? keyAim : null);
     const key = drag?.moved ? drag.key : selected;
     if (!at || !key) return;
+    if (key.startsWith('spell:')) { drawSpellAim(c, P, t, k, key.slice(6), at); return; }
+    if (key.startsWith('siege:')) { drawSiegeAim(c, P, k, key.slice(6), at); return; }
     // the hero's reach round where it would land
     const reach = heroReach(BALANCE.troops[key]);
     if (reach) drawRangeRing(c, P, wx(at.x), wy(at.y), { r: Math.max(0.6, reach.r), colour: 'btnGold' }, { t, k, alpha: 0.85 });
@@ -1141,6 +1282,7 @@ export function openRaid(opts) {
   }
 
   function tryDeploy(key, x, y) {
+    if (key.includes(':')) return tryTool(key, x, y);
     const error = battle.deploy(key, x, y);
     if (error) {
       show(error, 'bad');
@@ -1160,6 +1302,115 @@ export function openRaid(opts) {
     renderCards(slot);
     say(`${characterInfo(key)?.name ?? key} deployed.`);
     return true;
+  }
+
+  /** A spell cast or a siege machine landed: the battle decides, the screen follows. */
+  function tryTool(key, x, y) {
+    const info = toolInfo(key);
+    const error = info.kind === 'spell' ? battle.castSpell(info.k, x, y) : battle.deploySiege(info.k, x, y);
+    if (error) { show(error, 'bad'); return false; }
+    navigator.vibrate?.(info.kind === 'spell' ? 15 : 8);
+    selected = null;
+    keyAiming = false;
+    hint.dataset.gone = 'true';
+    if (info.kind === 'siege') {
+      const P = palette();
+      if (P) { addFx({ type: 'ring', x: wx(x), y: wy(y), r: 1.1 * TILE, color: P.white, width: 3, life: 0.4 }); smoke(wx(x), wy(y), 22, 4, P); }
+    }
+    renderCards();
+    syncTools(true);
+    say(`${info.name}${info.kind === 'spell' ? ' cast' : ' deployed'}.`);
+    return true;
+  }
+
+  function doCharge() {
+    if (phase !== 'battle' || paused) return;
+    const error = battle.charge();
+    if (error) { show(error, 'bad'); return; }
+    navigator.vibrate?.([10, 40, 10]);
+    show(`${BALANCE.charge.name}`, 'good');
+    shake(4);
+    say('Charge! Every troop pushes forward.');
+    syncTools(true);
+  }
+
+  /** A tool's button: drag it onto the map, or tap it, then tap the map. */
+  function armTool(btn, key) {
+    btn.addEventListener('pointerdown', (e) => {
+      if (phase !== 'battle' || paused || e.button > 0 || btn.disabled) return;
+      e.preventDefault();
+      drag = { key, id: e.pointerId, sx: e.clientX, sy: e.clientY, moved: false };
+      try { btn.setPointerCapture(e.pointerId); } catch { /* already released */ }
+    });
+    btn.addEventListener('pointermove', (e) => {
+      if (!drag || drag.id !== e.pointerId) return;
+      if (!drag.moved && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) > 8) {
+        drag.moved = true;
+        selected = key;
+        keyAiming = false;
+        renderCards();
+        clear(ghost).append(svg(TOOL_SVG[toolInfo(key).k], `raid-ghost__tool raid-tool--${toolInfo(key).k}`));
+      }
+      if (drag.moved) follow(e.clientX, e.clientY);
+    });
+    btn.addEventListener('pointerup', (e) => {
+      if (!drag || drag.id !== e.pointerId) return;
+      const d = drag;
+      drag = null;
+      ghost.hidden = true;
+      aim = null;
+      if (d.moved) {
+        const tile = scene.toTile(e.clientX, e.clientY);
+        if (tile) tryTool(key, tile.x + M, tile.y + M);
+      } else {
+        selected = selected === key ? null : key;
+        keyAiming = false;
+        const info = toolInfo(key);
+        if (selected) show(info.kind === 'spell' ? `Tap where to cast ${info.name.toLowerCase()}` : `Tap the grass to land the ${info.name.toLowerCase()}`);
+      }
+      renderCards();
+    });
+    btn.addEventListener('pointercancel', () => { drag = null; ghost.hidden = true; aim = null; renderCards(); });
+    btn.addEventListener('click', (e) => {
+      if (e.detail !== 0 || phase !== 'battle' || btn.disabled) return;
+      selected = key;
+      keyAiming = true;
+      renderCards();
+      canvas.focus({ preventScroll: true });
+      say(`${toolInfo(key).name} picked. Arrow keys aim, Enter casts it, Escape puts it back.`);
+    });
+  }
+
+  /** What's left of each tool, what the siege can afford, Charge!'s cooldown. */
+  function syncTools(force = false) {
+    if (!live || (!toolEls.size && !chargeBtn)) return;
+    const T = battle.tools();
+    for (const [key, ref] of toolEls) {
+      const info = toolInfo(key);
+      const left = info.kind === 'spell' ? T.spells[info.k] ?? 0 : T.siege[info.k] ?? 0;
+      const need = info.kind === 'siege' ? T.siegeCost[info.k] : 0;
+      const afford = need ? Math.min(1, S.energy / need) : 1;
+      const state = `${left}:${afford >= 1 ? 1 : 0}:${selected === key}`;
+      ref.btn.style.setProperty('--charge', afford.toFixed(3));
+      if (!force && ref.shown === state) continue;
+      ref.shown = state;
+      ref.count.textContent = `×${left}`;
+      ref.btn.disabled = left <= 0 || phase !== 'battle';
+      ref.btn.classList.toggle('is-short', afford < 1);
+      ref.btn.classList.toggle('is-picked', selected === key);
+      ref.btn.setAttribute('aria-pressed', String(selected === key));
+    }
+    if (chargeBtn) {
+      const army = S.units.some((u) => u.alive && u.team === 'atk' && u.targets !== 'allies');
+      chargeBtn.hidden = !army && T.charge >= 1 && !chargeBtn.dataset.used;
+      chargeBtn.style.setProperty('--charge', T.charge.toFixed(3));
+      const ready = army && T.charge >= 1 && phase === 'battle';
+      if (chargeBtn.disabled === ready || force) {
+        chargeBtn.disabled = !ready;
+        chargeBtn.dataset.state = ready ? 'ready' : 'charging';
+      }
+      if (T.charge < 1) chargeBtn.dataset.used = '1';
+    }
   }
 
   function useSpecial(key) {
@@ -1416,6 +1667,7 @@ export function openRaid(opts) {
     }
     if (!live) return;
     if (specialEls.size) syncSpecials();
+    syncTools();
     const regen = S.over || paused ? 0 : R.energy_regen_per_tick * alpha;
     const energy = Math.min(R.energy_max, S.energy + regen);
     if (Math.abs(energy - shown.energy) > 4) {
