@@ -15,18 +15,18 @@
  * own randomness is the sim's seeded generator, so a replay is exact.
  */
 
-import { el, clear, prefersReducedMotion, fireConfetti, countUp } from './ui.js?v=95';
-import { COIN_SVG } from './gold.js?v=95';
-import { BALANCE, DEFENSES, TRAPS, buildingAt } from './keep-balance.js?v=95';
-import { createBattle, createReplay, roundPos } from './keep-sim.js?v=95';
-import { releaseCanvases, blob } from './keep-paint.js?v=95';
-import { createBaseScene } from './keep-scene.js?v=95';
-import { TILE, TILT, drawCharacter, characterCanvas, rgba, mix, readKeepPalette } from './keep-art.js?v=95';
-import { HEIGHTS } from './keep-art-buildings.js?v=95';
-import { characterInfo, formatNumber, GUARDS } from './keep-data.js?v=95';
-import { leagueOf, leagueBadge } from './keep-league.js?v=95';
-import { createVillage } from './keep-life.js?v=95';
-import { heroReach, drawRange as drawRangeRing } from './keep-ranges.js?v=95';
+import { el, clear, prefersReducedMotion, fireConfetti, countUp } from './ui.js?v=96';
+import { COIN_SVG } from './gold.js?v=96';
+import { BALANCE, DEFENSES, TRAPS, buildingAt } from './keep-balance.js?v=96';
+import { createBattle, createReplay, roundPos } from './keep-sim.js?v=96';
+import { releaseCanvases, blob, graphics } from './keep-paint.js?v=96';
+import { createBaseScene } from './keep-scene.js?v=96';
+import { TILE, TILT, drawCharacter, characterCanvas, rgba, mix, readKeepPalette } from './keep-art.js?v=96';
+import { HEIGHTS } from './keep-art-buildings.js?v=96';
+import { characterInfo, formatNumber, GUARDS } from './keep-data.js?v=96';
+import { leagueOf, leagueBadge } from './keep-league.js?v=96';
+import { createVillage } from './keep-life.js?v=96';
+import { heroReach, drawRange as drawRangeRing } from './keep-ranges.js?v=96';
 
 /** How tall each troop is drawn, in world pixels (a tile is 32 across). */
 // How tall each piece stands on the field. People have adult proportions
@@ -112,6 +112,7 @@ export function openRaid(opts) {
   let acc = 0;
   let alpha = 0;
   let speed = 1;
+  let slowUntil = 0;
   let paused = false;
   let playing = true;            // replay only
   let phase = 'battle';          // 'battle' | 'ending' | 'results'
@@ -135,6 +136,9 @@ export function openRaid(opts) {
   const scoreEl = el('div', { class: 'raid-score', role: 'status', 'aria-label': 'No stars yet, 0% destroyed' }, [
     el('span', { class: 'raid-score__stars' }, starEls), pctEl,
   ]);
+  // Gold taken so far: a preview from the loot rule (the server decides the real amount at the end)
+  const lootNum = el('b', { class: 'raid-loot__num num', text: '0' });
+  const lootEl = el('div', { class: 'raid-loot', 'aria-label': 'About 0 gold taken so far' }, [svg(COIN_SVG, 'raid-loot__coin'), lootNum]);
   const leaveBtn = el('button', {
     class: 'btn btn--sm btn--secondary raid-leave',
     type: 'button',
@@ -166,7 +170,7 @@ export function openRaid(opts) {
     text: live ? 'Drag a card onto the grass, outside the red area' : '',
   });
   const callout = el('p', { class: 'raid-callout', 'aria-hidden': 'true' });
-  const stage = el('div', { class: 'raid-stage' }, [canvas, scoreEl, hint, callout]);
+  const stage = el('div', { class: 'raid-stage' }, [canvas, scoreEl, lootEl, hint, callout]);
   if (!live) {
     hint.hidden = attack.sim_version === undefined || attack.sim_version === BALANCE.version;
     hint.textContent = 'Recorded under older rules, so this replay may not match the raid.';
@@ -285,7 +289,7 @@ export function openRaid(opts) {
     three: new URLSearchParams(window.location.search).get('2d') !== '1',
     loadingText: live ? 'Marching to their keep…' : 'Setting up the replay…',
     async onThree(three) {
-      const { createRaid3d } = await import('./keep-raid3d.js?v=95');
+      const { createRaid3d } = await import('./keep-raid3d.js?v=96');
       const layer = await createRaid3d(three.stage, { margin: M, P: palette(), field: F, rects: dropRects, noDrop: NO_DROP });
       if (closed) { layer.dispose(); return; }
       raid3d = layer;
@@ -301,7 +305,7 @@ export function openRaid(opts) {
     before3d(three, f) {
       if (!raid3d) return;
       raid3d.zone(live && phase === 'battle', live && phase === 'battle' && Boolean(selected || drag?.moved));
-      raid3d.update({ S, alpha, t: clock, view: f.view });
+      raid3d.update({ S, alpha, t: clock, view: f.view, buildings: battle.buildings, heightOf: world3d?.heightOf, low: graphics() === 'low' });
     },
   });
   const view = {};
@@ -324,12 +328,18 @@ export function openRaid(opts) {
     })(),
     flag: opts.flag,
     battle: {
+      // The 3D keep says when a castle tower drops or the castle starts to come down.
+      fell(x, z, size, kind) {
+        if (kind === 'tower') { raid3d?.dust(x, z, 1.4); shake(5); }
+        if (kind === 'castle') raid3d?.dust(x, z, 3.4);
+      },
       // Called for every building every frame: one object, reused.
       stateOf(id) {
         const b = byId.get(id);
         if (!b) return null;
         view.destroyed = b.destroyed;
         view.revealed = b.revealed;
+        view.hp = b.maxHp ? b.hp / b.maxHp : 1;
         view.flash = flash.get(id) ?? 0;
         return view;
       },
@@ -340,6 +350,7 @@ export function openRaid(opts) {
   if (new URLSearchParams(location.search).get('debug') === '1') {
     window.__raid = {
       get S() { return S; },
+      get battle() { return battle; },
       layout: attack.layout,
       margin: M,
       canDrop: (x, y) => battle.canDrop(x, y),
@@ -360,7 +371,8 @@ export function openRaid(opts) {
     clock += dt;
     const running = phase === 'battle' && !paused && (live || playing);
     if (running) {
-      acc += dt * speed;
+      // the castle falling: everything slows down for a moment
+      acc += dt * speed * (clock < slowUntil ? 0.28 : 1);
       let n = 0;
       while (acc >= battle.dt && !S.over && n < 12) {
         if (stopAt !== null && S.tick >= stopAt) { battle.retreat(); break; }
@@ -384,6 +396,51 @@ export function openRaid(opts) {
     for (const p of S.projectiles) { p.ox = p.x; p.oy = p.y; }
     const events = battle.step();
     for (const e of events) onEvent(e);
+  }
+
+  /* --- loot: an estimate that grows as the keep falls, and coins that fly to it --- */
+
+  const GOLD_KEEPERS = new Set(['goldmine', 'vault', 'townhall']);
+  const coinAt = new Map();   // building id -> clock of its last burst
+  const L = BALANCE.loot;
+  const vaultMax = Math.max(0, Math.min(Math.floor(((attack.defender_gold ?? 0) * L.vaultPercent) / 100), (attack.defender_gold ?? 0) - L.defenderFloor));
+  let lootShown = 0;
+  function lootNow() {
+    let mines = 0;
+    for (const b of battle.buildings) if (b.destroyed && b.type === 'goldmine') mines += Math.floor(((b.stock ?? 0) * L.minePercent) / 100);
+    return Math.floor((vaultMax * S.destruction) / 100) + mines;
+  }
+  const coinPool = [];
+  let coinsFlying = 0;
+  function coinsFrom(fx, fy, n) {
+    if (phase !== 'battle' || reduced || !lootEl.isConnected) return;
+    const cam = scene.camera;
+    const r = canvas.getBoundingClientRect();
+    const sx = r.left + cam.ox + wx(fx) * cam.s;
+    const sy = r.top + cam.oy + (wy(fy) - 20) * cam.s;
+    const to = lootEl.querySelector('.raid-loot__coin').getBoundingClientRect();
+    for (let i = 0; i < n && coinsFlying < 24; i += 1) {
+      const coin = coinPool.pop() ?? svg(COIN_SVG, 'raid-coin');
+      root.append(coin);
+      coinsFlying += 1;
+      const ox = (Math.random() - 0.5) * 60;
+      const up = 30 + Math.random() * 40;
+      const dx = to.left + to.width / 2 - sx;
+      const dy = to.top + to.height / 2 - sy;
+      const a = coin.animate([
+        { transform: `translate(${sx}px, ${sy}px) scale(0.6)`, opacity: 1 },
+        { transform: `translate(${sx + ox}px, ${sy - up}px) scale(1.1)`, opacity: 1, offset: 0.3 },
+        { transform: `translate(${sx + dx}px, ${sy + dy}px) scale(0.7)`, opacity: 0.9 },
+      ], { duration: 650 + i * 70 + Math.random() * 120, easing: 'cubic-bezier(0.5, 0, 0.75, 0.4)', delay: i * 40 });
+      a.onfinish = () => {
+        coin.remove();
+        coinsFlying -= 1;
+        if (coinPool.length < 24) coinPool.push(coin);
+        lootEl.classList.remove('is-bump');
+        void lootEl.offsetWidth;
+        lootEl.classList.add('is-bump');
+      };
+    }
   }
 
   /* --- effects from the battle's events --- */
@@ -439,6 +496,8 @@ export function openRaid(opts) {
         const b = byId.get(e.id);
         if (e.amount >= 100) number(wx(e.x), wy(e.y) - (HEIGHTS[b?.type] ?? 30) * 0.7, e.amount, 'building');
         if (e.amount >= 220) shake(2.5);
+        // gold bursts out of what keeps it, and flies to the loot counter
+        if (b && GOLD_KEEPERS.has(b.type) && clock - (coinAt.get(e.id) ?? -9) > 0.35) { coinAt.set(e.id, clock); coinsFrom(e.x, e.y, 2); }
         if (!reduced && Math.random() < 0.5) debris(wx(e.x), wy(e.y) - 10, 2, [P.stone, P.gold], 0.5);
         break;
       }
@@ -456,9 +515,11 @@ export function openRaid(opts) {
         debris(x, y - 8, big ? 16 : 9, [P.stoneDark, P.woodDark, P.stone, P.gold], big ? 1.3 : 1);
         smoke(x, y, big ? 46 : 30, big ? 6 : 4, P);
         if (e.kind === 'townhall') {
-          shake(11);
+          shake(18);
+          if (!reduced) slowUntil = clock + 1.4;
           show('Town hall down ★', 'good');
         } else shake(big ? 6 : 3.5);
+        if (GOLD_KEEPERS.has(e.kind)) coinsFrom(e.x, e.y, e.kind === 'goldmine' ? 8 : 6);
         break;
       }
       case 'hitUnit':
@@ -1335,6 +1396,7 @@ export function openRaid(opts) {
     }
     if (S.destruction !== shown.pct || S.stars !== shown.stars) {
       pctEl.textContent = `${S.destruction}%`;
+      if (S.destruction !== shown.pct && shown.pct >= 0) { scoreEl.classList.remove('is-bump'); void scoreEl.offsetWidth; scoreEl.classList.add('is-bump'); }
       starEls.forEach((s, i) => s.classList.toggle('is-on', i < S.stars));
       scoreEl.setAttribute('aria-label', `${S.stars ? `${S.stars} star${S.stars > 1 ? 's' : ''}` : 'No stars yet'}, ${S.destruction}% destroyed`);
       if (S.stars > shown.stars) {
@@ -1344,6 +1406,13 @@ export function openRaid(opts) {
       }
       shown.pct = S.destruction;
       shown.stars = S.stars;
+    }
+    const loot = lootNow();
+    if (loot !== lootShown) {
+      lootShown += Math.max(1, Math.ceil((loot - lootShown) * 0.2)) * Math.sign(loot - lootShown);
+      if (Math.abs(loot - lootShown) < 1) lootShown = loot;
+      lootNum.textContent = formatNumber(lootShown);
+      lootEl.setAttribute('aria-label', `About ${formatNumber(loot)} gold taken so far`);
     }
     if (!live) return;
     if (specialEls.size) syncSpecials();

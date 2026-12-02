@@ -14,9 +14,9 @@
  * palette, shared.
  */
 
-import { HIDDEN_FROM_SCOUTS, levelNow, isBuilding, buildProgress } from './keep-data.js?v=95';
-import { rangeOf } from './keep-ranges.js?v=95';
-import { instanced } from './keep-world3d.js?v=95';
+import { HIDDEN_FROM_SCOUTS, levelNow, isBuilding, buildProgress } from './keep-data.js?v=96';
+import { rangeOf } from './keep-ranges.js?v=96';
+import { instanced } from './keep-world3d.js?v=96';
 
 const rgb = (THREE, c) => new THREE.Color().setRGB(c[0] / 255, c[1] / 255, c[2] / 255, THREE.SRGBColorSpace);
 
@@ -749,6 +749,7 @@ function banner(x, z, colour, on = null, k = 1) {
     g.add(hinge);
     g.position.set(x, lift, z);
     g.userData.flags = [hinge];
+    g.userData.on = on;
     return g;
   };
 }
@@ -850,6 +851,11 @@ export function createBuildings(THREE, kit, root, valley, P) {
         if (o.userData.perch) perch = o.userData.perch;
         for (const k of ['turret', 'barrel', 'muzzle', 'orb', 'flag', 'smoke', 'glow']) if (o.userData[k] !== undefined) live[k] = o.userData[k];
         if (o.userData.flags) (live.flags ??= []).push(...o.userData.flags);
+        if (type === 'townhall' && o.userData.on === 'top') live.mainFlag = o;
+        if (type === 'townhall' && o.userData.on === 'turret') {
+          const c = (live.corners ?? []).find((k) => Math.abs(k.x - o.position.x) < 0.01 && Math.abs(k.z - o.position.z) < 0.01);
+          if (c) c.flag = o;
+        }
         continue;
       }
       const spec = Array.isArray(part) ? { key: part[0], x: part[1], z: part[2], size: part[3], turn: part[4], tall: part[5] } : part;
@@ -890,6 +896,8 @@ export function createBuildings(THREE, kit, root, valley, P) {
       // a roofless tower's floor sits a little under its battlements
       if (spec.perch) perch = height - 0.2 * k * tall;
       m.traverse((o) => { if (/fan|saw|wheel/.test(o.name)) spin.push(o); });
+      // the castle's towers fall one by one in a raid: front ones first (they're listed first)
+      if (type === 'townhall' && !spec.main) (live.corners ??= []).push({ obj: m, x: px, z: pz, height, fell: -1 });
     }
     // upgrading: scaffolding round it
     if (site !== null && site !== undefined) {
@@ -1266,6 +1274,57 @@ export function createBuildings(THREE, kit, root, valley, P) {
     if (L.flags) for (let i = 0; i < L.flags.length; i += 1) L.flags[i].rotation.y = Math.sin(t * 2.6 + e.seed * 7 + i * 1.3) * 0.38 + 0.25;
   }
 
+  /**
+   * A raid: a building that's fallen sinks into the ground and tips over
+   * (0.7s; the castle first drops its flag, 1.5s in all) before it's swapped
+   * for rubble. Returns true while it's still coming down. battle.fell(x, z,
+   * size, kind) is told when it starts and when a tower goes, for the dust
+   * and the shake.
+   */
+  function collapse(e, b, d, t, battle) {
+    const hallDown = e.type === 'townhall';
+    const long = hallDown ? 1.5 : 0.7;
+    if (e.falling < 0) {
+      e.falling = t;
+      battle?.fell?.(b.x + d.width / 2, b.y + d.height / 2, Math.max(d.width, d.height), hallDown ? 'castle' : 'building');
+    }
+    const age = t - e.falling;
+    if (age >= long) return false;
+    let k = age;
+    if (hallDown) {
+      // the flag goes first: it tips over and drops
+      const flag = e.live.mainFlag;
+      if (flag) { const a = Math.min(1, age / 0.8); flag.rotation.z = a * a * 1.5; flag.position.y = (flag.userData.y0 ??= flag.position.y) - a * a * 0.5; }
+      k = Math.max(0, age - 0.7);
+    }
+    const p = Math.min(1, k / 0.7);
+    e.obj.position.y = -p * p * e.top * 0.85;
+    e.obj.rotation.z = Math.sin(e.seed * 40) * p * 0.18;
+    e.obj.rotation.x = Math.cos(e.seed * 40) * p * 0.12;
+    return true;
+  }
+
+  /** The castle loses its towers as its health drops: of n, one more for every 1/(n+1) gone. */
+  function towersFall(e, hp, t, battle) {
+    const corners = e.live.corners;
+    const n = corners.length;
+    const lost = Math.min(n, Math.floor((1 - hp) * (n + 1)));
+    for (let i = 0; i < n; i += 1) {
+      const c = corners[i];
+      if (i < lost && c.fell < 0) {
+        c.fell = t;
+        battle?.fell?.(e.x + c.x, e.z + c.z, 1.2, 'tower');
+      }
+      if (c.fell < 0) continue;
+      const p = Math.min(1, (t - c.fell) / 0.8);
+      c.y0 ??= c.obj.position.y;
+      c.obj.position.y = c.y0 - p * p * c.height;
+      c.obj.rotation.z = (i % 2 ? -1 : 1) * p * 0.35;
+      if (c.flag) { c.flag.rotation.z = (i % 2 ? 1 : -1) * Math.min(1, p * 1.5) * 1.4; c.flag.visible = p < 0.95; }
+      c.obj.visible = p < 1;
+    }
+  }
+
   let lastT = null;
   const perchList = [];
   const hall = { x: 16, z: 16 };   // the town hall's middle (tiles): the defences look away from it
@@ -1294,17 +1353,26 @@ export function createBuildings(THREE, kit, root, valley, P) {
       const total = building ? (data.levels.get(`${b.type}:${b.upgrading_to}`)?.build_seconds ?? 0) : 0;
       const site = building ? (buildProgress(b, total, now) ?? 0) : null;
       const perLevel = (STAGES[b.type]?.length ?? 0) >= d.max_level && d.max_level > 3;
+      // a building that's just fallen collapses first (sinks and tips behind its dust), then it's rubble
+      const st = attack ? data.battle?.stateOf(b.id) : null;
+      let e0 = objects.get(b.id);
+      if (fallen && e0 && !e0.sig.startsWith('rubble') && collapse(e0, b, d, t, data.battle)) {
+        seen.add(b.id);
+        continue;
+      }
+      if (attack && !fallen && e0?.live?.corners && st) towersFall(e0, st.hp ?? 1, t, data.battle);
       const sig = fallen ? `rubble:${d.width}x${d.height}` : `${b.type}:${perLevel ? `L${level}` : stageOf(level, d.max_level)}:${level < 1 ? Math.floor((site ?? 0) * 3) : ''}:${site !== null}:${d.width}x${d.height}`;
       let e = objects.get(b.id);
       if (!e || e.sig !== sig) {
         if (e) group.remove(e.obj);
         const seed = hashId(b.id);
         const made = fallen ? rubble(d.width, d.height, seed) : build(b.type, level, d.max_level, d.width, d.height, site, seed);
-        e = { sig, obj: made.obj, spin: made.spin, type: b.type, perch: made.perch ?? null, live: made.live ?? {}, seed: hashId(b.id), aim: null, kick: 0 };
+        e = { sig, obj: made.obj, spin: made.spin, type: b.type, perch: made.perch ?? null, live: made.live ?? {}, seed: hashId(b.id), aim: null, kick: 0, top: made.top ?? 1, falling: -1 };
         group.add(e.obj);
         objects.set(b.id, e);
       }
       e.obj.position.set(b.x + d.width / 2, 0, b.y + d.height / 2);
+      e.obj.rotation.x = 0; e.obj.rotation.z = 0;
       // a tapped building bounces on its foot
       const sq = f.life?.squash?.(b.id);
       e.obj.scale.set(sq ? sq.sx : 1, sq ? sq.sy : 1, sq ? sq.sx : 1);
@@ -1462,6 +1530,8 @@ export function createBuildings(THREE, kit, root, valley, P) {
     },
     /** How tall a building stands (tiles), for overlays over it. */
     topOf(id) { const e = objects.get(id); if (!e) return 1; const box = new THREE.Box3().setFromObject(e.obj); return box.max.y; },
+    /** How tall a building stands, as built (cheap: no measuring). */
+    heightOf(id) { return objects.get(id)?.top ?? 1; },
   };
 }
 

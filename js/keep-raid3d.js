@@ -23,7 +23,7 @@
  * Field tiles (the battle's) to 3D: X = x - margin, Z = y - margin.
  */
 
-import { loadCast, BODY, SIZES, createAnimal, animalMaterials } from './keep-actors.js?v=95';
+import { loadCast, BODY, SIZES, createAnimal, animalMaterials } from './keep-actors.js?v=96';
 
 /** Who each troop is, and how big: a hero's look, a scale over SIZES.hero, a tint. */
 const LOOK = {
@@ -254,6 +254,137 @@ export async function createRaid3d(stage, { margin, P, field, rects = [], noDrop
   zoneMesh.renderOrder = 1;
   group.add(zoneMesh);
 
+  /* --- damage: cracks, smoke, fire, dust. Fixed pools of sprites, each with its own material (opacity), made once --- */
+  const paint = (w, h, fn) => {
+    const cv = document.createElement('canvas');
+    cv.width = w; cv.height = h;
+    fn(cv.getContext('2d'), w, h);
+    const tex = new THREE.CanvasTexture(cv);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return { tex, cv };
+  };
+  // jagged dark cracks, on a clear ground
+  const crackArt = paint(64, 64, (c) => {
+    c.strokeStyle = 'rgba(30,22,26,0.9)';
+    c.lineCap = 'round';
+    let r = 7;
+    const rnd = () => { r = (r * 9301 + 49297) % 233280; return r / 233280; };
+    for (let k = 0; k < 3; k += 1) {
+      let x = 32; let y = 30;
+      c.lineWidth = 3 - k * 0.7;
+      c.beginPath(); c.moveTo(x, y);
+      for (let i = 0; i < 6; i += 1) { x += (rnd() - 0.5) * 18; y += (k - 1) * 4 + (rnd() - 0.3) * 9; c.lineTo(x, y); }
+      c.stroke();
+    }
+  });
+  // a flame: a teardrop, white-gold at its heart
+  const flameArt = paint(48, 72, (c, w, h) => {
+    const g = c.createRadialGradient(w / 2, h * 0.68, 2, w / 2, h * 0.6, h * 0.55);
+    g.addColorStop(0, 'rgba(255,250,210,1)');
+    g.addColorStop(0.35, 'rgba(255,190,70,0.95)');
+    g.addColorStop(0.7, 'rgba(240,90,30,0.6)');
+    g.addColorStop(1, 'rgba(200,40,20,0)');
+    c.fillStyle = g;
+    c.beginPath();
+    c.moveTo(w / 2, 2);
+    c.bezierCurveTo(w * 0.95, h * 0.45, w * 0.95, h * 0.95, w / 2, h - 2);
+    c.bezierCurveTo(w * 0.05, h * 0.95, w * 0.05, h * 0.45, w / 2, 2);
+    c.fill();
+  });
+  function spritePool(n, base) {
+    const list = [];
+    for (let i = 0; i < n; i += 1) {
+      const sp = new THREE.Sprite(base.clone());
+      sp.visible = false;
+      sp.renderOrder = 3;
+      group.add(sp);
+      list.push(sp);
+    }
+    let used = 0;
+    return {
+      begin() { used = 0; },
+      put(x, y, z, sx, sy, opacity, rot = 0) {
+        if (used >= list.length) return;
+        const sp = list[used];
+        used += 1;
+        sp.visible = true;
+        sp.position.set(x, y, z);
+        sp.scale.set(sx, sy, 1);
+        sp.material.opacity = opacity;
+        sp.material.rotation = rot;
+      },
+      end() { for (let i = used; i < list.length; i += 1) list[i].visible = false; },
+      dispose() { for (const sp of list) sp.material.dispose(); base.dispose(); },
+    };
+  }
+  const CAP = { cracks: 40, smoke: 70, fire: 50, dust: 90 };
+  const cracks = spritePool(CAP.cracks, new THREE.SpriteMaterial({ map: crackArt.tex, transparent: true, depthWrite: false }));
+  const smoke = spritePool(CAP.smoke, new THREE.SpriteMaterial({ map: glowTex, color: 0x3a3438, transparent: true, depthWrite: false }));
+  const fire = spritePool(CAP.fire, new THREE.SpriteMaterial({ map: flameArt.tex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+  const dust = spritePool(CAP.dust, new THREE.SpriteMaterial({ map: glowTex, color: rgb(P.dirtLight ?? [214, 190, 150]), transparent: true, depthWrite: false }));
+  const clouds = [];   // { x, z, size, at }: dust clouds, at most 14
+  const hash = (n) => { const v = Math.sin(n * 127.1) * 43758.5453; return v - Math.floor(v); };
+  const NO_DAMAGE = new Set(['wall', 'trap', 'tarpit', 'spiketrap', 'bombtrap']);
+
+  /** Cracks, then smoke, then fire on every building by how hurt it is. */
+  function damage(buildings, heightOf, t, low) {
+    cracks.begin(); smoke.begin(); fire.begin();
+    for (const b of buildings) {
+      if (b.destroyed || b.passive || b.trap || NO_DAMAGE.has(b.type) || !b.maxHp) continue;
+      const hp = b.hp / b.maxHp;
+      if (hp >= 0.75) continue;
+      const x = b.cx - M;
+      const z = b.cy - M;
+      const top = heightOf?.(b.id) ?? 1;
+      const w = Math.min(b.w, b.h);
+      const sd = hash(b.x * 31 + b.y);
+      // cracks on its front, more as it weakens
+      cracks.put(x - w * 0.18, top * 0.45, z + b.h * 0.42, w * 0.5, w * 0.5, 0.9, sd * 6);
+      if (hp < 0.5) cracks.put(x + w * 0.22, top * 0.62, z + b.h * 0.4, w * 0.42, w * 0.42, 0.85, sd * 3 + 2);
+      if (hp < 0.3) cracks.put(x + w * 0.02, top * 0.28, z + b.h * 0.45, w * 0.46, w * 0.46, 0.9, sd * 5 + 1);
+      // smoke off the top, darker and thicker as it weakens
+      if (hp < 0.55) {
+        const n = low ? 2 : hp < 0.3 ? 5 : 3;
+        for (let k = 0; k < n; k += 1) {
+          const ph = (t * 0.45 + k / n + sd) % 1;
+          const s = (0.5 + ph * 1.4) * (0.6 + w * 0.25);
+          smoke.put(x + (sd - 0.5) * w * 0.4 + ph * 0.5, top * 0.85 + ph * 2.2, z - ph * 0.3, s, s, (1 - ph) * (hp < 0.3 ? 0.75 : 0.5), ph * 2);
+        }
+      }
+      // fire: flames licking up its walls
+      if (hp < 0.35) {
+        const n = low ? 2 : hp < 0.15 ? 5 : 3;
+        for (let k = 0; k < n; k += 1) {
+          const fx = x + (hash(sd * 50 + k) - 0.5) * w * 0.8;
+          const fz = z + (hash(sd * 70 + k) - 0.3) * b.h * 0.6;
+          const flick = 0.8 + Math.sin(t * 14 + k * 2.1 + sd * 9) * 0.15 + Math.sin(t * 23 + k) * 0.08;
+          const s = (0.45 + w * 0.12) * flick;
+          fire.put(fx, top * (0.35 + hash(sd * 90 + k) * 0.5) + s * 0.5, fz, s * 0.75, s * 1.15, 0.95);
+        }
+      }
+    }
+    cracks.end(); smoke.end(); fire.end();
+  }
+
+  /** Dust clouds: where something fell, a ring of dust that billows out and settles. */
+  function dustUpdate(t) {
+    dust.begin();
+    for (let i = clouds.length - 1; i >= 0; i -= 1) {
+      const c = clouds[i];
+      const age = t - c.at;
+      if (age > 2.2) { clouds.splice(i, 1); continue; }
+      const p = age / 2.2;
+      const n = c.n;
+      for (let k = 0; k < n; k += 1) {
+        const a = (k / n) * Math.PI * 2 + c.spin;
+        const r = c.size * (0.25 + Math.sqrt(p) * 0.6);
+        const s = c.size * (0.7 + p * 1.0);
+        dust.put(c.x + Math.cos(a) * r, 0.3 + p * c.size * 0.45 + (k % 2) * 0.25, c.z + Math.sin(a) * r * 0.8, s, s * 0.85, Math.min(1, (1 - p) * 1.6) * 0.95, a);
+      }
+    }
+    dust.end();
+  }
+
   /* --- the frame --- */
 
   const shotNow = new Set();    // unit ids that loosed a shot this frame
@@ -267,6 +398,7 @@ export async function createRaid3d(stage, { margin, P, field, rects = [], noDrop
         for (const [id, en] of live) if (en.team === 'atk' && Math.abs(en.fx - e.x) < 0.05 && Math.abs(en.fy - e.y) < 0.05) { shotNow.add(id); en.shotAt = now; en.actor.fire?.(); break; }
       }
       if (e.type === 'hitUnit') { const en = live.get(e.id); if (en) en.hitAt = now; }
+      if (e.type === 'destroyed' && e.kind !== 'trap') this.dust(e.x - M, e.y - M, e.kind === 'wall' ? 1 : e.big ? 2.6 : 1.6);
       if (e.type === 'died') {
         const en = live.get(e.id);
         if (!en) return;
@@ -282,7 +414,13 @@ export async function createRaid3d(stage, { margin, P, field, rects = [], noDrop
      * Each frame: the battle's state S, how far between ticks (alpha), the
      * clock (seconds), the view (cull what's off screen).
      */
-    update({ S, alpha, t, view }) {
+    /** A dust cloud (tiles, plot coordinates; size in tiles). */
+    dust(x, z, size = 1.5) {
+      if (clouds.length >= 14) clouds.shift();
+      clouds.push({ x, z, size, at: now, n: size > 2 ? 11 : 7, spin: Math.random() * 6 });
+    },
+
+    update({ S, alpha, t, view, buildings, heightOf, low = false }) {
       const dt = Math.min(0.1, Math.max(0, t - now));
       now = t;
       seen.clear();
@@ -374,6 +512,9 @@ export async function createRaid3d(stage, { margin, P, field, rects = [], noDrop
         }
       }
       for (const [p, m] of shots) if (!active.has(p)) { shots.delete(p); freeShot(m); }
+
+      if (buildings) damage(buildings, heightOf, t, low);
+      dustUpdate(t);
     },
 
     /** The drop zone: shown while the battle runs, brighter while a card is picked. */
@@ -382,7 +523,7 @@ export async function createRaid3d(stage, { margin, P, field, rects = [], noDrop
       zoneMat.opacity = strong ? 0.8 : 0.38;
     },
 
-    get counts() { return { people: live.size, fallen: fallen.length, shots: shots.size }; },
+    get counts() { return { people: live.size, fallen: fallen.length, shots: shots.size, clouds: clouds.length }; },
 
     dispose() {
       for (const en of live.values()) en.actor.dispose?.();
@@ -395,6 +536,9 @@ export async function createRaid3d(stage, { margin, P, field, rects = [], noDrop
       for (const m of [wood, dark, roof, iron, ballMat, boulderMat, ...glowMats.values(), ...Object.values(mats)]) m.dispose();
       glowTex.dispose();
       zoneTex.dispose(); zoneMat.dispose(); zoneMesh.geometry.dispose();
+      for (const p of [cracks, smoke, fire, dust]) p.dispose();
+      for (const a of [crackArt, flameArt]) { a.tex.dispose(); a.cv.width = 0; a.cv.height = 0; }
+      clouds.length = 0;
       zoneCanvas.width = 0; zoneCanvas.height = 0;
     },
   };

@@ -7,21 +7,21 @@
  * too many.
  */
 
-import { supabase, describeError } from './supabase.js?v=95';
-import { requireSession, signOut, goTo, PICKER_PAGE } from './auth.js?v=95';
-import { requireActiveProfile } from './profiles.js?v=95';
+import { supabase, describeError } from './supabase.js?v=96';
+import { requireSession, signOut, goTo, PICKER_PAGE } from './auth.js?v=96';
+import { requireActiveProfile } from './profiles.js?v=96';
 import {
   el, clear, toast, topbar, emptyState, skeletonList, setBusy, showBanner,
   formatMoney, formatDate, todayISO, moneyContext, initMoney, swatchPicker,
   applyProfileTheme,
-} from './ui.js?v=95';
-import { categoryDoughnut, monthlyNetChart, seriesColor, categoryColor } from './charts.js?v=95';
+} from './ui.js?v=96';
+import { categoryDoughnut, monthlyNetChart, seriesColor, categoryColor } from './charts.js?v=96';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 /** Beyond six categories the palette is out of distinct hues, so the tail folds. */
 const MAX_SLICES = 6;
 
-import { mountGreeting } from './greetings.js?v=95';
+import { mountGreeting } from './greetings.js?v=96';
 
 const state = {
   profile: null,

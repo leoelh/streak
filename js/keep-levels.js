@@ -15,7 +15,7 @@
  * of the level's key) makes every choice.
  */
 
-import { BALANCE } from './keep-balance.js?v=95';
+import { BALANCE } from './keep-balance.js?v=96';
 
 const C = BALANCE.campaign;
 const G = C.generator;

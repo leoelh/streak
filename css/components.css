@@ -9191,22 +9191,6 @@ button.keep-chip:active { transform: scale(0.94); }
 .keep-pop__select { width: 100%; min-height: 44px; }
 .keep-pop .keep-progress { margin: var(--space-1) 0 var(--space-2); }
 
-/* ==========================================================================
-   Form fields on touch screens — keep this last in the file
-   iPhone Safari zooms the whole page in on any field under 16px and leaves it
-   zoomed when you're done, which is most of what made the app feel like a web
-   page. The rule used to live in base.css, where every field rule loaded after
-   it (.input at 15px, the inline Settings fields at 13px) quietly won. Here it
-   comes last, and :root raises it above any single-class field rule, so
-   nothing can undercut it. Desktop sizes are untouched.
-   ========================================================================== */
-
-@media (pointer: coarse) {
-  :root :is(input, select, textarea, .input, .select, .textarea) {
-    font-size: var(--text-field-touch);
-  }
-}
-
 /* --- raid tickets: the Attack tab's count, and the line on the Attack sheet --- */
 .keep-tab__count {
   position: absolute;
@@ -9234,3 +9218,53 @@ button.keep-chip:active { transform: scale(0.94); }
 }
 .ticket-line__icon { font-size: 1.4rem; }
 .ticket-line__text b { font-family: var(--font-game); font-size: 1.05rem; }
+
+/* --- a raid: gold taken so far, coins flying to it, the score's bump --- */
+.raid-loot {
+  position: absolute;
+  top: calc(var(--space-2) + 46px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 12px 2px 6px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--keep-hud) 85%, transparent);
+  color: var(--keep-hud-text);
+  border: 2px solid var(--keep-outline);
+  pointer-events: none;
+}
+.raid-loot__coin { display: inline-grid; width: 20px; height: 20px; }
+.raid-loot__coin svg, .raid-coin svg { width: 100%; height: 100%; }
+.raid-loot__num { min-width: 3ch; font-family: var(--font-game); font-size: var(--text-md); font-variant-numeric: tabular-nums; }
+.raid-loot.is-bump { animation: raid-bump 260ms var(--ease-out); }
+.raid-score.is-bump .raid-score__pct { animation: raid-bump-pct 300ms var(--ease-out); }
+@keyframes raid-bump { 40% { transform: translateX(-50%) scale(1.16); } }
+@keyframes raid-bump-pct { 40% { transform: scale(1.3); color: var(--game-gold); } }
+.raid-coin {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 18px;
+  height: 18px;
+  margin: -9px 0 0 -9px;
+  z-index: 3;
+  pointer-events: none;
+  will-change: transform;
+}
+/* ==========================================================================
+   Form fields on touch screens — keep this last in the file
+   iPhone Safari zooms the whole page in on any field under 16px and leaves it
+   zoomed when you're done, which is most of what made the app feel like a web
+   page. The rule used to live in base.css, where every field rule loaded after
+   it (.input at 15px, the inline Settings fields at 13px) quietly won. Here it
+   comes last, and :root raises it above any single-class field rule, so
+   nothing can undercut it. Desktop sizes are untouched.
+   ========================================================================== */
+
+@media (pointer: coarse) {
+  :root :is(input, select, textarea, .input, .select, .textarea) {
+    font-size: var(--text-field-touch);
+  }
+}

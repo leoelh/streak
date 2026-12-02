@@ -8,29 +8,29 @@
  * fill you got is not always the fill you planned.
  */
 
-import { supabase, describeError } from './supabase.js?v=95';
-import { requireSession, signOut, goTo, PICKER_PAGE } from './auth.js?v=95';
-import { requireActiveProfile } from './profiles.js?v=95';
+import { supabase, describeError } from './supabase.js?v=96';
+import { requireSession, signOut, goTo, PICKER_PAGE } from './auth.js?v=96';
+import { requireActiveProfile } from './profiles.js?v=96';
 import {
   el, clear, toast, topbar, emptyState, skeletonList, setBusy, showBanner, statRing,
   formatSignedMoney, compactNumber, signClass, formatDate, todayISO, formatPercent,
   moneyContext, initMoney,
   applyProfileTheme,
-} from './ui.js?v=95';
+} from './ui.js?v=96';
 import {
   equityCurveChart, signedBarChart, rateBarChart,
-} from './charts.js?v=95';
+} from './charts.js?v=96';
 import {
   INSTRUMENTS, SESSIONS, SETUPS, EMOTIONS, DIRECTIONS, OUTCOMES, options, loadOptions,
-} from './constants.js?v=95';
+} from './constants.js?v=96';
 import {
   ACCOUNT_STATUSES, evaluate, groupAccounts, pickAccount,
   listAccounts, createAccount, updateAccount, deleteAccount, setStatus,
   loadSelectedAccountId, saveSelectedAccountId,
   isDismissed, dismiss, clearDismissals, hasBaseline, percentOf,
-} from './accounts.js?v=95';
+} from './accounts.js?v=96';
 
-import { mountGreeting } from './greetings.js?v=95';
+import { mountGreeting } from './greetings.js?v=96';
 
 const state = {
   profile: null,
