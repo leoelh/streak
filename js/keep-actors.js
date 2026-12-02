@@ -19,8 +19,18 @@
  * in diagonal pairs), sitting, and a curl-up.
  */
 
-import { loadModel, toX, toZ, ELEVATION } from './keep-3d.js?v=87';
-import { TILE } from './keep-art.js?v=87';
+import { loadModel, toX, toZ, ELEVATION } from './keep-3d.js?v=88';
+import { TILE } from './keep-art.js?v=88';
+
+/**
+ * How tall people stand, in tiles, next to buildings: a cottage is about 1.9
+ * tiles to its roof, so a grown-up is about half of that (the chibi heads
+ * read big, so not more). Defenders are a little smaller again, to stand
+ * inside their towers' battlements.
+ */
+export const SIZES = { villager: 0.92, villagerSpread: 0.1, kid: 0.7, guard: 1.0, hero: 1.05, defender: 0.85 };
+/** Parts that are drawn smaller than the pack made them (the mage's hat was as big as the rest of him). */
+const SHRINK = [[/Mage_Hat/, 0.65]];
 
 /** Which character each kind of person is. */
 export const BODY = {
@@ -89,6 +99,19 @@ export async function loadCast(stage) {
     const parts = [];
     root.traverse((o) => { if (o.isSkinnedMesh) parts.push(o); });
     const keep = parts.filter((p) => !(hide && hide.test(p.name)));
+    // a part drawn smaller: scaled round the middle of its base (a hat stays on the head)
+    const shrunk = [];
+    for (const p of keep) {
+      const rule = SHRINK.find(([re]) => re.test(p.name));
+      if (!rule) continue;
+      const g = p.geometry.clone();   // the cached model's geometry stays as it was
+      g.computeBoundingBox();
+      const b = g.boundingBox;
+      const cx = (b.min.x + b.max.x) / 2; const cz = (b.min.z + b.max.z) / 2;
+      g.translate(-cx, -b.min.y, -cz).scale(rule[1], rule[1], rule[1]).translate(cx, b.min.y, cz);
+      p.geometry = g;
+      shrunk.push(g);
+    }
     let merged = null;
     try {
       merged = BufferGeometryUtils.mergeGeometries(keep.map((p) => p.geometry), false);
@@ -99,6 +122,7 @@ export async function loadCast(stage) {
       keep[0].parent.add(mesh);
       mesh.bind(keep[0].skeleton, keep[0].bindMatrix);
       for (const p of parts) p.parent.remove(p);
+      for (const g of shrunk) g.dispose();   // merged in: the copies aren't needed
     } else {
       for (const p of parts) if (!keep.includes(p)) p.parent.remove(p);
     }
@@ -187,7 +211,7 @@ export function villagerLook(seed) {
     body: VILLAGER_BODIES[Math.floor(r(1) * VILLAGER_BODIES.length)],
     hide: VILLAGER_HIDE,
     tint: DYES[Math.floor(r(2) * DYES.length)],
-    height: 1.08 + r(3) * 0.14,
+    height: SIZES.villager + r(3) * SIZES.villagerSpread,
   };
 }
 

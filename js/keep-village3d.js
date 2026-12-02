@@ -20,7 +20,7 @@
  * heroes by the hall.
  */
 
-import { loadCast, villagerLook, BODY, createAnimal, animalMaterials, groundOf } from './keep-actors.js?v=87';
+import { loadCast, villagerLook, BODY, SIZES, createAnimal, animalMaterials, groundOf } from './keep-actors.js?v=88';
 
 /** The clip for what a person is doing (keep-life's anim and doing). */
 function clipFor(v) {
@@ -158,7 +158,7 @@ export async function createVillage3d(stage, P) {
       seen.add(p.id);
       let d = defenders.get(p.id);
       if (!d) {
-        const actor = cast.person({ body: cfg.body, height: 1.15 });
+        const actor = cast.person({ body: cfg.body, height: SIZES.defender });
         for (const [key, hand] of cfg.gear) actor.hold(cast.gear(key), hand);
         group.add(actor.object);
         // to start with, looking out from the middle of the keep
@@ -222,10 +222,10 @@ export async function createVillage3d(stage, P) {
   function lookFor(v) {
     if (v.key === 'villager') {
       const look = villagerLook(seedOf(v.name || `v${v.i}`));
-      if (v.role === 'kid') look.height *= 0.72;
+      if (v.role === 'kid') look.height *= SIZES.kid;
       return { key: `v:${v.name}:${v.role}`, look };
     }
-    return { key: `g:${v.key}`, look: { body: BODY[v.key] ?? 'Knight', height: 1.2 } };
+    return { key: `g:${v.key}`, look: { body: BODY[v.key] ?? 'Knight', height: SIZES.guard } };
   }
 
   function track(map, o, make, x, z, y, dt) {
@@ -303,7 +303,7 @@ export async function createVillage3d(stage, P) {
         let e = heroes.get(id);
         if (!e) {
           const body = BODY[h.key] ?? 'Knight';
-          const actor = cast.person({ body, height: 1.3 });
+          const actor = cast.person({ body, height: SIZES.hero });
           const g = BODY_GEAR[body];
           if (g?.r) actor.hold(cast.gear(g.r), 'r');
           if (g?.l) actor.hold(cast.gear(g.l), 'l');

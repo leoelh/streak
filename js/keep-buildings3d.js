@@ -14,9 +14,9 @@
  * palette, shared.
  */
 
-import { HIDDEN_FROM_SCOUTS, levelNow, isBuilding, buildProgress } from './keep-data.js?v=87';
-import { rangeOf } from './keep-ranges.js?v=87';
-import { instanced } from './keep-world3d.js?v=87';
+import { HIDDEN_FROM_SCOUTS, levelNow, isBuilding, buildProgress } from './keep-data.js?v=88';
+import { rangeOf } from './keep-ranges.js?v=88';
+import { instanced } from './keep-world3d.js?v=88';
 
 const rgb = (THREE, c) => new THREE.Color().setRGB(c[0] / 255, c[1] / 255, c[2] / 255, THREE.SRGBColorSpace);
 

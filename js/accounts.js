@@ -10,7 +10,7 @@
  * thinks and why; a person confirms it.
  */
 
-import { supabase, describeError } from './supabase.js?v=87';
+import { supabase, describeError } from './supabase.js?v=88';
 
 const ACTIVE_KEY = 'streak.active_account';
 const DISMISSED_KEY = 'streak.dismissed_status';
