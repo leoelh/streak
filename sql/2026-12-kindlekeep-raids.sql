@@ -2,7 +2,7 @@
 --
 -- Run this in the Supabase SQL editor AFTER every other Kindlekeep file
 -- (2026-12-kindlekeep-defenders.sql, -rivalry.sql and -village.sql
--- included): it replaces game_attack_start and the raid rules row. It's
+-- included): it replaces game_attack_start, game_attack_finish and the raid rules row. It's
 -- safe to re-run. If an older game file is ever re-run, run this one again
 -- after it.
 --
@@ -17,6 +17,14 @@
 --   2. The raid rules row (game_battle_rules): MIRRORS serverRules() in
 --      js/keep-balance.js exactly (tests/raid-sim.mjs checks the two).
 --   3. game_attack_start: spends a ticket instead of counting raids.
+--   4. game_attacks.tools: the attacker's town hall when the raid started
+--      (a trigger fills it), which decides its spells and siege.
+--   5. game_attack_finish: checks the new record: energy refills faster in
+--      the last minute; specials recharge (a cooldown after each use);
+--      spells ('spell:<key>': no energy, the town hall's allowance, on the
+--      field), siege ('siege:<key>': energy, the allowance, clear of the
+--      keep) and Charge! ('charge': with troops down, once a cooldown).
+--      Loot, the 200 floor, trophies and the shield are as before.
 
 -- --------------------------------------------------------------------
 -- 1. Raid tickets
@@ -69,16 +77,19 @@ $$;
 insert into public.game_battle_rules (id, rules) values (1, '{
   "version": 4,
   "ticks_per_second": 20,
-  "battle_seconds": 150,
-  "energy_start": 4000,
-  "energy_max": 10000,
-  "energy_regen_per_tick": 10,
+  "battle_seconds": 180,
+  "energy_start": 5000,
+  "energy_max": 11000,
+  "energy_regen_per_tick": 11,
+  "energy_boost_from": 2400,
+  "energy_boost_regen_per_tick": 20,
   "hand_size": 4,
   "deck_max": 8,
   "plot": 32,
   "margin": 3,
   "no_drop": 2,
-  "star_percent": 60,
+  "star_percent": 50,
+  "level_growth": 1.18,
   "tickets": {
     "base": 2,
     "per_habit": 1,
@@ -128,7 +139,97 @@ insert into public.game_battle_rules (id, rules) values (1, '{
     "skyrider": 160,
     "frostwitch": 200,
     "stonegolem": 240
-  }
+  },
+  "cooldown": {
+    "knight": 160,
+    "archer": 160,
+    "scout": 160,
+    "rogue": 160,
+    "bomber": 200,
+    "healer": 200,
+    "giant": 200,
+    "wizard": 200,
+    "ram": 160,
+    "golem": 240,
+    "shieldmaiden": 160,
+    "firemage": 200,
+    "wallbreaker": 160,
+    "monk": 200,
+    "tamer": 200,
+    "skyrider": 160,
+    "frostwitch": 200,
+    "stonegolem": 240
+  },
+  "spells": {
+    "fireball": {
+      "per_raid": [
+        1,
+        1,
+        2,
+        2,
+        2
+      ]
+    },
+    "heal": {
+      "per_raid": [
+        1,
+        1,
+        1,
+        2,
+        2
+      ]
+    },
+    "lightning": {
+      "per_raid": [
+        0,
+        1,
+        1,
+        2,
+        2
+      ]
+    },
+    "freeze": {
+      "per_raid": [
+        0,
+        0,
+        1,
+        1,
+        2
+      ]
+    },
+    "rage": {
+      "per_raid": [
+        0,
+        0,
+        0,
+        1,
+        2
+      ]
+    }
+  },
+  "siege": {
+    "batteringram": {
+      "per_raid": [
+        1,
+        1,
+        1,
+        2,
+        2
+      ],
+      "energy": 4000
+    },
+    "catapult": {
+      "per_raid": [
+        0,
+        1,
+        1,
+        1,
+        2
+      ],
+      "energy": 6000
+    }
+  },
+  "charge_cooldown": 400
 }'::jsonb)
 on conflict (id) do update set rules = excluded.rules, updated_at = now();
 -- rules:end
@@ -288,6 +389,365 @@ begin
     'tickets', (public.game__tickets(p_attacker)->>'tickets')::integer);
 end;
 $$;
+
+-- --------------------------------------------------------------------
+-- 4. The attacker's tools: the town hall it raids with, kept on the raid
+-- --------------------------------------------------------------------
+-- tools: { th } the attacker's town hall when the raid started. Its spells
+-- and siege (how many a raid, BALANCE.spells / .siege, mirrored in the rules
+-- row) are counted against it when the raid finishes.
+alter table public.game_attacks add column if not exists tools jsonb;
+
+create or replace function public.game__attack_tools()
+returns trigger
+language plpgsql security definer set search_path = public, pg_temp
+as $$
+begin
+  if new.tools is null then
+    new.tools := jsonb_build_object('th', public.game__town_hall(new.attacker));
+  end if;
+  return new;
+end;
+$$;
+revoke all on function public.game__attack_tools() from public, anon, authenticated;
+drop trigger if exists game_attacks_tools on public.game_attacks;
+create trigger game_attacks_tools before insert on public.game_attacks
+  for each row execute function public.game__attack_tools();
+
+-- --------------------------------------------------------------------
+-- 5. Finishing a raid: the record now has spells, siege and Charge!
+-- --------------------------------------------------------------------
+-- As in 2026-12-kindlekeep-defenders.sql, plus: energy refills faster from
+-- energy_boost_from; specials recharge (a cooldown after each use);
+-- 'spell:<key>' entries (no energy, at most the town hall's per_raid, on the
+-- field), 'siege:<key>' entries (energy, the town hall's per_raid, clear of
+-- the keep like a card) and 'charge' entries (once every charge_cooldown).
+-- Loot, the floor, trophies and the shield are exactly as before.
+create or replace function public.game_attack_finish(p_attacker uuid, p_attack uuid, p_deploys jsonb, p_destroyed jsonb, p_ticks integer, p_fallen jsonb default '[]'::jsonb)
+returns jsonb
+language plpgsql security definer set search_path = public, pg_temp
+as $$
+declare
+  a public.game_attacks%rowtype;
+  r jsonb;
+  rv jsonb := public.game__rrules()->'rivalry';
+  v_energy bigint;
+  v_max bigint;
+  v_regen bigint;
+  v_boost bigint;
+  v_boost_from integer;
+  v_hand integer;
+  v_last integer := 0;
+  v_max_ticks integer;
+  v_queue text[];
+  v_pos integer;
+  v_cost bigint;
+  v_card text;
+  v_kind text;
+  v_tick integer;
+  v_x numeric;
+  v_y numeric;
+  v_m numeric;
+  v_p numeric;
+  v_f numeric;
+  v_nd numeric;
+  v_th integer;
+  v_played jsonb := '{}'::jsonb;
+  v_uses jsonb := '{}'::jsonb;      -- card -> tick its special was last used
+  v_spent jsonb := '{}'::jsonb;     -- spell / siege key -> how many so far
+  v_charge integer := null;
+  v_any boolean := false;           -- a troop has landed
+  d jsonb;
+  v_ids text[];
+  v_fallen text[];
+  v_countable integer;
+  v_down integer;
+  v_destruction integer;
+  v_thdown boolean;
+  v_stars integer;
+  v_gold integer;
+  v_vault integer;
+  v_mines integer := 0;
+  v_take integer;
+  m jsonb;
+  v_rate integer;
+  v_cap integer;
+  v_stolen integer;
+  v_att_t integer;
+  v_def_t integer;
+  v_bonus integer;
+  v_gain integer := 0;
+  v_dgain integer := 0;
+  v_shield_hours integer := 0;
+  v_until timestamptz;
+  v_revenge boolean;
+  v_allowed integer;
+begin
+  select * into a from public.game_attacks where id = p_attack and attacker = p_attacker for update;
+  if a.id is null then
+    raise exception 'That raid doesn''t exist.';
+  end if;
+  if a.status <> 'active' then
+    raise exception 'That raid is already over.';
+  end if;
+  select rules into r from public.game_battle_rules where id = 1;
+  v_revenge := a.revenge_of is not null;
+
+  if a.created_at < now() - make_interval(mins => (r->>'attack_minutes')::integer) then
+    update public.game_attacks set status = 'abandoned', finished_at = now() where id = a.id;
+    return jsonb_build_object('abandoned', true);
+  end if;
+
+  -- Replay the energy, the hand, the specials and the tools, entry by entry.
+  v_energy := (r->>'energy_start')::bigint;
+  v_max := (r->>'energy_max')::bigint;
+  v_regen := (r->>'energy_regen_per_tick')::bigint;
+  v_boost := coalesce((r->>'energy_boost_regen_per_tick')::bigint, v_regen);
+  v_boost_from := coalesce((r->>'energy_boost_from')::integer, 2147483647);
+  v_hand := (r->>'hand_size')::integer;
+  v_max_ticks := (r->>'ticks_per_second')::integer * (r->>'battle_seconds')::integer;
+  v_m := (r->>'margin')::numeric;
+  v_p := (r->>'plot')::numeric;
+  v_f := v_p + 2 * v_m;
+  v_nd := coalesce((r->>'no_drop')::numeric, 0);
+  v_th := greatest(1, least(5, coalesce((a.tools->>'th')::integer, 1)));
+  v_queue := array(select e->>'key' from jsonb_array_elements(a.deck) with ordinality as x(e, ord) order by ord);
+
+  if jsonb_typeof(p_deploys) <> 'array' or jsonb_array_length(p_deploys) > 800 then
+    raise exception 'That raid''s record isn''t readable.';
+  end if;
+  for d in select value from jsonb_array_elements(p_deploys) loop
+    v_card := d->>'card';
+    v_tick := (d->>'tick')::integer;
+    if v_tick is null or v_tick < v_last or v_tick > v_max_ticks or v_card is null then
+      raise exception 'That raid''s record is out of order.';
+    end if;
+    -- energy from the last entry to this one: the normal rate, then the last minute's
+    v_energy := least(v_max, v_energy
+      + v_regen * (least(v_tick, v_boost_from) - least(v_last, v_boost_from))::bigint
+      + v_boost * (greatest(v_tick, v_boost_from) - greatest(v_last, v_boost_from))::bigint);
+    v_last := v_tick;
+
+    -- Charge!: once every charge_cooldown, with troops on the field.
+    if v_card = 'charge' then
+      if not v_any then
+        raise exception 'That raid charged before any troops were down.';
+      end if;
+      if v_charge is not null and v_tick - v_charge < (r->>'charge_cooldown')::integer then
+        raise exception 'That raid charged again too soon.';
+      end if;
+      v_charge := v_tick;
+      continue;
+    end if;
+
+    -- A hero's special: after its first drop and its charge, then its cooldown.
+    if coalesce((d->>'ability')::boolean, false) then
+      if (r->'charge'->>v_card) is null then
+        raise exception 'That hero has no special.';
+      end if;
+      if not (v_played ? v_card) then
+        raise exception 'That raid used a special before its hero was on the field.';
+      end if;
+      if v_uses ? v_card then
+        if v_tick < (v_uses->>v_card)::integer + (r->'cooldown'->>v_card)::integer then
+          raise exception 'That raid used a special again before it had recharged.';
+        end if;
+      elsif v_tick < (v_played->>v_card)::integer + (r->'charge'->>v_card)::integer then
+        raise exception 'That raid used a special before it had charged.';
+      end if;
+      v_uses := v_uses || jsonb_build_object(v_card, v_tick);
+      continue;
+    end if;
+
+    v_x := (d->>'x')::numeric;
+    v_y := (d->>'y')::numeric;
+    if v_x is null or v_y is null then
+      raise exception 'That raid''s record is out of order.';
+    end if;
+    if not (v_x between 0 and v_f and v_y between 0 and v_f) then
+      raise exception 'That raid used something off the field.';
+    end if;
+
+    -- A spell: no energy; at most what this town hall casts a raid.
+    if v_card like 'spell:%' then
+      v_kind := substr(v_card, 7);
+      if (r->'spells'->v_kind) is null then
+        raise exception 'That raid cast a spell that doesn''t exist.';
+      end if;
+      v_allowed := coalesce((r->'spells'->v_kind->'per_raid'->>(v_th - 1))::integer, 0);
+      if coalesce((v_spent->>v_card)::integer, 0) + 1 > v_allowed then
+        raise exception 'That raid cast more spells than its town hall allows.';
+      end if;
+      v_spent := v_spent || jsonb_build_object(v_card, coalesce((v_spent->>v_card)::integer, 0) + 1);
+      continue;
+    end if;
+
+    -- A siege machine: energy, this town hall's allowance; or a card from the hand.
+    if v_card like 'siege:%' then
+      v_kind := substr(v_card, 7);
+      if (r->'siege'->v_kind) is null then
+        raise exception 'That raid brought a machine that doesn''t exist.';
+      end if;
+      v_allowed := coalesce((r->'siege'->v_kind->'per_raid'->>(v_th - 1))::integer, 0);
+      if coalesce((v_spent->>v_card)::integer, 0) + 1 > v_allowed then
+        raise exception 'That raid brought more siege than its town hall allows.';
+      end if;
+      v_spent := v_spent || jsonb_build_object(v_card, coalesce((v_spent->>v_card)::integer, 0) + 1);
+      v_cost := (r->'siege'->v_kind->>'energy')::bigint;
+    else
+      v_pos := array_position(v_queue, v_card);
+      if v_pos is null or v_pos > v_hand then
+        raise exception 'That raid played a card that wasn''t in hand.';
+      end if;
+      v_cost := (r->'energy'->>v_card)::bigint;
+      v_queue := v_queue[1:v_pos - 1] || v_queue[v_pos + 1:] || v_card;
+      if not v_played ? v_card then
+        v_played := v_played || jsonb_build_object(v_card, v_tick);
+      end if;
+    end if;
+    if v_cost is null or v_energy < v_cost then
+      raise exception 'That raid spent energy it didn''t have.';
+    end if;
+    v_energy := v_energy - v_cost;
+    v_any := true;
+    -- Clear of every building the raider could see.
+    if exists (
+      select 1 from jsonb_array_elements(a.layout) e
+      where e->>'type' not in ('trap', 'bombtrap')
+        and (greatest(v_m + (e->>'x')::numeric - v_x, 0, v_x - (v_m + (e->>'x')::numeric + (e->>'w')::numeric)) ^ 2
+           + greatest(v_m + (e->>'y')::numeric - v_y, 0, v_y - (v_m + (e->>'y')::numeric + (e->>'h')::numeric)) ^ 2)
+            < v_nd * v_nd - 0.001
+    ) then
+      raise exception 'That raid dropped troops too close to the keep.';
+    end if;
+  end loop;
+
+  if p_ticks is null or p_ticks < v_last or p_ticks > v_max_ticks then
+    raise exception 'That raid''s record is out of order.';
+  end if;
+
+  -- What fell, checked against the snapshot.
+  if jsonb_typeof(p_destroyed) <> 'array' then
+    raise exception 'That raid''s record isn''t readable.';
+  end if;
+  v_ids := array(select distinct jsonb_array_elements_text(p_destroyed));
+  if exists (select 1 from unnest(v_ids) i
+             where not exists (select 1 from jsonb_array_elements(a.layout) e where e->>'id' = i)) then
+    raise exception 'That raid destroyed buildings that weren''t there.';
+  end if;
+  if jsonb_array_length(p_deploys) = 0 and cardinality(v_ids) > 0 then
+    raise exception 'Nothing was destroyed without troops.';
+  end if;
+
+  -- Which guards fell, checked against the snapshot (the home hero only rests).
+  v_fallen := array(select distinct jsonb_array_elements_text(case when jsonb_typeof(p_fallen) = 'array' then p_fallen else '[]'::jsonb end));
+  if exists (select 1 from unnest(v_fallen) i
+             where i = 'hero' or not exists (select 1 from jsonb_array_elements(a.defenders) e where e->>'id' = i)) then
+    raise exception 'That raid killed guards who weren''t there.';
+  end if;
+  if jsonb_array_length(p_deploys) = 0 then
+    v_fallen := '{}';
+  end if;
+
+  select count(*) filter (where e->>'type' not in ('wall', 'trap', 'bombtrap', 'tarpit')),
+         count(*) filter (where e->>'type' not in ('wall', 'trap', 'bombtrap', 'tarpit') and e->>'id' = any(v_ids)),
+         coalesce(bool_or(e->>'type' = 'townhall' and e->>'id' = any(v_ids)), false)
+    into v_countable, v_down, v_thdown
+  from jsonb_array_elements(a.layout) e;
+  v_destruction := case when v_countable = 0 then 0 else floor(100.0 * v_down / v_countable)::integer end;
+  v_stars := (v_destruction >= coalesce((r->>'star_percent')::integer, 50))::integer + v_thdown::integer + (v_destruction = 100)::integer;
+
+  -- Loot: as before.
+  select gold, trophies into v_gold, v_def_t from public.game_profiles where profile_id = a.defender for update;
+  v_vault := floor(a.defender_gold * (r->>'vault_loot_percent')::numeric / 100 * v_destruction / 100)::integer;
+  if v_revenge and v_stars >= (rv->'revenge'->>'min_stars')::integer then
+    select gold_stolen into v_stolen from public.game_attacks where id = a.revenge_of;
+    v_vault := greatest(v_vault, ceil(coalesce(v_stolen, 0) * (100 + (rv->'revenge'->>'bonus_percent')::numeric) / 100)::integer);
+  end if;
+  v_vault := least(v_vault, greatest(v_gold - (r->>'defender_floor')::integer, 0));
+
+  for m in select e from jsonb_array_elements(a.layout) e
+           where e->>'type' = 'goldmine' and e->>'id' = any(v_ids) loop
+    v_take := least(floor((m->>'stock')::integer * (r->>'mine_loot_percent')::numeric / 100)::integer,
+                    coalesce(public.game__mine_stock((m->>'id')::uuid), 0));
+    if v_take > 0 then
+      select l.gold_per_hour, l.capacity into v_rate, v_cap
+      from public.game_buildings b join public.game_building_levels l on l.type = b.type and l.level = b.level
+      where b.id = (m->>'id')::uuid;
+      update public.game_buildings
+         set collected_at = greatest(collected_at, now() - make_interval(secs => v_cap * 3600.0 / v_rate))
+                            + make_interval(secs => v_take * 3600.0 / v_rate)
+       where id = (m->>'id')::uuid;
+      v_mines := v_mines + v_take;
+    end if;
+  end loop;
+
+  update public.game_profiles set gold = gold - v_vault, updated_at = now() where profile_id = a.defender;
+  update public.game_profiles set gold = gold + v_vault + v_mines, updated_at = now() where profile_id = p_attacker;
+
+  -- The guards who fell are gone; the post has room to train new ones.
+  delete from public.game_guards where profile_id = a.defender and id::text = any(v_fallen);
+
+  -- Trophies, as before.
+  select trophies into v_att_t from public.game_profiles where profile_id = p_attacker;
+  if jsonb_array_length(p_deploys) > 0 then
+    if v_stars = 0 then
+      v_gain := -(rv->'trophies'->>'fail_loss')::integer;
+      v_dgain := (rv->'trophies'->>'defend_gain')::integer;
+    else
+      v_bonus := floor((v_def_t - v_att_t) * (rv->'trophies'->>'per_100_above')::numeric / 100 + 0.5)::integer;
+      v_bonus := greatest(-(rv->'trophies'->>'bonus_cap')::integer, least((rv->'trophies'->>'bonus_cap')::integer, v_bonus));
+      v_gain := greatest((rv->'trophies'->>'min_gain')::integer, (rv->'trophies'->'win'->>v_stars)::integer + v_bonus);
+      v_dgain := -floor(v_gain * (rv->'trophies'->>'defender_loss_percent')::numeric / 100)::integer;
+    end if;
+    v_gain := public.game__trophies(p_attacker, v_gain);
+    v_dgain := public.game__trophies(a.defender, v_dgain);
+  end if;
+
+  v_shield_hours := coalesce((rv->'shields'->'hours_by_stars'->>v_stars)::integer, 0);
+  if v_shield_hours > 0 then
+    v_until := public.game__shield(a.defender, v_shield_hours, false);
+  end if;
+
+  update public.game_attacks
+     set status = 'finished',
+         deploys = p_deploys,
+         destroyed = to_jsonb(v_ids),
+         fallen = to_jsonb(v_fallen),
+         ticks = p_ticks,
+         stars = v_stars,
+         destruction = v_destruction,
+         town_hall_destroyed = v_thdown,
+         vault_stolen = v_vault,
+         mine_stolen = v_mines,
+         gold_stolen = v_vault + v_mines,
+         trophies_delta = v_gain,
+         defender_trophies_delta = v_dgain,
+         shield_hours = v_shield_hours,
+         finished_at = now()
+   where id = a.id
+  returning * into a;
+
+  perform public.game__notify(a.defender, 'raid', jsonb_build_object(
+    'attack', a.id, 'by', p_attacker, 'stars', v_stars, 'pct', v_destruction,
+    'gold', a.gold_stolen, 'trophies', v_dgain, 'shield', v_shield_hours, 'revenge', v_revenge,
+    'fallen', cardinality(v_fallen)), 'raid:' || a.id);
+  if not v_revenge and v_stars >= 1 then
+    perform public.game__notify(a.defender, 'revenge', jsonb_build_object(
+      'attack', a.id, 'by', p_attacker, 'until', a.finished_at + make_interval(hours => (rv->'revenge'->>'hours')::integer)),
+      'revenge:' || a.id);
+  end if;
+
+  perform public.game__achievements(p_attacker);
+  perform public.game__achievements(a.defender);
+
+  return jsonb_build_object('attack', to_jsonb(a), 'wallet', public.game__wallet(p_attacker),
+    'defender_trophies', v_def_t + v_dgain);
+end;
+$$;
+
+revoke execute on function public.game_attack_finish(uuid, uuid, jsonb, jsonb, integer, jsonb) from public, anon;
+grant execute on function public.game_attack_finish(uuid, uuid, jsonb, jsonb, integer, jsonb) to authenticated;
 
 -- --------------------------------------------------------------------
 -- Who may call what

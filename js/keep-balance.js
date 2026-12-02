@@ -27,23 +27,59 @@ export const BALANCE = {
 
   battle: {
     ticksPerSecond: 20,
-    battleSeconds: 150,
-    energyStart: 4,
-    energyMax: 10,
-    energyPerSecond: 0.2,     // one point every 5s: you can't drop everything at once
+    battleSeconds: 180,
+    energyStart: 5,
+    energyMax: 11,
+    energyPerSecond: 0.22,    // one point every 4.5s: a raid still comes in waves...
+    lastMinute: { seconds: 60, energyPerSecond: 0.4 },   // ...and the last minute refills nearly twice as fast
     handSize: 4,
     deckMax: 8,
     plot: LAND_GRID,          // the defender's grid (BALANCE.land.grid)
     margin: 3,                // the grass round it
     noDrop: 2,                // nothing lands closer than this to a building (hidden traps aside)
-    starPercent: 60,          // one star for this much destroyed
+    starPercent: 50,          // one star for this much destroyed
     wallPathCost: 50,         // how far (×10) a troop walks to go round a wall instead of through it...
     wallHpCost: 0.04,         // ...plus this per point of the wall's health, so the weakest wall is the way in
     buildingPathCost: 320,    // same, for squeezing past a building
     repathSeconds: 0.5,       // a troop on the move re-plans its way this often
     idleSeconds: 1,           // a troop doing nothing this long while targets remain picks a new one
     engage: 2,                // troops turn to fight a guard (or a home hero) this close
+    // Smarter troops (round 2 of the raids):
+    breachDiscount: 140,      // a wall allies are already hitting costs this much less (×10) per ally, so they all go for one breach...
+    breachDiscountMax: 420,   // ...up to this
+    escortRadius: 6,          // a ranged troop within this of a tank on its own side marches no faster than the tank: it stays behind
+    levelGrowth: 1.18,        // a hero's health, damage and special grow this much a level in raids (the campaign keeps its own 1.1)
   },
+
+  /**
+   * The attacker's tools, besides the heroes. All MIRRORED in
+   * game_battle_rules (the server counts them against the attacker's town
+   * hall, snapshotted when the raid starts).
+   *
+   * spells: cast anywhere on the field, no energy; `perRaid` is how many a
+   * raid by town hall level (index 0 is town hall 1; 0 = locked).
+   *   fireball   damage to buildings and guards round a point (walls too)
+   *   lightning  a heavy strike on a small spot, and a short stun
+   *   heal       a ring on the ground that heals troops inside, every half second
+   *   freeze     stops every defence and guard in its ring
+   *   rage       troops in its ring move and hit harder while they're in it
+   * siege: machines that land like troops and cost energy; level = the
+   * attacker's town hall. Their fighting stats are in `troops`.
+   * charge: "Charge!": every troop on the field pushes, faster, to the
+   * nearest building together; once every `cooldown` seconds.
+   */
+  spells: {
+    fireball: { name: 'Fireball', blurb: 'A ball of fire: heavy damage to buildings and guards in a ring.', perRaid: [1, 1, 2, 2, 2], radius: 1.8, damage: 520, guardDamage: 320 },
+    heal: { name: 'Heal', blurb: 'A ring of light: troops inside heal every half second for 6s.', perRaid: [1, 1, 1, 2, 2], radius: 2.6, heal: 65, seconds: 6 },
+    lightning: { name: 'Lightning', blurb: 'A bolt from above: a huge hit on a small spot, and a 1.5s stun.', perRaid: [0, 1, 1, 2, 2], radius: 1.1, damage: 800, stun: 1.5 },
+    freeze: { name: 'Freeze', blurb: 'Every defence and guard in the ring stops for 4s.', perRaid: [0, 0, 1, 1, 2], radius: 2.8, seconds: 4 },
+    rage: { name: 'Rage', blurb: 'Troops in the ring move 40% faster and hit 50% harder for 10s.', perRaid: [0, 0, 0, 1, 2], radius: 3, seconds: 10, speed: 1.4, damage: 1.5 },
+  },
+  siege: {
+    batteringram: { name: 'Battering ram', blurb: 'A roofed ram on wheels: smashes walls and gates, soaks up fire.', perRaid: [1, 1, 1, 2, 2], energy: 4 },
+    catapult: { name: 'Catapult', blurb: 'Throws boulders at buildings from far away.', perRaid: [0, 1, 1, 1, 2], energy: 6 },
+  },
+  charge: { name: 'Charge!', blurb: 'Every troop on the field pushes to the nearest building together, half as fast again, for 5s.', cooldown: 20, seconds: 5, speed: 1.5 },
 
   loot: {
     vaultPercent: 20,         // of the defender's gold, scaled by % destroyed
@@ -74,28 +110,31 @@ export const BALANCE = {
    * harder), freezes (its shots stop a defence now and then).
    */
   troops: {
-    knight: { energy: 3, count: 1, health: 700, damage: 75, hitSpeed: 1.1, speed: 1.0, range: 0.8, targets: 'any' },
+    knight: { energy: 3, count: 1, health: 700, damage: 75, hitSpeed: 1.1, speed: 1.0, range: 0.8, targets: 'any', taunt: true },
     archer: { energy: 3, count: 2, health: 210, damage: 38, hitSpeed: 1.0, speed: 1.1, range: 3.5, targets: 'any', projectile: 'arrow' },
     scout: { energy: 2, count: 1, health: 260, damage: 40, hitSpeed: 0.8, speed: 2.0, range: 1.4, targets: 'any', flying: true },
     rogue: { energy: 3, count: 1, health: 420, damage: 120, hitSpeed: 0.9, speed: 1.7, range: 0.8, targets: 'defenses' },
     bomber: { energy: 4, count: 1, health: 260, damage: 150, hitSpeed: 1.8, speed: 1.0, range: 3, targets: 'any', projectile: 'bomb', splash: 1.3, wallMultiplier: 2 },
     healer: { energy: 4, count: 1, health: 420, heal: 40, hitSpeed: 1.0, speed: 1.1, range: 2.0, targets: 'allies', floats: true },
-    giant: { energy: 5, count: 1, health: 2800, damage: 110, hitSpeed: 1.5, speed: 0.7, range: 0.8, targets: 'defenses' },
+    giant: { energy: 5, count: 1, health: 2800, damage: 110, hitSpeed: 1.5, speed: 0.7, range: 0.8, targets: 'defenses', taunt: true },
     wizard: { energy: 5, count: 1, health: 420, damage: 135, hitSpeed: 1.4, speed: 1.0, range: 3.5, targets: 'any', projectile: 'spark', splash: 1.3 },
     ram: { energy: 5, count: 1, health: 1500, damage: 260, hitSpeed: 2.0, speed: 1.3, range: 0.8, targets: 'walls', wallMultiplier: 3 },
-    golem: { energy: 8, count: 1, health: 4400, damage: 210, hitSpeed: 2.5, speed: 0.5, range: 0.8, targets: 'defenses', onDeath: { key: 'mossling', count: 2 } },
-    shieldmaiden: { energy: 4, count: 1, health: 1300, damage: 60, hitSpeed: 1.2, speed: 0.9, range: 0.8, targets: 'any', cover: { radius: 1.5, block: 0.6 } },
+    golem: { energy: 8, count: 1, health: 4400, damage: 210, hitSpeed: 2.5, speed: 0.5, range: 0.8, targets: 'defenses', onDeath: { key: 'mossling', count: 2 }, taunt: true },
+    shieldmaiden: { energy: 4, count: 1, health: 1300, damage: 60, hitSpeed: 1.2, speed: 0.9, range: 0.8, targets: 'any', cover: { radius: 1.5, block: 0.6 }, taunt: true },
     firemage: { energy: 5, count: 1, health: 380, damage: 105, hitSpeed: 1.6, speed: 1.0, range: 3.5, targets: 'any', projectile: 'fireball', splash: 1, burn: { dps: 40, seconds: 3, radius: 1.1 } },
-    wallbreaker: { energy: 2, count: 2, health: 160, damage: 60, hitSpeed: 1, speed: 2.0, range: 0.6, targets: 'walls', explode: { radius: 1.3, wallMultiplier: 12 } },
+    wallbreaker: { energy: 2, count: 2, health: 160, damage: 60, hitSpeed: 1, speed: 2.0, range: 0.6, targets: 'walls', explode: { radius: 1.3, wallMultiplier: 16 } },
     monk: { energy: 3, count: 1, health: 520, heal: 55, hitSpeed: 1.0, speed: 1.0, range: 2.5, targets: 'allies' },
     tamer: { energy: 5, count: 1, health: 650, damage: 70, hitSpeed: 1.0, speed: 1.1, range: 1.2, targets: 'any', companion: { key: 'wolf', count: 1 } },
     skyrider: { energy: 5, count: 1, health: 700, damage: 95, hitSpeed: 1.2, speed: 1.6, range: 1.4, targets: 'any', flying: true, weakTo: { archer: 1.5 } },
     frostwitch: { energy: 6, count: 1, health: 600, damage: 85, hitSpeed: 1.3, speed: 1.0, range: 3.5, targets: 'any', projectile: 'frost', freezes: { seconds: 3, every: 8 } },
-    stonegolem: { energy: 8, count: 1, health: 5200, damage: 180, hitSpeed: 2.4, speed: 0.45, range: 0.9, targets: 'defenses', onDeath: { key: 'stoneling', count: 3 } },
+    stonegolem: { energy: 8, count: 1, health: 5200, damage: 180, hitSpeed: 2.4, speed: 0.45, range: 0.9, targets: 'defenses', onDeath: { key: 'stoneling', count: 3 }, taunt: true },
     // Not cards: what the golems break into, and the tamer's wolves.
     mossling: { energy: 0, count: 1, health: 700, damage: 70, hitSpeed: 1.2, speed: 0.9, range: 0.8, targets: 'any' },
     stoneling: { energy: 0, count: 1, health: 600, damage: 60, hitSpeed: 1.2, speed: 0.9, range: 0.8, targets: 'any' },
     wolf: { energy: 0, count: 1, health: 480, damage: 62, hitSpeed: 0.8, speed: 1.8, range: 0.8, targets: 'any' },
+    // Siege (not cards: BALANCE.siege says who may bring them). Level = the attacker's town hall.
+    batteringram: { energy: 0, count: 1, health: 1700, damage: 90, hitSpeed: 2.0, speed: 0.8, range: 0.8, targets: 'walls', wallMultiplier: 6, taunt: true, siege: true },
+    catapult: { energy: 0, count: 1, health: 560, damage: 170, hitSpeed: 3.0, speed: 0.5, range: 7.5, targets: 'any', projectile: 'boulder', splash: 1.1, siege: true },
   },
 
   /**
@@ -106,7 +145,9 @@ export const BALANCE = {
    * the buildings nearest it). Damage grows with the hero's level, like its
    * troops. wallDamage hits walls only; freeze stops defences; buff makes
    * troops take less damage; burn sets the ground alight; summon calls troops.
-   * The charge times are MIRRORED in game_battle_rules (the server checks them).
+   * Since round 2 a special recharges: it can be used again `cooldown` seconds
+   * after (abilityCooldown(): the charge time, at least 8s).
+   * The charge and cooldown times are MIRRORED in game_battle_rules (the server checks them).
    */
   abilities: {
     knight: { name: 'Fire slam', blurb: 'Slams the ground: fire hurts every building and guard round the knight.', charge: 8, at: 'self', radius: 1.8, damage: 170 },
@@ -138,46 +179,46 @@ export const BALANCE = {
    */
   buildings: {
     townhall: {
-      hp: [2800, 3400, 4100, 4900, 5900],
-      damage: [36, 44, 54, 66, 80], hitSpeed: 1.1, range: [5, 5, 5.5, 5.5, 6],
+      hp: [3000, 3400, 3800, 4000, 4300],
+      damage: [44, 47, 50, 51, 53], hitSpeed: 1.1, range: [5, 5, 5.5, 5.5, 6],
       air: true, ground: true, projectile: 'bolt', projectileSpeed: 14,
     },
-    goldmine: { hp: [450, 600, 780, 980, 1200] },
-    vault: { hp: [700, 950, 1250, 1600, 2000] },
-    guardpost: { hp: [800, 1000, 1250, 1550, 1900] },
+    goldmine: { hp: [450, 600, 780, 880, 960] },
+    vault: { hp: [700, 950, 1250, 1400, 1550] },
+    guardpost: { hp: [800, 1000, 1250, 1400, 1550] },
     archer: {
-      hp: [720, 880, 1080, 1320, 1600],
-      damage: [48, 58, 70, 84, 100], hitSpeed: 0.8, range: [6, 6.5, 7, 7, 7.5],
+      hp: [800, 880, 960, 1000, 1060],
+      damage: [56, 60, 64, 64, 66], hitSpeed: 0.8, range: [6, 6.5, 7, 7, 7.5],
       air: true, ground: true, projectile: 'arrow', projectileSpeed: 14,
     },
     cannon: {
-      hp: [820, 1000, 1220, 1480, 1800],
-      damage: [115, 140, 170, 205, 245], hitSpeed: 1.5, range: [5, 5, 5.5, 5.5, 6],
+      hp: [900, 980, 1060, 1100, 1150],
+      damage: [135, 143, 151, 152, 158], hitSpeed: 1.5, range: [5, 5, 5.5, 5.5, 6],
       air: false, ground: true, projectile: 'ball', projectileSpeed: 10,
     },
     magetower: {
       hp: [900, 1120, 1380],
-      damage: [100, 128, 160], hitSpeed: 1.8, range: [5.5, 6, 6.5], splash: 1.6,
+      damage: [110, 116, 118], hitSpeed: 1.8, range: [5.5, 6, 6.5], splash: 1.6,
       air: true, ground: true, projectile: 'orb', projectileSpeed: 8,
     },
     crossbow: {
       hp: [850, 1050, 1300],
-      damage: [26, 32, 40], hitSpeed: 0.4, range: [8, 8.5, 9],
+      damage: [28, 29, 29], hitSpeed: 0.4, range: [8, 8.5, 9],
       air: true, ground: true, projectile: 'bolt', projectileSpeed: 18,
     },
     watchtower: {
       hp: [650, 800, 1000],
-      damage: [44, 54, 66], hitSpeed: 0.9, range: [6, 6.5, 7], airRange: 2.5, prefersAir: true,
+      damage: [50, 52, 52], hitSpeed: 0.9, range: [6, 6.5, 7], airRange: 2.5, prefersAir: true,
       air: true, ground: true, projectile: 'arrow', projectileSpeed: 16,
     },
-    wall: { hp: [650, 1000, 1500, 2200, 3500] },
+    wall: { hp: [800, 1000, 1250, 1450, 1650] },
     trap: { hp: [1, 1, 1], damage: [300, 420, 560], trigger: 0.8, radius: 1.0 },
     bombtrap: { hp: [1, 1, 1], damage: [180, 250, 330], trigger: 1.0, radius: 2.2 },
     tarpit: { hp: [1, 1, 1], slow: [0.5, 0.45, 0.4] },
     // the village's own buildings: they don't shoot, but a raid can knock them down
-    house: { hp: [400, 520, 660, 820, 1000] },
+    house: { hp: [400, 520, 660, 740, 820] },
     bakery: { hp: [500, 640, 800] },
-    blacksmith: { hp: [550, 700, 880, 1080, 1300] },
+    blacksmith: { hp: [550, 700, 880, 960, 1040] },
     builderhut: { hp: [450, 600, 780] },
     market: { hp: [600, 780, 980] },
     tavern: { hp: [650, 840, 1060] },
@@ -205,7 +246,7 @@ export const BALANCE = {
   },
 
   /** Projectile speeds for troops, in tiles per second. */
-  projectiles: { arrow: 14, bomb: 7, spark: 10, ball: 10, orb: 8, fireball: 9, frost: 11, bolt: 16 },
+  projectiles: { arrow: 14, bomb: 7, spark: 10, ball: 10, orb: 8, fireball: 9, frost: 11, bolt: 16, boulder: 6 },
 
   /**
    * The campaign: waves of the Gloom march down a road and towers stop them
@@ -754,18 +795,24 @@ export const PASSIVE = new Set(['trap', 'bombtrap', 'tarpit']);
 /** What the destruction % counts: everything but walls, traps and the tar pit. */
 export const countsToward = (type) => type !== 'wall' && !PASSIVE.has(type);
 
-/** 1.1^(level-1) by repeated multiplication: the same on every engine. */
-export function levelFactor(level = 1) {
+/** growth^(level-1) by repeated multiplication: the same on every engine. */
+export function levelFactor(level = 1, growth = 1.1) {
   let k = 1;
-  for (let i = 1; i < level; i += 1) k *= 1.1;
+  for (let i = 1; i < level; i += 1) k *= growth;
   return k;
 }
 
-/** A troop's stats at a level, rounded the way the battle uses them. */
-export function troopAt(key, level = 1, balance = BALANCE) {
+/** How much a hero grows a level in a raid (BALANCE.battle.levelGrowth). */
+export const raidGrowth = (balance = BALANCE) => balance.battle.levelGrowth ?? 1.1;
+
+/**
+ * A troop's stats at a level, rounded the way the battle uses them. Raids
+ * pass `raidGrowth()`; the campaign keeps the default 10% a level.
+ */
+export function troopAt(key, level = 1, balance = BALANCE, growth = 1.1) {
   const t = balance.troops[key];
   if (!t) return null;
-  const k = levelFactor(level);
+  const k = levelFactor(level, growth);
   return {
     ...t,
     health: Math.round(t.health * k),
@@ -801,7 +848,7 @@ export function buildingAt(type, level = 1, balance = BALANCE) {
 export function abilityAt(key, level = 1, balance = BALANCE) {
   const a = balance.abilities[key];
   if (!a) return null;
-  const k = levelFactor(level);
+  const k = levelFactor(level, raidGrowth(balance));
   return {
     ...a,
     damage: a.damage ? Math.round(a.damage * k) : 0,
@@ -809,6 +856,19 @@ export function abilityAt(key, level = 1, balance = BALANCE) {
     heal: a.heal ? Math.round(a.heal * k) : 0,
     burn: a.burn ? { ...a.burn, dps: Math.round(a.burn.dps * k) } : null,
   };
+}
+
+/** Seconds before a hero's special can be used again. */
+export function abilityCooldown(key, balance = BALANCE) {
+  const a = balance.abilities[key];
+  return a ? Math.max(8, a.cooldown ?? a.charge) : 0;
+}
+
+/** What an attacker of this town hall may bring to a raid: { spells: { key: n }, siege: { key: n } }. */
+export function toolsFor(th = 1, balance = BALANCE) {
+  const i = Math.max(0, Math.min(4, (th ?? 1) - 1));
+  const pick = (table) => Object.fromEntries(Object.entries(table).map(([k, v]) => [k, v.perRaid[i] ?? 0]).filter(([, n]) => n > 0));
+  return { spells: pick(balance.spells), siege: pick(balance.siege) };
 }
 
 /** A guard's fighting stats (kind: spearman, archerguard, knightguard). */
@@ -834,12 +894,16 @@ export function serverRules(b = BALANCE) {
     energy_start: b.battle.energyStart * 1000,
     energy_max: b.battle.energyMax * 1000,
     energy_regen_per_tick: Math.round((b.battle.energyPerSecond * 1000) / tps),
+    // the last minute refills faster: from this tick on, this much a tick
+    energy_boost_from: (b.battle.battleSeconds - b.battle.lastMinute.seconds) * tps,
+    energy_boost_regen_per_tick: Math.round((b.battle.lastMinute.energyPerSecond * 1000) / tps),
     hand_size: b.battle.handSize,
     deck_max: b.battle.deckMax,
     plot: b.battle.plot,
     margin: b.battle.margin,
     no_drop: b.battle.noDrop,
     star_percent: b.battle.starPercent,
+    level_growth: b.battle.levelGrowth,
     tickets: { base: b.tickets.base, per_habit: b.tickets.perHabit, all_habits: b.tickets.allHabits, max_per_day: b.tickets.maxPerDay },
     attack_minutes: b.loot.attackMinutes,
     vault_loot_percent: b.loot.vaultPercent,
@@ -851,6 +915,12 @@ export function serverRules(b = BALANCE) {
     // Ticks from a hero's first drop until its special may be used.
     charge: Object.fromEntries(Object.entries(b.abilities)
       .map(([k, a]) => [k, Math.round(a.charge * tps)])),
+    // ...and from one use to the next
+    cooldown: Object.fromEntries(Object.keys(b.abilities).map((k) => [k, Math.round(abilityCooldown(k, b) * tps)])),
+    // spells and siege: how many a raid, by the attacker's town hall (index 0 = town hall 1); siege energy ×1000
+    spells: Object.fromEntries(Object.entries(b.spells).map(([k, v]) => [k, { per_raid: v.perRaid }])),
+    siege: Object.fromEntries(Object.entries(b.siege).map(([k, v]) => [k, { per_raid: v.perRaid, energy: v.energy * 1000 }])),
+    charge_cooldown: b.charge.cooldown * tps,
   };
 }
 

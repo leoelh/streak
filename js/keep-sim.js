@@ -23,12 +23,19 @@
  * Every troop re-plans its way every half second and re-picks its target when
  * it falls, and a watchdog gives any troop idle for a second a new target.
  *
+ * Round 2: tanks draw fire (defences shoot a tank in reach first), ranged
+ * troops near a tank march no faster than it (they stay behind), and a wall
+ * allies are already hitting is the cheaper way in (they break through
+ * together). The attacker also has spells, siege and Charge! (castSpell,
+ * deploySiege, charge), recorded in the drops as 'spell:<key>',
+ * 'siege:<key>' and 'charge', and heroes' specials recharge.
+ *
  * Used by the live battle, the replay, and the balance tests (tests/).
  */
 
 import {
-  BALANCE, DEFENSES, TRAPS, PASSIVE, countsToward, troopAt, buildingAt, abilityAt, guardAt, serverRules,
-} from './keep-balance.js?v=93';
+  BALANCE, DEFENSES, TRAPS, PASSIVE, countsToward, troopAt, buildingAt, abilityAt, guardAt, serverRules, toolsFor, raidGrowth, levelFactor,
+} from './keep-balance.js?v=94';
 
 export function mulberry32(seed) {
   let a = seed >>> 0;
@@ -86,8 +93,10 @@ const GUARD_SLOTS = [[-0.6, 1.4], [0.6, 1.4], [0, 1.9], [-1.4, 0.6], [1.4, 0.6],
  * deck:      [{ key, level }] in cycle order
  * defenders: [{ id, kind, post }] guards ready at their posts, and
  *            [{ id: 'hero', hero, level }] the hero kept home (server snapshot)
+ * tools:     { th } the attacker's town hall when the raid started (server
+ *            snapshot): which spells and siege it brings (toolsFor)
  */
-export function createBattle({ layout, seed, deck, defenders = [], balance = BALANCE }) {
+export function createBattle({ layout, seed, deck, defenders = [], balance = BALANCE, tools = null }) {
   const R = serverRules(balance);
   const B = balance.battle;
   const G = balance.guards;
@@ -100,6 +109,10 @@ export function createBattle({ layout, seed, deck, defenders = [], balance = BAL
   const repathTicks = Math.max(1, Math.round(B.repathSeconds * tps));
   const idleTicks = Math.max(1, Math.round(B.idleSeconds * tps));
   const starPct = R.star_percent;
+  const th = Math.max(1, Math.min(5, tools?.th ?? 1));
+  const allowed = toolsFor(th, balance);
+  const boostFrom = R.energy_boost_from ?? Infinity;
+  const boostRegen = R.energy_boost_regen_per_tick ?? R.energy_regen_per_tick;
 
   /* --- buildings --- */
   const buildings = layout.map((row, idx) => {
@@ -167,10 +180,14 @@ export function createBattle({ layout, seed, deck, defenders = [], balance = BAL
     deploys: [],
     fallen: [],         // guard ids that died
     stats: { maxIdle: 0, watchdog: 0 },
+    spellsLeft: { ...allowed.spells },
+    siegeLeft: { ...allowed.siege },
+    lastCharge: -Infinity,
   };
   const levels = Object.fromEntries(deck.map((d) => [d.key, d.level ?? 1]));
   const firstPlayed = new Map();   // card -> tick of its first drop
-  const used = new Set();          // cards whose special is spent
+  const lastUsed = new Map();      // card -> tick its special was last used
+  const pressure = new Int32Array(buildings.length);   // allies hitting each wall this tick (the breach)
   let nextUnitId = 1;
   let events = [];
 
@@ -189,7 +206,9 @@ export function createBattle({ layout, seed, deck, defenders = [], balance = BAL
   function enterCost(cell) {
     const b = blockerAt(cell);
     if (!b) return 0;
-    return b.type === 'wall' ? B.wallPathCost + Math.floor(b.hp * B.wallHpCost) : B.buildingPathCost;
+    if (b.type !== 'wall') return B.buildingPathCost;
+    const breach = Math.min(B.breachDiscountMax ?? 0, pressure[b.idx] * (B.breachDiscount ?? 0));
+    return Math.max(10, B.wallPathCost + Math.floor(b.hp * B.wallHpCost) - breach);
   }
 
   /** goal(cx, cy) returns what it reached (truthy) or null. */
@@ -393,7 +412,9 @@ export function createBattle({ layout, seed, deck, defenders = [], balance = BAL
     }
   }
 
-  const damageTo = (u, b) => (b.type === 'wall' && u.wallMultiplier ? u.damage * u.wallMultiplier : u.damage);
+  // rage makes a troop hit harder while it's in the ring
+  const hitOf = (u) => (u.rage > 0 ? u.damage * u.rageDamage : u.damage);
+  const damageTo = (u, b) => (b.type === 'wall' && u.wallMultiplier ? hitOf(u) * u.wallMultiplier : hitOf(u));
 
   /** Who can hit whom: nothing on foot without a bow reaches a flyer. */
   const canStrike = (a, b) => !b.flying || a.flying || Boolean(a.projectile) || Boolean(a.air);
@@ -428,6 +449,12 @@ export function createBattle({ layout, seed, deck, defenders = [], balance = BAL
       weakTo: s.weakTo ?? null,
       freezes: s.freezes ?? null,
       freezeCd: 0,
+      taunt: Boolean(s.taunt),
+      rage: 0,            // ticks of rage left (refreshed while in a rage ring)
+      rageDamage: 1,
+      rageSpeed: 1,
+      charging: 0,        // ticks of Charge! left
+      frozen: 0,          // a defender stopped by the freeze spell or lightning
       take: 1,
       takeTicks: 0,
       alive: true,
@@ -450,16 +477,20 @@ export function createBattle({ layout, seed, deck, defenders = [], balance = BAL
     return u;
   }
 
-  const spawnTroop = (key, level, x, y) => spawn('atk', key, level, x, y, troopAt(key, level, balance));
+  const growth = raidGrowth(balance);
+  const spawnTroop = (key, level, x, y) => spawn('atk', key, level, x, y, troopAt(key, level, balance, growth));
 
-  function moveToward(u, tx, ty) {
+  function moveToward(u, tx, ty, cap = Infinity) {
     const dx = tx - u.x;
     const dy = ty - u.y;
     const d = Math.sqrt(dx * dx + dy * dy);
     if (dx > 0.01) u.facing = 1;
     else if (dx < -0.01) u.facing = -1;
-    // Tar holds back anyone on foot.
-    const step = u.flying || u.floats ? u.step : u.step * slowAt[cellOf(u.x, u.y)];
+    // Tar holds back anyone on foot; rage and Charge! hurry them on.
+    let step = u.flying || u.floats ? u.step : u.step * slowAt[cellOf(u.x, u.y)];
+    if (u.rage > 0) step *= u.rageSpeed;
+    if (u.charging > 0) step *= balance.charge.speed;
+    if (step > cap) step = cap;
     if (d <= step) {
       u.x = tx;
       u.y = ty;
@@ -509,7 +540,7 @@ export function createBattle({ layout, seed, deck, defenders = [], balance = BAL
       }
       shoot(u, {
         targetBuilding: b.idx, tx: b.cx, ty: b.cy,
-        damage: damageTo(u, b), splash: u.splash, wallMultiplier: u.wallMultiplier, unitDamage: u.damage,
+        damage: damageTo(u, b), splash: u.splash, wallMultiplier: u.wallMultiplier, unitDamage: hitOf(u),
         burn: u.burn, freeze,
       });
     } else {
@@ -525,9 +556,9 @@ export function createBattle({ layout, seed, deck, defenders = [], balance = BAL
     u.cooldown = u.hitTicks;
     if (u.explode) { explodeAt(u, o.x, o.y); return; }
     if (u.projectile) {
-      shoot(u, { targetUnit: o.id, tx: o.x, ty: o.y, damage: u.damage, splash: u.splash, burn: u.burn, unitDamage: u.damage });
+      shoot(u, { targetUnit: o.id, tx: o.x, ty: o.y, damage: hitOf(u), splash: u.splash, burn: u.burn, unitDamage: hitOf(u) });
     } else {
-      hurtUnit(o, u.damage, u.key);
+      hurtUnit(o, hitOf(u), u.key);
     }
   }
 
@@ -602,6 +633,8 @@ export function createBattle({ layout, seed, deck, defenders = [], balance = BAL
     if (u.repath > 0) u.repath -= 1;
     if (u.freezeCd > 0) u.freezeCd -= 1;
     if (u.takeTicks > 0) u.takeTicks -= 1;
+    if (u.rage > 0) u.rage -= 1;
+    if (u.charging > 0) u.charging -= 1;
     if (u.targets === 'allies') { stepHealer(u); return; }
 
     if (!engage(u)) march(u);
@@ -644,6 +677,20 @@ export function createBattle({ layout, seed, deck, defenders = [], balance = BAL
     }
     if (distToRect(u.x, u.y, t) <= u.range) { strike(u, t); return; }
 
+    // A ranged troop near a tank on its side stays behind it: it marches no
+    // faster than the tank while it would otherwise get there first.
+    let cap = Infinity;
+    if (u.projectile && !u.taunt && u.charging <= 0) {
+      const myLeft = distToRect(u.x, u.y, t) - u.range;
+      for (const o of state.units) {
+        if (!o.alive || o.team !== 'atk' || !o.taunt || o.flying) continue;
+        if (sq(o.x - u.x) + sq(o.y - u.y) > sq(B.escortRadius ?? 0)) continue;
+        if (o.target !== u.target && !(o.blocker >= 0)) continue;
+        const tankLeft = o.target >= 0 ? distToRect(o.x, o.y, buildings[o.target]) - o.range : 0;
+        if (tankLeft > myLeft - 0.5) { cap = Math.max(o.step * 0.9, u.step * 0.35); break; }
+      }
+    }
+
     if (!u.path || u.repath <= 0) planPath(u);
     if (u.pathPos < u.path.length) {
       const cell = u.path[u.pathPos];
@@ -653,10 +700,10 @@ export function createBattle({ layout, seed, deck, defenders = [], balance = BAL
       if (b && b.idx !== t.idx) {
         u.blocker = b.idx;
         if (distToRect(u.x, u.y, b) <= u.range + 0.6) strike(u, b);
-        else moveToward(u, cx + 0.5, cy + 0.5);
+        else moveToward(u, cx + 0.5, cy + 0.5, cap);
         return;
       }
-      if (moveToward(u, cx + 0.5, cy + 0.5)) u.pathPos += 1;
+      if (moveToward(u, cx + 0.5, cy + 0.5, cap)) u.pathPos += 1;
       return;
     }
     // Out of path but not yet in range: straight at the nearest point of it.
@@ -667,6 +714,7 @@ export function createBattle({ layout, seed, deck, defenders = [], balance = BAL
 
   function stepDefender(u) {
     u.attacking = false;
+    if (u.frozen > 0) { u.frozen -= 1; return; }
     if (u.cooldown > 0) u.cooldown -= 1;
     if (u.targets === 'allies') { stepHealer(u); return; }
     let foe = u.foe ? unitById(u.foe) : null;
@@ -698,7 +746,7 @@ export function createBattle({ layout, seed, deck, defenders = [], balance = BAL
     const perPost = new Map();
     for (const d of defenders) {
       if (d.hero) {
-        const s = troopAt(d.hero, d.level ?? 1, balance);
+        const s = troopAt(d.hero, d.level ?? 1, balance, growth);
         if (!s) continue;
         const at = th ? { x: th.cx, y: th.y + th.h + 0.6 } : { x: F / 2, y: F / 2 };
         spawn('def', d.hero, d.level ?? 1, at.x, at.y, s, {
@@ -742,12 +790,15 @@ export function createBattle({ layout, seed, deck, defenders = [], balance = BAL
     let target = b.target >= 0 ? unitById(b.target) : null;
     if (target && !inReach(target)) target = null;
     // A watchtower drops a troop on foot the moment a flyer comes in reach.
-    if (!target || (d.prefersAir && !target.flying)) {
+    // A watchtower drops a troop on foot for a flyer; every defence drops
+    // anything else for a tank in reach (tanks draw fire).
+    const rank = (u) => (d.prefersAir && !u.flying ? 2e6 : 0) + (u.taunt ? 0 : 1e6) + sq(u.x - b.cx) + sq(u.y - b.cy);
+    if (!target || (d.prefersAir && !target.flying) || !target.taunt) {
       let best = target;
-      let bestKey = target ? (d.prefersAir && !target.flying ? 1 : 0) * 1e6 + sq(target.x - b.cx) + sq(target.y - b.cy) : Infinity;
+      let bestKey = target ? rank(target) : Infinity;
       for (const u of state.units) {
         if (!inReach(u)) continue;
-        const key = (d.prefersAir && !u.flying ? 1 : 0) * 1e6 + sq(u.x - b.cx) + sq(u.y - b.cy);
+        const key = rank(u);
         if (key < bestKey) { bestKey = key; best = u; }
       }
       target = best;
@@ -793,14 +844,25 @@ export function createBattle({ layout, seed, deck, defenders = [], balance = BAL
     let n = 0;
     for (const z of state.zones) {
       z.left -= 1;
-      if (z.cd > 0) z.cd -= 1;
+      if (z.kind === 'rage') {
+        // everyone of the raid inside is raging, while inside (and a moment after)
+        for (const u of state.units) {
+          if (u.alive && u.team === 'atk' && sq(u.x - z.x) + sq(u.y - z.y) <= sq(z.r)) { u.rage = 2; u.rageDamage = z.damage; u.rageSpeed = z.speed; }
+        }
+      } else if (z.cd > 0) z.cd -= 1;
       else {
         z.cd = z.pulse - 1;
-        for (const b of buildings) {
-          if (!b.destroyed && !b.passive && distToRect(z.x, z.y, b) <= z.r) hurtBuilding(b, z.damage, 'fire');
-        }
-        for (const u of state.units) {
-          if (u.alive && u.team === 'def' && sq(u.x - z.x) + sq(u.y - z.y) <= sq(z.r)) hurtUnit(u, z.damage, 'fire');
+        if (z.kind === 'heal') {
+          for (const u of state.units) {
+            if (u.alive && u.team === 'atk' && u.hp < u.maxHp && sq(u.x - z.x) + sq(u.y - z.y) <= sq(z.r)) u.hp = Math.min(u.maxHp, u.hp + z.heal);
+          }
+        } else {
+          for (const b of buildings) {
+            if (!b.destroyed && !b.passive && distToRect(z.x, z.y, b) <= z.r) hurtBuilding(b, z.damage, 'fire');
+          }
+          for (const u of state.units) {
+            if (u.alive && u.team === 'def' && sq(u.x - z.x) + sq(u.y - z.y) <= sq(z.r)) hurtUnit(u, z.damage, 'fire');
+          }
         }
       }
       if (z.left > 0) state.zones[n++] = z;
@@ -907,10 +969,13 @@ export function createBattle({ layout, seed, deck, defenders = [], balance = BAL
     const A = balance.abilities[key];
     if (!A) return null;
     const first = firstPlayed.get(key);
-    const need = R.charge[key] ?? 0;
-    const charge = first === undefined ? 0 : Math.min(1, (state.tick - first) / Math.max(1, need));
+    const last = lastUsed.get(key);
+    // first the charge after the hero lands, then the cooldown after each use
+    const need = last === undefined ? R.charge[key] ?? 0 : R.cooldown?.[key] ?? Infinity;
+    const from = last === undefined ? first : last;
+    const charge = from === undefined ? 0 : Math.min(1, (state.tick - from) / Math.max(1, need));
     const alive = state.units.some((u) => u.alive && u.team === 'atk' && u.key === key);
-    return { key, played: first !== undefined, charge, used: used.has(key), alive, ready: first !== undefined && charge >= 1 && !used.has(key) && alive };
+    return { key, played: first !== undefined, charge, used: last !== undefined && charge < 1, uses: last === undefined ? 0 : 1, alive, ready: first !== undefined && charge >= 1 && alive };
   }
 
   /**
@@ -923,7 +988,6 @@ export function createBattle({ layout, seed, deck, defenders = [], balance = BAL
     const st = abilityState(key);
     if (!st) return 'That hero has no special.';
     if (!st.played) return 'Drop the hero first.';
-    if (st.used) return 'Already used this raid.';
     if (st.charge < 1) return 'Still charging.';
     const u = state.units.find((x) => x.alive && x.team === 'atk' && x.key === key);
     if (!u) return 'None of them are left on the field.';
@@ -940,7 +1004,7 @@ export function createBattle({ layout, seed, deck, defenders = [], balance = BAL
       focus = near.b;
     }
     if (focus) { cx = focus.cx; cy = focus.cy; }
-    used.add(key);
+    lastUsed.set(key, state.tick);
     state.deploys.push({ card: key, ability: true, tick: state.tick });
     events.push({ type: 'ability', key, x: cx, y: cy, r: A.radius ?? 0, from: { x: u.x, y: u.y } });
 
@@ -1001,6 +1065,13 @@ export function createBattle({ layout, seed, deck, defenders = [], balance = BAL
     if (state.over) return [];
     events = [];
     for (const u of state.units) { u.px = u.x; u.py = u.y; }
+    // the breach: how many of the raid are hitting each wall
+    pressure.fill(0);
+    for (const u of state.units) {
+      if (!u.alive || u.team !== 'atk') continue;
+      const w = u.blocker >= 0 ? u.blocker : u.target;
+      if (w >= 0 && buildings[w].type === 'wall' && !buildings[w].destroyed) pressure[w] += 1;
+    }
 
     for (const u of state.units) {
       if (!u.alive) continue;
@@ -1026,7 +1097,7 @@ export function createBattle({ layout, seed, deck, defenders = [], balance = BAL
     state.units = state.units.filter((u) => u.alive);
     for (const [key, level, x, y] of born) spawnTroop(key, level, x, y);
 
-    state.energy = Math.min(R.energy_max, state.energy + R.energy_regen_per_tick);
+    state.energy = Math.min(R.energy_max, state.energy + (state.tick >= boostFrom ? boostRegen : R.energy_regen_per_tick));
     state.tick += 1;
     if (state.destroyedCount >= countable && countable > 0) end('destroyed');
     else if (state.tick >= maxTicks) end('time');
@@ -1077,6 +1148,108 @@ export function createBattle({ layout, seed, deck, defenders = [], balance = BAL
     return null;
   }
 
+  /* --- the attacker's tools: spells, siege, Charge! --- */
+
+  const onField = (x, y) => x >= 0 && y >= 0 && x <= F && y <= F;
+
+  /**
+   * Casts a spell at (x, y), anywhere on the field. Checks what the server
+   * will: this attacker's town hall brings it, and there's one left.
+   */
+  function castSpell(key, x, y) {
+    if (state.over) return 'The battle is over.';
+    const sp = balance.spells[key];
+    if (!sp) return 'There’s no such spell.';
+    if (!(state.spellsLeft[key] > 0)) return allowed.spells[key] ? 'None of those left this raid.' : `Your town hall can’t cast ${sp.name} yet.`;
+    const rx = roundPos(x);
+    const ry = roundPos(y);
+    if (!onField(rx, ry)) return 'Cast it on the field.';
+    state.spellsLeft[key] -= 1;
+    state.deploys.push({ card: `spell:${key}`, x: rx, y: ry, tick: state.tick });
+    events.push({ type: 'spell', key, x: rx, y: ry, r: sp.radius });
+    const r = sp.radius;
+    // a spell's level is the caster's town hall: it grows like a hero does
+    const lk = levelFactor(th, raidGrowth(balance));
+    const dmg = Math.round((sp.damage ?? 0) * lk);
+    if (key === 'fireball' || key === 'lightning') {
+      for (const b of buildings) {
+        if (b.destroyed || b.passive || distToRect(rx, ry, b) > r) continue;
+        hurtBuilding(b, dmg, key);
+        if (sp.stun && b.defense) { b.frozen = Math.max(b.frozen, Math.round(sp.stun * tps)); events.push({ type: 'freeze', id: b.id, x: b.cx, y: b.cy }); }
+      }
+      for (const o of state.units) {
+        if (!o.alive || o.team !== 'def' || sq(o.x - rx) + sq(o.y - ry) > sq(r)) continue;
+        hurtUnit(o, Math.round((sp.guardDamage ?? sp.damage) * lk), key);
+        if (sp.stun && o.alive) o.frozen = Math.max(o.frozen, Math.round(sp.stun * tps));
+      }
+    } else if (key === 'freeze') {
+      const ticks = Math.round(sp.seconds * tps);
+      for (const b of buildings) {
+        if (b.destroyed || !b.defense || distToRect(rx, ry, b) > r) continue;
+        b.frozen = Math.max(b.frozen, ticks);
+        events.push({ type: 'freeze', id: b.id, x: b.cx, y: b.cy });
+      }
+      for (const o of state.units) if (o.alive && o.team === 'def' && sq(o.x - rx) + sq(o.y - ry) <= sq(r)) o.frozen = Math.max(o.frozen, ticks);
+    } else if (key === 'heal') {
+      const pulse = Math.max(1, Math.round(tps / 2));
+      state.zones.push({ kind: 'heal', x: rx, y: ry, r, left: Math.round(sp.seconds * tps), pulse, cd: 0, heal: Math.round(sp.heal * lk) });
+    } else if (key === 'rage') {
+      state.zones.push({ kind: 'rage', x: rx, y: ry, r, left: Math.round(sp.seconds * tps), pulse: 1, cd: 0, damage: sp.damage, speed: sp.speed });
+    }
+    return null;
+  }
+
+  /** Lands a siege machine at (x, y): energy, one left, clear of the keep (as for troops). */
+  function deploySiege(key, x, y) {
+    if (state.over) return 'The battle is over.';
+    const sg = balance.siege[key];
+    if (!sg) return 'There’s no such machine.';
+    if (!(state.siegeLeft[key] > 0)) return allowed.siege[key] ? 'None of those left this raid.' : `Your town hall can’t bring a ${sg.name.toLowerCase()} yet.`;
+    const cost = R.siege?.[key]?.energy ?? sg.energy * 1000;
+    if (state.energy < cost) return 'Not enough energy yet.';
+    const rx = roundPos(x);
+    const ry = roundPos(y);
+    if (!canDrop(rx, ry)) return 'Too close to the keep. Land it outside the red area.';
+    state.energy -= cost;
+    state.siegeLeft[key] -= 1;
+    state.deploys.push({ card: `siege:${key}`, x: rx, y: ry, tick: state.tick });
+    spawnTroop(key, th, rx, ry);
+    return null;
+  }
+
+  /** Charge!: every troop on the field pushes to the building nearest the army, faster, for a few seconds. */
+  function charge() {
+    if (state.over) return 'The battle is over.';
+    const C = balance.charge;
+    const army = state.units.filter((u) => u.alive && u.team === 'atk' && u.targets !== 'allies');
+    if (!army.length) return 'Nobody on the field to charge.';
+    if (state.tick - state.lastCharge < (R.charge_cooldown ?? C.cooldown * tps)) return 'Your troops are catching their breath.';
+    state.lastCharge = state.tick;
+    state.deploys.push({ card: 'charge', tick: state.tick });
+    let sx = 0; let sy = 0;
+    for (const u of army) { sx += u.x; sy += u.y; }
+    const goal = nearestBuilding(sx / army.length, sy / army.length, (b) => b.countable);
+    const ticks = Math.round(C.seconds * tps);
+    for (const u of army) {
+      u.charging = ticks;
+      if (goal && u.targets !== 'walls' && !u.flying) { u.target = goal.b.idx; u.foe = 0; planPath(u); }
+      else if (goal && u.flying) { u.target = goal.b.idx; u.path = null; }
+    }
+    events.push({ type: 'charge', x: sx / army.length, y: sy / army.length, to: goal ? { x: goal.b.cx, y: goal.b.cy } : null });
+    return null;
+  }
+
+  /** What's left of the tools, for the screen and the plans. */
+  function toolsLeft() {
+    return {
+      th,
+      spells: { ...state.spellsLeft },
+      siege: { ...state.siegeLeft },
+      siegeCost: Object.fromEntries(Object.keys(balance.siege).map((k) => [k, R.siege?.[k]?.energy ?? balance.siege[k].energy * 1000])),
+      charge: Math.min(1, (state.tick - state.lastCharge) / Math.max(1, R.charge_cooldown ?? balance.charge.cooldown * tps)),
+    };
+  }
+
   return {
     state,
     buildings,
@@ -1092,6 +1265,10 @@ export function createBattle({ layout, seed, deck, defenders = [], balance = BAL
     canDrop,
     useAbility,
     abilityState,
+    castSpell,
+    deploySiege,
+    charge,
+    tools: toolsLeft,
     retreat: () => end('retreat'),
     destroyedIds: () => buildings.filter((b) => b.destroyed && !TRAPS.has(b.type)).map((b) => b.id),
     result: () => ({
@@ -1110,8 +1287,8 @@ export function createBattle({ layout, seed, deck, defenders = [], balance = BAL
  * Re-runs a saved raid. Drops and specials are applied at the start of their
  * tick, which is exactly when the live battle applied them (between steps).
  */
-export function createReplay({ layout, seed, deck, deploys, defenders = [], balance = BALANCE }) {
-  const battle = createBattle({ layout, seed, deck, defenders, balance });
+export function createReplay({ layout, seed, deck, deploys, defenders = [], balance = BALANCE, tools = null }) {
+  const battle = createBattle({ layout, seed, deck, defenders, balance, tools });
   const pending = [...deploys].sort((a, b) => a.tick - b.tick);
   let i = 0;
   const step = () => {
@@ -1122,6 +1299,12 @@ export function createReplay({ layout, seed, deck, deploys, defenders = [], bala
       if (d.ability) {
         const error = battle.useAbility(d.card);
         out.push({ type: 'usedAbility', card: d.card, error });
+      } else if (d.card === 'charge') {
+        out.push({ type: 'charged', error: battle.charge() });
+      } else if (String(d.card).startsWith('spell:')) {
+        out.push({ type: 'cast', card: d.card, x: d.x, y: d.y, error: battle.castSpell(d.card.slice(6), d.x, d.y) });
+      } else if (String(d.card).startsWith('siege:')) {
+        out.push({ type: 'deployed', card: d.card, x: d.x, y: d.y, error: battle.deploySiege(d.card.slice(6), d.x, d.y) });
       } else {
         const error = battle.deploy(d.card, d.x, d.y);
         out.push({ type: 'deployed', card: d.card, x: d.x, y: d.y, error });
@@ -1133,8 +1316,8 @@ export function createReplay({ layout, seed, deck, deploys, defenders = [], bala
 }
 
 /** Runs a whole battle with no screen: tests and checks. */
-export function simulate({ layout, seed, deck, defenders = [], plan, balance = BALANCE, retreatAt = null }) {
-  const battle = createBattle({ layout, seed, deck, defenders, balance });
+export function simulate({ layout, seed, deck, defenders = [], plan, balance = BALANCE, retreatAt = null, tools = null }) {
+  const battle = createBattle({ layout, seed, deck, defenders, balance, tools });
   while (!battle.state.over) {
     plan?.(battle);
     if (retreatAt !== null && battle.state.tick >= retreatAt) battle.retreat();

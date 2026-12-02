@@ -12,9 +12,10 @@
  *     switched off here: this is about walking and targeting, not winning.
  *     No troop may stand idle for a second while there's something to hit,
  *     and ranged troops must shoot from their own range, not walk up to it.
- *  2. Balance. Careless, smart and strong raids on a sensible town hall 1
- *     keep (the starter keep plus a mine and a vault), over many seeds.
- *  3. Replays. A raid with drops and specials replays exactly.
+ *  2. Balance lives in tests/raid-balance.mjs (hundreds of raids: careless,
+ *     sensible and smart attackers on town hall 1, 3 and 5 keeps).
+ *  3. Replays. Raids with drops, specials, spells, siege and Charge! replay
+ *     exactly.
  *
  * Exits 1 if a check fails.
  */
@@ -22,6 +23,8 @@
 import { BALANCE, serverRules, troopAt } from '../js/keep-balance.js';
 import { createBattle, createReplay } from '../js/keep-sim.js';
 import { rulesInSql } from '../tools/raid-rules.mjs';
+process.argv.push('--lib');
+const balanceLib = await import('./raid-balance.mjs');
 
 const QUICK = process.argv.includes('--quick');
 let failures = 0;
@@ -326,6 +329,24 @@ function replayTest() {
     check(same, `seed ${seed}: replay matches (${a.stars}★ ${a.destruction}% vs ${b.stars}★ ${b.destruction}%)`);
     console.log(`  seed ${seed}: ${a.stars}★ ${a.destruction}%, ${live.state.deploys.length - specials} drops, ${specials} specials, ${a.fallen.length} guards fell, replay ${same ? 'matches' : 'DIFFERS'}`);
   }
+  // Spells, siege and Charge! too: the smart attacker on a town hall 5 keep, replayed.
+  for (const seed of [11, 52]) {
+    const row = balanceLib.ROWS[2];
+    const { layout, defenders, th } = row.keep();
+    const live = createBattle({ layout, seed, deck: row.deck, defenders, tools: { th } });
+    const p = balanceLib.smart(seed);
+    while (!live.state.over) { p(live); live.step(); }
+    const a = live.result();
+    const replay = createReplay({ layout, seed, deck: row.deck, defenders, deploys: live.state.deploys, tools: { th } });
+    while (!replay.state.over && replay.state.tick < a.ticks) replay.step();
+    if (!replay.state.over) replay.retreat();
+    const b = replay.result();
+    const same = a.stars === b.stars && a.destruction === b.destruction && JSON.stringify(a.destroyed) === JSON.stringify(b.destroyed) && JSON.stringify(a.fallen) === JSON.stringify(b.fallen);
+    const kinds = (pre) => live.state.deploys.filter((d) => String(d.card).startsWith(pre)).length;
+    const tools = `${kinds('spell:')} spells, ${kinds('siege:')} siege, ${live.state.deploys.filter((d) => d.card === 'charge').length} charges, ${live.state.deploys.filter((d) => d.ability).length} specials`;
+    check(same && kinds('spell:') > 0 && kinds('siege:') > 0, `town hall 5, seed ${seed}: replay with ${tools} matches`);
+    console.log(`  town hall 5, seed ${seed}: ${a.stars}★ ${a.destruction}%, ${tools}, replay ${same ? 'matches' : 'DIFFERS'}`);
+  }
 }
 
 /* -------------------------------------------------------------- output -- */
@@ -347,7 +368,7 @@ void troopAt;
 console.log(`\n0. The rules row in sql/2026-12-kindlekeep-raids.sql`);
 check(JSON.stringify(rulesInSql()) === JSON.stringify(rules), 'the SQL rules match serverRules(): run node tools/raid-rules.mjs');
 pathingTest();
-balanceTest();
+console.log('\n2. Balance: node tests/raid-balance.mjs (hundreds of raids, careless / sensible / smart on town hall 1, 3 and 5)');
 replayTest();
 console.log(failures ? `\n${failures} check(s) failed.` : '\nAll checks passed.');
 process.exit(failures ? 1 : 0);

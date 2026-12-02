@@ -13,7 +13,7 @@
  * imports nothing.
  */
 
-import { troopAt, BALANCE } from './keep-balance.js?v=93';
+import { troopAt, BALANCE, raidGrowth } from './keep-balance.js?v=94';
 
 export const GAME_NAME = 'Kindlekeep';
 /** The plot, tiles across and down (BALANCE.land.grid). */
@@ -123,9 +123,9 @@ export function characterInfo(key) {
   return CHARACTERS.find((c) => c.key === key) ?? null;
 }
 
-/** A hero's raid stats at a level, from BALANCE: health and damage grow 10% a level. */
+/** A hero's raid stats at a level, from BALANCE: health and damage grow BALANCE.battle.levelGrowth a level. */
 export function statsAt(character, level = 1) {
-  const t = troopAt(character.key, Math.max(1, level));
+  const t = troopAt(character.key, Math.max(1, level), BALANCE, raidGrowth());
   return {
     health: t.health,
     damage: t.damage,

@@ -15,18 +15,18 @@
  * own randomness is the sim's seeded generator, so a replay is exact.
  */
 
-import { el, clear, prefersReducedMotion, fireConfetti, countUp } from './ui.js?v=93';
-import { COIN_SVG } from './gold.js?v=93';
-import { BALANCE, DEFENSES, TRAPS, buildingAt } from './keep-balance.js?v=93';
-import { createBattle, createReplay, roundPos } from './keep-sim.js?v=93';
-import { releaseCanvases, blob } from './keep-paint.js?v=93';
-import { createBaseScene } from './keep-scene.js?v=93';
-import { TILE, TILT, drawCharacter, characterCanvas, rgba, mix, readKeepPalette } from './keep-art.js?v=93';
-import { HEIGHTS } from './keep-art-buildings.js?v=93';
-import { characterInfo, formatNumber, GUARDS } from './keep-data.js?v=93';
-import { leagueOf, leagueBadge } from './keep-league.js?v=93';
-import { createVillage } from './keep-life.js?v=93';
-import { heroReach, drawRange as drawRangeRing } from './keep-ranges.js?v=93';
+import { el, clear, prefersReducedMotion, fireConfetti, countUp } from './ui.js?v=94';
+import { COIN_SVG } from './gold.js?v=94';
+import { BALANCE, DEFENSES, TRAPS, buildingAt } from './keep-balance.js?v=94';
+import { createBattle, createReplay, roundPos } from './keep-sim.js?v=94';
+import { releaseCanvases, blob } from './keep-paint.js?v=94';
+import { createBaseScene } from './keep-scene.js?v=94';
+import { TILE, TILT, drawCharacter, characterCanvas, rgba, mix, readKeepPalette } from './keep-art.js?v=94';
+import { HEIGHTS } from './keep-art-buildings.js?v=94';
+import { characterInfo, formatNumber, GUARDS } from './keep-data.js?v=94';
+import { leagueOf, leagueBadge } from './keep-league.js?v=94';
+import { createVillage } from './keep-life.js?v=94';
+import { heroReach, drawRange as drawRangeRing } from './keep-ranges.js?v=94';
 
 /** How tall each troop is drawn, in world pixels (a tile is 32 across). */
 // How tall each piece stands on the field. People have adult proportions
@@ -80,9 +80,11 @@ export function openRaid(opts) {
   const attack = opts.attack;
   const reduced = prefersReducedMotion();
   const defenders = attack.defenders ?? [];
+  // tools: the attacker's town hall when the raid started (the server's snapshot): its spells and siege
+  const tools = attack.tools ?? null;
   const battle = live
-    ? createBattle({ layout: attack.layout, seed: attack.seed, deck: attack.deck, defenders })
-    : createReplay({ layout: attack.layout, seed: attack.seed, deck: attack.deck, defenders, deploys: attack.deploys ?? [] });
+    ? createBattle({ layout: attack.layout, seed: attack.seed, deck: attack.deck, defenders, tools })
+    : createReplay({ layout: attack.layout, seed: attack.seed, deck: attack.deck, defenders, deploys: attack.deploys ?? [], tools });
   const R = battle.rules;
   const M = battle.margin;
   const F = battle.field;
@@ -1076,8 +1078,9 @@ export function openRaid(opts) {
   function syncSpecials() {
     for (const [key, ref] of specialEls) {
       const st = battle.abilityState(key);
-      const state = !st.played ? 'hidden' : st.used ? 'used' : st.ready ? 'ready' : st.alive ? 'charging' : 'gone';
-      ref.btn.style.setProperty('--charge', st.used ? '1' : st.charge.toFixed(3));
+      // a special recharges after each use: the ring fills again (the cooldown)
+      const state = !st.played ? 'hidden' : st.ready ? 'ready' : st.alive ? 'charging' : 'gone';
+      ref.btn.style.setProperty('--charge', st.charge.toFixed(3));
       if (ref.shown === state) continue;
       ref.shown = state;
       ref.btn.hidden = state === 'hidden';

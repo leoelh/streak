@@ -19,9 +19,9 @@
  * the bell (notifications.js), never into messages.
  */
 
-import { supabase, describeError } from './supabase.js?v=93';
-import { listProfiles } from './profiles.js?v=93';
-import { isOnline, presenceLabel } from './presence.js?v=93';
+import { supabase, describeError } from './supabase.js?v=94';
+import { listProfiles } from './profiles.js?v=94';
+import { isOnline, presenceLabel } from './presence.js?v=94';
 
 const POLL_MS = 15_000;
 const FIELDS  = 'id, sender_id, recipient_id, body, read_at, created_at';

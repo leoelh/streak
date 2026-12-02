@@ -16,11 +16,11 @@
  * in keep-art-buildings.js, the landscape in keep-world.js.
  */
 
-import { characterInfo, RARITIES } from './keep-data.js?v=93';
+import { characterInfo, RARITIES } from './keep-data.js?v=94';
 import {
   TAU, rgba, mix, shade, rrect, circle, ellipse, paint, pathOf, line, blob, canvasScale, litGrad,
-} from './keep-paint.js?v=93';
-import { drawRig, villagerLook, HATS } from './keep-rig.js?v=93';
+} from './keep-paint.js?v=94';
+import { drawRig, villagerLook, HATS } from './keep-rig.js?v=94';
 
 export { rgba, mix };
 export const TILE = 32;      // world pixels per tile, across
