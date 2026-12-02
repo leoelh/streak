@@ -17,9 +17,9 @@
  * to tiles.
  */
 
-import { loadModel, toX, toZ, disposeTree } from './keep-3d.js?v=80';
-import { worldLayout } from './keep-world.js?v=80';
-import { TILE } from './keep-art.js?v=80';
+import { loadModel, toX, toZ, disposeTree } from './keep-3d.js?v=81';
+import { worldLayout } from './keep-world.js?v=81';
+import { TILE } from './keep-art.js?v=81';
 
 /** Seeded random numbers (the same valley on every phone). */
 function seeded(seed) {
@@ -137,8 +137,8 @@ export function instanced(THREE, kit, key, count, { shadow = true, receive = tru
     group,
     meshes,
     set count(n) { for (const m of meshes) m.count = Math.min(n, m.instanceMatrix.count); },
-    place(i, x, y, z, rot = 0, s = 1, color = null, sy = s) {
-      mat.compose(pos.set(x, y, z), q.setFromEuler(e.set(0, rot, 0)), scl.set(s, sy, s));
+    place(i, x, y, z, rot = 0, s = 1, color = null, sy = s, sz = s) {
+      mat.compose(pos.set(x, y, z), q.setFromEuler(e.set(0, rot, 0)), scl.set(s, sy, sz));
       for (const m of meshes) {
         m.setMatrixAt(i, mat);
         if (color !== null) m.setColorAt(i, col.set(color));
@@ -559,12 +559,12 @@ export async function createKeep3d(stage, P, { life = null } = {}) {
   dome.position.set(16, 0, 16);
   dome.visible = false;
   root.add(dome);
-  const { createBuildings } = await import('./keep-buildings3d.js?v=80');
+  const { createBuildings } = await import('./keep-buildings3d.js?v=81');
   const buildings = createBuildings(THREE, kit, root, valley, P);
   // the people come in a moment later: the keep shows as soon as it's built
   let village = null;
   let gone = false;
-  import('./keep-village3d.js?v=80').then((m) => m.createVillage3d(stage, P)).then((v) => {
+  import('./keep-village3d.js?v=81').then((m) => m.createVillage3d(stage, P)).then((v) => {
     if (gone) v.dispose(); else village = v;
   }).catch((error) => console.warn('Kindlekeep 3D: the village could not load', error));
   let lastT = 0;

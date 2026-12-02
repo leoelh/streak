@@ -7,24 +7,24 @@
  * near-identical ones.
  */
 
-import { supabase, describeError } from './supabase.js?v=80';
-import { requireSession, signOut, goTo, PICKER_PAGE } from './auth.js?v=80';
+import { supabase, describeError } from './supabase.js?v=81';
+import { requireSession, signOut, goTo, PICKER_PAGE } from './auth.js?v=81';
 import {
   requireActiveProfile, listProfiles, createProfile, renameProfile,
   recolorProfile, deleteProfile, updateCurrency, updatePresence, setActiveProfile, updateGreetingStyle,
-} from './profiles.js?v=80';
+} from './profiles.js?v=81';
 import {
   el, clear, toast, topbar, emptyState, skeletonList, setBusy, showBanner,
   initials, initMoney, setMoneyContext, moneyContext, formatMoney, useCurrency, swatchPicker,
   setTheme, effectiveTheme, currentTheme, applyProfileTheme, syncChat,
-} from './ui.js?v=80';
-import { OPTION_KINDS, seedFor } from './constants.js?v=80';
-import { categoryColor, seriesColor } from './charts.js?v=80';
+} from './ui.js?v=81';
+import { OPTION_KINDS, seedFor } from './constants.js?v=81';
+import { categoryColor, seriesColor } from './charts.js?v=81';
 
 import {
   mountGreeting, sessionKey, listGreetings, createGreeting, updateGreeting,
   deleteGreeting, GREETING_STYLES, PERIODS,
-} from './greetings.js?v=80';
+} from './greetings.js?v=81';
 
 const state = {
   profile: null,

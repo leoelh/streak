@@ -14,9 +14,9 @@
  * palette, shared.
  */
 
-import { HIDDEN_FROM_SCOUTS, levelNow, isBuilding, buildProgress } from './keep-data.js?v=80';
-import { rangeOf } from './keep-ranges.js?v=80';
-import { instanced } from './keep-world3d.js?v=80';
+import { HIDDEN_FROM_SCOUTS, levelNow, isBuilding, buildProgress } from './keep-data.js?v=81';
+import { rangeOf } from './keep-ranges.js?v=81';
+import { instanced } from './keep-world3d.js?v=81';
 
 const rgb = (THREE, c) => new THREE.Color().setRGB(c[0] / 255, c[1] / 255, c[2] / 255, THREE.SRGBColorSpace);
 
@@ -699,11 +699,40 @@ export function createBuildings(THREE, kit, root, valley, P) {
   }
 
   /* --- walls and paths: instanced --- */
+  // Walls join up by themselves: a segment from each wall tile to its east and
+  // south neighbours, and a post wherever the run isn't straight through (a
+  // corner, a T, a crossing, an end, a wall standing alone). Wood (levels 1-2)
+  // is a palisade with log posts; stone (3-4) the kit's wall, about a person's
+  // height, with little round turrets at the posts; iron (5) the same stone
+  // tinted steel. One draw call a kind.
+  // woodThick: how many times the model's own thickness (a north-south run is seen nearly edge-on)
+  const WALL = { height: 1.0, thick: 0.5, woodHeight: 0.9, woodThick: 3.2, post: 0.72, postHeight: 1.32 };
+  const IRON = 0x9aa6bc;
   const wallSets = {
     wood: instanced(THREE, kit, 'fence_wood_straight', 600),
     stone: instanced(THREE, kit, 'wall_straight', 600),
+    turret: instanced(THREE, kit, 'building_tower_base', 300),
   };
   for (const s of Object.values(wallSets)) group.add(s.group);
+  const logGeo = (() => {
+    const shaft = new THREE.CylinderGeometry(0.13, 0.14, 1, 7).translate(0, 0.5, 0);
+    const tip = new THREE.ConeGeometry(0.13, 0.22, 7).translate(0, 1.11, 0);
+    const g = new THREE.BufferGeometry();
+    const merge = [shaft, tip].map((x) => x.toNonIndexed());
+    const n = merge.reduce((k, x) => k + x.attributes.position.count, 0);
+    const pos = new Float32Array(n * 3); const nor = new Float32Array(n * 3);
+    let o = 0;
+    for (const x of merge) { pos.set(x.attributes.position.array, o * 3); nor.set(x.attributes.normal.array, o * 3); o += x.attributes.position.count; x.dispose(); }
+    shaft.dispose(); tip.dispose();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+    return g;
+  })();
+  const logs = new THREE.InstancedMesh(logGeo, new THREE.MeshStandardMaterial({ color: rgb(THREE, P.woodDark), roughness: 0.9 }), 400);
+  logs.castShadow = true;
+  logs.receiveShadow = true;
+  logs.count = 0;
+  group.add(logs);
   const pathMat = new THREE.MeshStandardMaterial({ color: rgb(THREE, P.stoneLight), roughness: 0.95 });
   const pathMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.92, 0.05, 0.92), pathMat, 800);
   pathMesh.receiveShadow = true;
@@ -712,45 +741,64 @@ export function createBuildings(THREE, kit, root, valley, P) {
   let wallSig = '';
   const wood = size('fence_wood_straight');
   const stone = size('wall_straight');
+  const turretBox = size('building_tower_base');
+  const kindOf = (level) => (level >= 5 ? 'iron' : level >= 3 ? 'stone' : 'wood');
 
   function layWalls(walls, paths) {
-    // a segment from each wall tile to its east and south neighbours, and a short stub for one standing alone
     const at = new Map(walls.map((w) => [`${w.x},${w.y}`, w]));
-    const counts = { wood: 0, stone: 0 };
-    const put = (kind, x, z, rot, len) => {
-      const set = wallSets[kind];
-      const s = kind === 'wood' ? wood : stone;
-      // the fence's rails run along z in its model, the stone wall's along x
-      const along = kind === 'wood' ? s.z : s.x;
-      const k = len / along;
-      const r = kind === 'wood' ? rot + Math.PI / 2 : rot;
-      const yScale = kind === 'wood' ? 1.5 : 0.75;
-      // the model's own middle (the fence stands off it) lands on the segment's middle
-      const c = Math.cos(r); const sn = Math.sin(r);
-      const mx = (s.cx * c + s.cz * sn) * k;
-      const mz = (-s.cx * sn + s.cz * c) * k;
-      set.place(counts[kind], x - mx, 0, z - mz, r, k, null, k * yScale);
-      counts[kind] += 1;
+    const counts = { wood: 0, stone: 0, turret: 0 };
+    let logN = 0;
+    const seg = (kind, x, z, rot, len) => {
+      if (kind === 'wood') {
+        // the palisade's stakes run along z in its model: turn it to run along the segment
+        const k = len / wood.z;
+        const r = rot + Math.PI / 2;
+        const c = Math.cos(r); const sn = Math.sin(r);
+        const mx = wood.cx * WALL.woodThick * c + wood.cz * k * sn;
+        const mz = -wood.cx * WALL.woodThick * sn + wood.cz * k * c;
+        wallSets.wood.place(counts.wood, x - mx, 0, z - mz, r, WALL.woodThick, null, WALL.woodHeight / wood.y, k);
+        counts.wood += 1;
+        return;
+      }
+      const k = len / stone.x;
+      const sz = WALL.thick / stone.z;
+      const c = Math.cos(rot); const sn = Math.sin(rot);
+      const mx = stone.cx * k * c + stone.cz * sz * sn;
+      const mz = -stone.cx * k * sn + stone.cz * sz * c;
+      wallSets.stone.place(counts.stone, x - mx, 0, z - mz, rot, k, kind === 'iron' ? IRON : 0xffffff, WALL.height / stone.y, sz);
+      counts.stone += 1;
+    };
+    const post = (kind, x, z) => {
+      if (kind === 'wood') {
+        m4.makeScale(1, WALL.woodHeight + 0.12, 1);
+        m4.setPosition(x, 0, z);
+        logs.setMatrixAt(logN, m4);
+        logN += 1;
+        return;
+      }
+      const k = WALL.post / Math.max(turretBox.x, turretBox.z);
+      wallSets.turret.place(counts.turret, x - turretBox.cx * k, 0, z - turretBox.cz * k, 0, k, kind === 'iron' ? IRON : 0xffffff, WALL.postHeight / turretBox.y);
+      counts.turret += 1;
     };
     for (const w of walls) {
-      const kind = w.level >= 3 ? 'stone' : 'wood';
-      let joined = false;
-      for (const [dx, dy, rot] of [[1, 0, 0], [0, 1, Math.PI / 2]]) {
-        const n = at.get(`${w.x + dx},${w.y + dy}`);
-        if (!n) continue;
-        joined = true;
-        const k2 = (n.level >= 3 ? 'stone' : 'wood') === kind ? kind : 'wood';
-        put(k2, w.x + 0.5 + dx * 0.5, w.y + 0.5 + dy * 0.5, -rot, 1.04);
+      const kind = kindOf(w.level);
+      const n = at.get(`${w.x},${w.y - 1}`); const e = at.get(`${w.x + 1},${w.y}`);
+      const sth = at.get(`${w.x},${w.y + 1}`); const wst = at.get(`${w.x - 1},${w.y}`);
+      // segments to the east and the south: the humbler of the two kinds where they differ
+      for (const [nb, dx, dy, rot] of [[e, 1, 0, 0], [sth, 0, 1, Math.PI / 2]]) {
+        if (!nb) continue;
+        const k2 = kindOf(nb.level);
+        const kind2 = kind === 'wood' || k2 === 'wood' ? 'wood' : kind === 'stone' || k2 === 'stone' ? 'stone' : 'iron';
+        seg(kind2, w.x + 0.5 + dx * 0.5, w.y + 0.5 + dy * 0.5, -rot, 1.02);
       }
-      const west = at.get(`${w.x - 1},${w.y}`);
-      const north = at.get(`${w.x},${w.y - 1}`);
-      if (!joined && !west && !north) put(kind, w.x + 0.5, w.y + 0.5, 0, 0.7);
+      // a post unless the run goes straight through
+      const straight = (e && wst && !n && !sth) || (n && sth && !e && !wst);
+      if (!straight) post(kind, w.x + 0.5, w.y + 0.5);
     }
-    wallSets.wood.count = counts.wood;
-    wallSets.stone.count = counts.stone;
-    wallSets.wood.done();
-    wallSets.stone.done();
-    const m4 = new THREE.Matrix4();
+    for (const k of ['wood', 'stone', 'turret']) { wallSets[k].count = counts[k]; wallSets[k].done(); }
+    logs.count = logN;
+    logs.instanceMatrix.needsUpdate = true;
+    logs.computeBoundingSphere();
     paths.forEach((p, i) => { m4.makeTranslation(p.x + 0.5, 0.025, p.y + 0.5); pathMesh.setMatrixAt(i, m4); });
     pathMesh.count = paths.length;
     pathMesh.instanceMatrix.needsUpdate = true;
@@ -967,7 +1015,7 @@ export function createBuildings(THREE, kit, root, valley, P) {
 
     // walls and paths, ghosts included
     if (f.edit) for (const it of f.edit.items) { if (it.type === 'wall') walls.push({ x: it.x, y: it.y, level: 1 }); else if (it.type === 'path') paths.push({ x: it.x, y: it.y }); }
-    const sig = walls.map((w) => `${w.x},${w.y},${w.level >= 3 ? 1 : 0}`).join(';') + '|' + paths.map((p) => `${p.x},${p.y}`).join(';');
+    const sig = walls.map((w) => `${w.x},${w.y},${kindOf(w.level)}`).join(';') + '|' + paths.map((p) => `${p.x},${p.y}`).join(';');
     if (sig !== wallSig) { wallSig = sig; layWalls(walls, paths); }
 
     // ghosts of what's being placed or moved: one copy per item, kept while it's dragged about
