@@ -30,13 +30,13 @@
  * always happen. Reduced motion holds everything still.
  */
 
-import { TILE, TILT, drawCharacter } from './keep-art.js?v=104';
-import { villagerLook } from './keep-rig.js?v=104';
-import { footprint, heightOf } from './keep-art-buildings.js?v=104';
-import { rgba, mix, circle, ellipse, line, blob, rrect, paint, hash2, TAU } from './keep-paint.js?v=104';
-import { BALANCE } from './keep-balance.js?v=104';
-import { VILLAGER_LINES, VILLAGERS, GUARD_NAMES, PERSONALITY_LINES, TIME_LINES, CAT_LINES, TRAVELLERS } from './keep-data.js?v=104';
-import { keepSound } from './keep-sound.js?v=104';
+import { TILE, TILT, drawCharacter } from './keep-art.js?v=105';
+import { villagerLook } from './keep-rig.js?v=105';
+import { footprint, heightOf } from './keep-art-buildings.js?v=105';
+import { rgba, mix, circle, ellipse, line, blob, rrect, paint, hash2, TAU } from './keep-paint.js?v=105';
+import { BALANCE } from './keep-balance.js?v=105';
+import { VILLAGER_LINES, VILLAGERS, GUARD_NAMES, PERSONALITY_LINES, TIME_LINES, CAT_LINES, TRAVELLERS } from './keep-data.js?v=105';
+import { keepSound } from './keep-sound.js?v=105';
 
 const V = BALANCE.village;
 const D = TILE * TILT;
@@ -56,6 +56,9 @@ const tyOf = (i) => Math.floor(i / N) - M;
 const inGrid = (tx, ty) => tx >= -M && ty >= -M && tx < PLOT + M && ty < PLOT + M;
 const cx = (tx) => (tx + 0.5) * TILE;
 const cy = (ty) => (ty + 0.5) * D;
+const tileAt = (x, y) => idx(Math.max(-M, Math.min(PLOT + M - 1, Math.floor(x / TILE))), Math.max(-M, Math.min(PLOT + M - 1, Math.floor(y / D))));
+// A height in tiles as a lift in world pixels (the 3D village turns it back: groundOf in keep-actors.js)
+const LIFT = TILE * Math.sqrt(1 - TILT * TILT);
 
 // Scratch for the searches, shared: a search runs to completion, synchronously.
 const prev = new Int16Array(CELLS);
@@ -459,7 +462,7 @@ function drawPetCat(c, cat, P, t) {
   // cats stand about a quarter of a person high
   c.scale((cat.size ?? 1) * 0.72, (cat.size ?? 1) * 0.72);
   if (f < 0) c.scale(-1, 1);
-  const pose = cat.pose;
+  const pose = cat.pose === 'trot' || cat.pose === 'leap' ? 'run' : cat.pose === 'curl' ? 'curl' : cat.pose === 'walk' || cat.pose === 'run' ? cat.pose : 'sit';
   if (pose === 'curl') {
     // a round loaf with the tail wrapped round the front
     c.beginPath(); c.ellipse(0, -3.6, 7.5, 4.6, 0, 0, TAU); paint(c, rgba(body), P, 1);
@@ -582,8 +585,11 @@ function drawWagon(c, x, y, P, t) {
 export function createVillage({ mode: startMode = 'own' } = {}) {
   let mode = startMode;
   const raid = mode === 'raid';
-  const blocked = new Uint8Array(CELLS);   // 1 building, 2 wall, 3 a prop
+  const blocked = new Uint8Array(CELLS);   // 1 building, 2 wall, 3 a prop, 4 something low (a bench, a flower bed)
   const onPath = new Uint8Array(CELLS);    // 1 where a stone path runs: cheaper to plan along, quicker to walk
+  // How high a cat stands on a tile it can jump onto (walls and low things, tiles; 0 is the ground)
+  const perchH = new Float32Array(CELLS);
+  let perches = [];                        // tiles a cat may nap on
   let buildings = [];
   let townHall = null;
   let houses = [];        // where villagers live (cottages by the road until there are any)
@@ -672,9 +678,14 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
   let population = null;   // how many live here (game_village), or null to count by the buildings
   let happiness = 50;      // 0–100 (game_village): glum and grey below `unhappy`, a spring in their step from `happy`
   const cats = V.cats.list.map((d, i) => ({
-    ...d, i, size: V.cats.size, x: cx(PLOT / 2 + i), y: cy(PLOT / 2 + 3), tx: 0, ty: 0, facing: 1, lift: 0, liftTo: 0,
-    pose: 'sit', doing: 'sit', timer: 1 + i * 1.5, hidden: false, roof: null, y0: 0, draw: null, bubbleUntil: 0, line: '',
+    ...d, i, isCat: true, size: V.cats.size, x: cx(PLOT / 2 + i), y: cy(PLOT / 2 + 3), facing: 1, lift: 0,
+    pose: 'sit', doing: 'sit', timer: 1 + i * 1.5, hidden: false, y0: 0, draw: null, bubbleUntil: 0, line: '',
+    // walking the grid (like a villager), how high it stands (tiles: on a wall, a bench), a jump under way
+    path: new Int16Array(PATH_MAX), pathLen: 0, pathAt: 0, h: 0, jump: null, gait: 'walk', endX: 0, endY: 0,
+    act: null, actUntil: 0, chase: 0, chaseDir: 1, chaseX: 0, chaseY: 0, sx: 0, sy: 0, px: 0, py: 0,
   }));
+  // everyone who keeps out of everyone else's way (avoid): the pool, then the cats
+  const bodies = [...pool, ...cats];
   for (const cat of cats) cat.draw = (c) => drawPetCat(c, cat, cur.P, cur.t);
   const chickens = Array.from({ length: V.chickens }, (_, i) => ({ i, x: cx(S(4) + i), y: cy(PLOT + 1.6), tx: 0, ty: 0, facing: 1, peck: 0, wait: i, y0: 0, draw: null }));
   for (const h of chickens) h.draw = (c) => drawChicken(c, h, cur.P, cur.t);
@@ -744,6 +755,7 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
    * the paths. Fills its path.
    */
   function route(v) {
+    const cat = v.isCat === true;
     const sx = Math.max(-M, Math.min(PLOT + M - 1, Math.floor(v.x / TILE)));
     const sy = Math.max(-M, Math.min(PLOT + M - 1, Math.floor(v.y / D)));
     const start = idx(sx, sy);
@@ -788,6 +800,20 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
         const nx = x + dx; const ny = y + dy;
         if (!inGrid(nx, ny)) continue;
         const j = idx(nx, ny);
+        if (cat) {
+          // a cat goes round anything tall, and jumps onto (or over) walls and low things:
+          // a jump costs V.cats.jump.cost, so a short way round still wins
+          const low = perchH[j] > 0;
+          if (blocked[j] && !low) continue;
+          const hop = Math.abs(perchH[j] - perchH[i]) > 0.02;
+          if (dx && dy && (hop || low || perchH[i] > 0)) continue;
+          if (dx && dy && (blocked[idx(x + dx, y)] || blocked[idx(x, y + dy)])) continue;
+          const nd = d0 + (hop ? V.cats.jump.cost : dx && dy ? Math.round(STEP * 1.4) : STEP);
+          if (seen[j] === stamp && nd >= dist[j]) continue;
+          seen[j] = stamp; dist[j] = nd; prev[j] = i;
+          push(nd, j);
+          continue;
+        }
         // walls can be climbed (steps over them), at a steep cost: a way round wins if there is one
         const wall = blocked[j] === 2;
         if (blocked[j] && !wall) continue;
@@ -835,8 +861,26 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
     buildings = list;
     blocked.fill(0);
     onPath.fill(0);
+    perchH.fill(0);
+    perches = [];
     for (const b of paths) if (inGrid(b.x, b.y)) onPath[idx(b.x, b.y)] = 1;
-    for (const b of list) for (let x = b.x; x < b.x + b.w; x += 1) for (let y = b.y; y < b.y + b.h; y += 1) mark(x, y, b.type === 'wall' ? 2 : 1);
+    const wallAt = new Set(list.filter((b) => b.type === 'wall').map((b) => `${b.x},${b.y}`));
+    const wallTop = (b) => {
+      const W = V.cats.perch.wall;
+      const has = (dx, dy) => wallAt.has(`${b.x + dx},${b.y + dy}`);
+      const straight = (has(1, 0) && has(-1, 0) && !has(0, 1) && !has(0, -1)) || (has(0, 1) && has(0, -1) && !has(1, 0) && !has(-1, 0));
+      const wood = b.level < 3;
+      return straight ? (wood ? W.wood : W.stone) : (wood ? W.woodPost : W.stonePost);
+    };
+    for (const b of list) {
+      const low = b.type === 'wall' ? wallTop(b) : V.cats.perch[b.type];
+      for (let x = b.x; x < b.x + b.w; x += 1) {
+        for (let y = b.y; y < b.y + b.h; y += 1) {
+          mark(x, y, b.type === 'wall' ? 2 : low ? 4 : 1);
+          if (low && inGrid(x, y) && b.level >= 1) { perchH[idx(x, y)] = low; perches.push(idx(x, y)); }
+        }
+      }
+    }
     for (const o of obstacles) for (let x = o.x; x < o.x + o.w; x += 1) for (let y = o.y; y < o.y + o.h; y += 1) mark(x, y, 1);
     if (list.length) {
       open = { x0: PLOT, y0: PLOT, x1: 0, y1: 0 };
@@ -908,6 +952,16 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
     for (let y = open.y0; y <= open.y1; y += 2) perimeter.push(idx(open.x0, y), idx(open.x1, y));
     buildPropItems();
     for (const v of pool) { v.pathLen = 0; v.timer = Math.min(v.timer, 0.3 + v.i * 0.05); }
+    // the cats: off anything that's now in the way, and a fresh plan
+    for (const cat of cats) {
+      cat.pathLen = 0;
+      if (cat.jump) continue;
+      const t = tileAt(cat.x, cat.y);
+      if (blocked[t] && !perchH[t]) { const f = nearestFree(txOf(t), tyOf(t)); cat.x = cx(txOf(f)); cat.y = cy(tyOf(f)); cat.h = 0; cat.lift = 0; }
+      else cat.h = perchH[t];
+      cat.lift = cat.h * LIFT;
+      cat.timer = Math.min(cat.timer, 0.5 + cat.i);
+    }
     populate();   // the town hall's level sets how many are out
   }
 
@@ -1285,33 +1339,41 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
    */
   function avoid(dt) {
     const A = V.avoid;
-    const R = A.radius * TILE;
     const kIn = Math.min(1, dt * A.push);
     const kOut = Math.min(1, dt * A.relax);
-    for (const v of pool) { if (v.sx === undefined) { v.sx = 0; v.sy = 0; } v.px = 0; v.py = 0; }
-    for (let i = 0; i < pool.length; i += 1) {
-      const a = pool[i];
-      if (!a.active || a.hidden) continue;
-      for (let j = i + 1; j < pool.length; j += 1) {
-        const b = pool[j];
-        if (!b.active || b.hidden) continue;
+    const on = (b) => (b.isCat ? catsOn && !raid && !b.hidden && !b.jump && b.h === 0 : b.active && !b.hidden);
+    const radius = (b) => (b.isCat ? V.cats.avoid : A.radius) * TILE;
+    for (const v of bodies) { if (v.sx === undefined) { v.sx = 0; v.sy = 0; } v.px = 0; v.py = 0; }
+    for (let i = 0; i < bodies.length; i += 1) {
+      const a = bodies[i];
+      if (!on(a)) continue;
+      for (let j = i + 1; j < bodies.length; j += 1) {
+        const b = bodies[j];
+        if (!on(b)) continue;
+        if (a.isCat && b.isCat && a.pose === 'curl' && b.pose === 'curl') continue;   // curled up together
+        const R = (radius(a) + radius(b)) / 2;
         let dx = (b.x + b.sx) - (a.x + a.sx);
         let dy = ((b.y + b.sy) - (a.y + a.sy)) / TILT;
         let d = Math.hypot(dx, dy);
         if (d >= R) continue;
         if (d < 0.01) { dx = Math.cos(a.i * 2.4 + b.i); dy = Math.sin(a.i * 2.4 + b.i); d = 1; }
-        const over = (R - d) / 2;
-        a.px -= (dx / d) * over; a.py -= (dy / d) * over;
-        b.px += (dx / d) * over; b.py += (dy / d) * over;
+        // a cat gives way to a person
+        const ka = a.isCat === b.isCat ? 0.5 : a.isCat ? 0.85 : 0.15;
+        const over = R - d;
+        a.px -= (dx / d) * over * ka; a.py -= (dy / d) * over * ka;
+        b.px += (dx / d) * over * (1 - ka); b.py += (dy / d) * over * (1 - ka);
       }
     }
-    for (const v of pool) {
-      if (!v.active || v.hidden) { v.sx = 0; v.sy = 0; continue; }
+    for (const v of bodies) {
+      if (!on(v)) { v.sx = 0; v.sy = 0; continue; }
       if (v.px || v.py) { v.sx += v.px * kIn; v.sy += v.py * TILT * kIn; }
       else { v.sx -= v.sx * kOut; v.sy -= v.sy * kOut; }
       // never more than a radius from where it really is
+      const R = radius(v);
       const m = Math.hypot(v.sx, v.sy / TILT);
       if (m > R) { v.sx *= R / m; v.sy *= R / m; }
+      // and a cat is never nudged into anything
+      if (v.isCat && blocked[tileAt(v.x + v.sx, v.y + v.sy)]) { v.sx = 0; v.sy = 0; }
     }
   }
 
@@ -1406,85 +1468,164 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
     v.x = x; v.y = y; v.anim = 'walk';
   }
 
-  /** Somewhere for a cat to go: [x, y, roof] in world pixels. */
-  function catSpot(cat, kind) {
-    const pickB = (list, salt) => list[Math.floor(hash2(cat.i + salt, Math.floor(now / 7)) * list.length) % list.length];
-    const front = (b, k = 0.5) => { const f = footprint(b, { width: b.w, height: b.h }); return [f.x + f.w * k, f.y + f.d + 5]; };
-    if (kind === 'bakery' && bakery) return front(bakery, 0.8);
-    if (kind === 'vault' && stores.length) return front(pickB(stores, 3), 0.3);
-    if (kind === 'roof') {
-      const roofs = houses.length ? houses : townHall ? [townHall] : [];
-      if (roofs.length) {
-        const b = pickB(roofs, 5);
-        const f = footprint(b, { width: b.w, height: b.h });
-        const h = heightOf(b.type, b.level);
-        return [f.x + f.w * (0.3 + cat.i * 0.4), f.y + f.d * 0.55, { lift: h * (b.type === 'townhall' ? 0.55 : 0.62), sortY: f.y + f.d + 0.03 }];
-      }
+  /*
+   * Rio and Leah walk the grid like the villagers (route), on their own
+   * terms: round anything tall, and up onto or over walls and low things in
+   * a jump (a crouch, a leap in an arc, a soft landing). They nap on walls
+   * and benches, sit by the bakery, chase butterflies, groom, stretch after a
+   * nap, curl up together by the town hall door at night, and run inside
+   * when a raid starts. cat.h is how high it stands (tiles; cat.lift is the
+   * same in world pixels); cat.pose is what the 3D cat plays (keep-actors.js):
+   * walk, trot, run, sit, groom, stretch, curl, crouch, leap, land.
+   */
+
+  /** Sets a cat's goal tiles for where it's going. */
+  function catGoals(cat, kind) {
+    beginGoals();
+    const pickOf = (list, salt) => list[Math.floor(hash2(cat.i + salt, Math.floor(now / 7)) * list.length) % list.length];
+    cat.endX = 0; cat.endY = 0;
+    if (kind === 'bakery' && bakery) { goalAround(bakery, true); return; }
+    if (kind === 'vault' && stores.length) { goalAround(pickOf(stores, 3), true); return; }
+    if (kind === 'perch' && perches.length) { goal[pickOf(perches, 5)] = goalStamp; return; }
+    if (kind === 'door' || kind === 'curl') {
+      goal[props.door ?? nearestFree(PLOT / 2, PLOT / 2 + 3)] = goalStamp;
+      // curled up together: side by side by the door
+      if (kind === 'curl') { cat.endX = cat.i ? 5 : -5; cat.endY = cat.i ? 1 : -1; }
+      return;
     }
-    if (kind === 'curl') {
-      const d = props.door ?? idx(PLOT / 2, PLOT / 2 + 3);
-      return [cx(txOf(d)) + (cat.i ? 7 : -3), cy(tyOf(d)) + D * 0.6];
-    }
-    const t = nearestFree(open.x0 + 1 + Math.floor(hash2(cat.i, now) * Math.max(1, open.x1 - open.x0 - 2)), open.y0 + 1 + Math.floor(hash2(now, cat.i + 9) * Math.max(1, open.y1 - open.y0 - 2)));
-    return [cx(txOf(t)), cy(tyOf(t)) + D * 0.3];
+    goal[nearestFree(open.x0 + 1 + Math.floor(hash2(cat.i, now) * Math.max(1, open.x1 - open.x0 - 2)), open.y0 + 1 + Math.floor(hash2(now, cat.i + 9) * Math.max(1, open.y1 - open.y0 - 2)))] = goalStamp;
   }
 
-  function catGo(cat, doing, kind, run = false) {
-    const [x, y, roof] = catSpot(cat, kind);
-    cat.tx = x; cat.ty = y; cat.doing = doing; cat.run = run;
-    cat.roof = null; cat.liftTo = 0;
-    cat.next = roof ?? null;
-    cat.pose = run ? 'run' : 'walk';
+  function catGo(cat, doing, kind, gait = 'walk') {
+    cat.doing = doing;
+    cat.act = null;
+    cat.gait = gait;
+    cat.timer = 0;
+    catGoals(cat, kind);
+    if (!route(cat)) { catArrive(cat); return; }
+    if (gait === 'walk' && cat.pathLen > V.cats.trotFrom) cat.gait = 'trot';   // a long way: a trot
+    cat.pose = cat.gait;
   }
 
-  /** Rio and Leah: naps in the sun and on rooftops, butterflies, the bakery, curled up together at night, into the hall in a raid. */
+  /** There: what it does now it's arrived. */
+  function catArrive(cat) {
+    const C = V.cats;
+    cat.pathLen = 0; cat.pathAt = 0;
+    if (cat.doing === 'flee') { cat.hidden = true; return; }
+    if (cat.doing === 'chase') {
+      cat.chase = span(C.chase, cat.i); cat.chaseA = 0; cat.chaseX = cat.x - TILE * C.chaseRadius; cat.chaseY = cat.y;
+      cat.pose = 'trot';
+      return;
+    }
+    if (cat.doing === 'nap' || cat.doing === 'curl') { cat.pose = 'curl'; cat.timer = span(C.nap, cat.i + 2); return; }
+    cat.pose = 'sit';
+    cat.timer = span(C.sit, cat.i + 2);
+    // sitting down, a wash now and then
+    if (hash2(cat.i * 7, Math.floor(now)) < C.groomShare) { cat.act = 'groom'; cat.actUntil = now + span(C.groom, cat.i + 4); cat.pose = 'groom'; }
+  }
+
+  /** A jump from where the cat is to a tile's middle: up onto a wall or a bench, down, or over (over: the height cleared). */
+  function catJump(cat, to, over = 0) {
+    const J = V.cats.jump;
+    const x1 = cx(txOf(to)); const y1 = cy(tyOf(to));
+    const h1 = perchH[to];
+    const far = Math.hypot(x1 - cat.x, (y1 - cat.y) / TILT) / TILE;
+    const top = Math.max(cat.h, h1, over) + J.clear + far * 0.08;
+    const rise = Math.abs(h1 - cat.h) + Math.max(0, top - Math.max(h1, cat.h));
+    cat.jump = { k: 0, phase: 'crouch', t: 0, x0: cat.x, y0: cat.y, h0: cat.h, x1, y1, h1, top, air: J.air[0] + J.air[1] * Math.sqrt(rise + far * 0.4) };
+    // which way it leaps (the 3D cat turns to it while it crouches)
+    cat.aim = Math.atan2((x1 - cat.x) / TILE, (y1 - cat.y) / D);
+    if (Math.abs(x1 - cat.x) > 0.5) cat.facing = x1 > cat.x ? 1 : -1;
+    cat.pose = 'crouch';
+  }
+
+  function stepJump(cat, dt) {
+    const J = V.cats.jump;
+    const j = cat.jump;
+    j.t += dt;
+    if (j.phase === 'crouch') {
+      if (j.t >= J.crouch) { j.phase = 'air'; j.t = 0; cat.pose = 'leap'; }
+      return;
+    }
+    if (j.phase === 'air') {
+      const k = Math.min(1, j.t / j.air);
+      j.k = k;
+      cat.x = j.x0 + (j.x1 - j.x0) * k;
+      cat.y = j.y0 + (j.y1 - j.y0) * k;
+      // the straight line from h0 to h1, lifted by a parabola through the top
+      cat.h = j.h0 + (j.h1 - j.h0) * k + 4 * Math.max(0, j.top - (j.h0 + j.h1) / 2) * k * (1 - k);
+      cat.lift = cat.h * LIFT;
+      if (k >= 1) { j.phase = 'land'; j.t = 0; cat.h = j.h1; cat.lift = cat.h * LIFT; cat.pose = 'land'; }
+      return;
+    }
+    if (j.t >= J.land) { cat.jump = null; cat.pose = cat.gait; }
+  }
+
   function stepCat(cat, dt) {
     const C = V.cats;
-    cat.lift += (cat.liftTo - cat.lift) * Math.min(1, dt * 6);
     if (alarm) {
       if (cat.hidden) return;
-      if (cat.doing !== 'flee') { const d = props.door; catGo(cat, 'flee', 'curl', true); if (d >= 0) { cat.tx = cx(txOf(d)); cat.ty = cy(tyOf(d)); } }
+      if (cat.doing !== 'flee' && !cat.jump) catGo(cat, 'flee', 'door', 'run');
     } else if (cat.hidden) {
-      cat.hidden = false; cat.doing = 'sit'; cat.pose = 'sit'; cat.timer = 1 + cat.i;
+      cat.hidden = false; cat.doing = 'sit'; cat.pose = 'sit'; cat.timer = 1 + cat.i; cat.h = 0; cat.lift = 0; cat.pathLen = 0;
+    }
+    if (cat.jump) {
+      stepJump(cat, dt);
+      if (!cat.jump && cat.pathAt >= cat.pathLen) catArrive(cat);
+      return;
     }
     // night falls: whatever they're up to, they go and curl up together
-    if (night && !alarm && cat.doing !== 'curl') catGo(cat, 'curl', 'curl');
-    const dx = cat.tx - cat.x;
-    const dy = cat.ty - cat.y;
-    const dist = Math.hypot(dx, dy);
-    if ((cat.pose === 'walk' || cat.pose === 'run') && cat.tx) {
-      const sp = (cat.run ? C.run : C.walk) * dt;
+    if (night && !alarm && cat.doing !== 'curl') { catGo(cat, 'curl', 'curl'); return; }
+    if (cat.pathAt < cat.pathLen) {
+      const i = cat.path[cat.pathAt];
+      if (Math.abs(perchH[i] - cat.h) > 0.02) {
+        // up, down or over: something low with the ground beyond is cleared in one leap
+        const next = cat.pathAt + 1 < cat.pathLen ? cat.path[cat.pathAt + 1] : -1;
+        if (cat.h === 0 && next >= 0 && perchH[next] === 0 && perchH[i] <= C.jump.overMax) { catJump(cat, next, perchH[i]); cat.pathAt += 2; }
+        else { catJump(cat, i); cat.pathAt += 1; }
+        return;
+      }
+      const last = cat.pathAt === cat.pathLen - 1;
+      const tx = cx(txOf(i)) + (last ? cat.endX : 0);
+      const ty = cy(tyOf(i)) + (last ? cat.endY : 0);
+      const dx = tx - cat.x; const dy = (ty - cat.y) / TILT;
+      const dist = Math.hypot(dx, dy);
+      const move = (cat.gait === 'run' ? C.run : cat.gait === 'trot' ? C.trot : C.walk) * dt;
       if (Math.abs(dx) > 0.5) cat.facing = dx > 0 ? 1 : -1;
-      if (dist <= sp) {
-        cat.x = cat.tx; cat.y = cat.ty;
-        if (cat.doing === 'flee') { cat.hidden = true; return; }
-        if (cat.next) { cat.roof = cat.next; cat.liftTo = cat.next.lift; }
-        cat.pose = cat.doing === 'nap' || cat.doing === 'roof' ? 'nap' : cat.doing === 'curl' ? 'curl' : 'sit';
-        cat.timer = cat.doing === 'chase' ? 0 : span(cat.doing === 'nap' || cat.doing === 'roof' || cat.doing === 'curl' ? C.nap : C.sit, cat.i + 2);
-      } else { cat.x += (dx / dist) * sp; cat.y += (dy / dist) * sp; }
+      cat.pose = cat.gait;
+      if (dist <= move) { cat.x = tx; cat.y = ty; cat.pathAt += 1; if (cat.pathAt >= cat.pathLen) catArrive(cat); }
+      else { cat.x += (dx / dist) * move; cat.y += ((dy / dist) * move) * TILT; }
       return;
     }
-    if (cat.doing === 'chase' && cat.timer > 0) {
-      // round and round after a butterfly
-      cat.timer -= dt;
-      const a = now * 2.6 + cat.i;
-      cat.x += Math.cos(a) * C.run * 0.5 * dt;
-      cat.y += Math.sin(a) * C.run * 0.25 * dt;
-      cat.facing = Math.cos(a) >= 0 ? 1 : -1;
-      cat.pose = 'run';
-      if (cat.timer <= 0) { cat.pose = 'sit'; cat.timer = 2; cat.doing = 'sit'; }
+    if (cat.doing === 'chase' && cat.chase > 0) {
+      // round and round after a butterfly, never into anything: she turns back at whatever's in the way
+      cat.chase -= dt;
+      const a = cat.chaseA + cat.chaseDir * dt * (C.trot / (TILE * C.chaseRadius));
+      const nx = cat.chaseX + Math.cos(a) * TILE * C.chaseRadius;
+      const ny = cat.chaseY + Math.sin(a) * TILE * C.chaseRadius * TILT;
+      if (blocked[tileAt(nx, ny)]) cat.chaseDir = -cat.chaseDir;
+      else { if (Math.abs(nx - cat.x) > 0.05) cat.facing = nx > cat.x ? 1 : -1; cat.x = nx; cat.y = ny; cat.chaseA = a; }
+      cat.pose = 'trot';
+      if (cat.chase <= 0) { cat.pose = 'sit'; cat.timer = 2; cat.doing = 'sit'; }
       return;
+    }
+    if (cat.act === 'groom' && now >= cat.actUntil) { cat.act = null; cat.pose = 'sit'; }
+    if (cat.act === 'stretch') {
+      if (now < cat.actUntil) return;
+      cat.act = null;
     }
     cat.timer -= dt;
     if (cat.timer > 0) return;
+    // up from a nap: a long stretch first
+    if (cat.pose === 'curl' && !night) { cat.act = 'stretch'; cat.actUntil = now + C.stretch; cat.pose = 'stretch'; return; }
     // what next
     if (night) { if (cat.doing !== 'curl') catGo(cat, 'curl', 'curl'); else cat.timer = 5; return; }
     const r = hash2(cat.i * 13, Math.floor(now));
-    if (cat.key === 'leah' && r < 0.25) { catGo(cat, 'chase', 'ground', true); cat.timer = span(C.chase, cat.i); return; }
-    if (r < 0.4 && bakery) { catGo(cat, 'sit', 'bakery'); return; }
-    if (cat.key === 'rio' && r < 0.55 && stores.length) { catGo(cat, 'sit', 'vault'); return; }
-    if (r < 0.72) { catGo(cat, 'roof', 'roof'); return; }
-    if (r < 0.88) { catGo(cat, 'nap', 'ground'); return; }
+    if (cat.key === 'leah' && r < 0.22) { catGo(cat, 'chase', 'ground', 'trot'); return; }
+    if (r < 0.36 && bakery) { catGo(cat, 'sit', 'bakery'); return; }
+    if (cat.key === 'rio' && r < 0.5 && stores.length) { catGo(cat, 'sit', 'vault'); return; }
+    if (r < 0.72 && perches.length) { catGo(cat, 'nap', 'perch'); return; }
+    if (r < 0.86) { catGo(cat, 'nap', 'ground'); return; }
     catGo(cat, 'sit', 'ground');
   }
 
@@ -1579,6 +1720,7 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
     }
     forgeHot = Math.max(0, forgeHot - dt * 2);
     for (const v of pool) step(v, dt);
+    if (catsOn && !raid) for (const cat of cats) stepCat(cat, dt);
     avoid(dt);
     for (const h of chickens) stepChicken(h, dt);
     for (const p of parts) {
@@ -1600,7 +1742,6 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
       const chatty = pool.filter((v) => v.active && !v.hidden && v.personality === 'chatty' && onScreen(v));
       if (chatty.length) { const v = chatty[Math.floor(hash2(now, 52) * chatty.length) % chatty.length]; say(v, lineFor(v)); }
     }
-    if (catsOn && !raid) for (const cat of cats) stepCat(cat, dt);
     if (!raid && mode === 'own') {
       for (const pet of pets) { pet.on = mood.streak >= (V.pets[pet.kind] ?? Infinity); if (pet.on) stepPet(pet, dt); }
     }
@@ -1681,7 +1822,7 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
     if (catsOn && !raid) {
       for (const cat of cats) {
         if (cat.hidden || cat.x < view.left - 20 || cat.x > view.right + 20 || cat.y < view.top - 30 || cat.y > view.bottom + 20) continue;
-        cat.y0 = cat.roof ? cat.roof.sortY : cat.y;
+        cat.y0 = cat.y + (cat.h > 0.3 ? 2 : 0);
         items.push(proxy(cat));
       }
     }
@@ -1989,7 +2130,15 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
     /** The village's happiness, 0–100. */
     setHappiness(n) { happiness = Number.isFinite(n) ? n : 50; },
     /** For tests: where the cats are and what they're doing. */
-    get cats() { return cats.map((c) => ({ name: c.name, x: Math.round(c.x), y: Math.round(c.y), doing: c.doing, pose: c.pose, hidden: c.hidden, roof: Boolean(c.roof) })); },
+    get cats() {
+      return cats.map((c) => {
+        const t = tileAt(c.x, c.y);
+        // inside: what's under it, unless it's standing on top (a wall, a bench) or in the air
+        return { name: c.name, x: Math.round(c.x), y: Math.round(c.y), doing: c.doing, pose: c.pose, hidden: c.hidden, h: Math.round(c.h * 100) / 100, jumping: Boolean(c.jump), under: blocked[t], perch: perchH[t], gait: c.gait };
+      });
+    },
+    /** For tests: a tile's grid value (0 free, 1 building, 2 wall, 3 prop, 4 low) and perch height, by tile. */
+    gridAt(tx, ty) { return inGrid(tx, ty) ? { blocked: blocked[idx(tx, ty)], perch: perchH[idx(tx, ty)] } : null; },
     /** 0..1: the mosque's glow at the prayer times. */
     prayer: () => (mosque && !raid ? prayerGlow() : 0),
     /**

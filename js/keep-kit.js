@@ -4,7 +4,7 @@
  * keyboard, shows what it does. A hold never uses the button: the button
  * carries data-held through the click that follows the release.
  */
-import { el, clear } from './ui.js?v=104';
+import { el, clear } from './ui.js?v=105';
 
 /**
  * holdTips(host): a tooltip living in `host` (positioned). arm(btn, lines)

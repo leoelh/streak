@@ -20,7 +20,7 @@
  * heroes by the hall.
  */
 
-import { loadCast, villagerLook, BODY, SIZES, createAnimal, animalMaterials, groundOf, heroLook } from './keep-actors.js?v=104';
+import { loadCast, villagerLook, BODY, SIZES, createAnimal, animalMaterials, groundOf, heroLook } from './keep-actors.js?v=105';
 
 /** The clip for what a person is doing (keep-life's anim and doing). */
 function clipFor(v) {
@@ -328,20 +328,22 @@ export async function createVillage3d(stage, P) {
 
       /* --- animals --- */
       const pets = new Set();
-      const animal = (o, kind, pose, x, z, y) => {
+      const animal = (o, kind, pose, x, z, y, k = 0, aim = null) => {
         pets.add(o);
         const { e, dx, dz, step } = track(animals, o, () => createAnimal(THREE, kind, mats), x, z, y, dt);
         const shown = inView(view, x, z);
         e.actor.object.visible = shown;
         if (!shown) return;
-        e.actor.setPose(pose);
-        e.actor.update(dt, step > 0.001 ? e.speed : 0, step > 0.001 ? Math.atan2(dx, dz) : null);
+        e.actor.setPose(pose, k);
+        // facing: where it's going (only along the ground: a jump's height isn't a direction), or a jump's aim
+        const flat = Math.hypot(dx, dz);
+        e.actor.update(dt, flat > 0.001 ? e.speed : 0, aim ?? (flat > 0.001 ? Math.atan2(dx, dz) : null));
       };
       for (const c of scene.cats) {
         if (c.hidden) continue;
-        const [x, z, y] = groundOf(c.x + (c.ix ?? 0), c.y + (c.iy ?? 0), c.lift ?? 0);
-        const pose = c.pose === 'curl' || c.pose === 'nap' ? 'curl' : c.pose === 'sit' ? 'sit' : 'walk';
-        animal(c, c.coat === 'black' ? 'rio' : 'leah', pose, x, z, y);
+        // drawn where it is plus the nudge that keeps it out of everyone's way (keep-life's avoid)
+        const [x, z, y] = groundOf(c.x + (c.sx ?? 0), c.y + (c.sy ?? 0), c.lift ?? 0);
+        animal(c, c.coat === 'black' ? 'rio' : 'leah', c.pose, x, z, y, c.jump?.k ?? 0, c.jump ? c.aim : null);
       }
       for (const p of scene.pets) {
         const [x, z] = groundOf(p.x + (p.ix ?? 0), p.y + (p.iy ?? 0));

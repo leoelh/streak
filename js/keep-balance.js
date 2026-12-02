@@ -764,7 +764,19 @@ export const BALANCE = {
         { key: 'rio', name: 'Rio', coat: 'black', eyes: 'green' },
         { key: 'leah', name: 'Leah', coat: 'calico', eyes: 'amber' },
       ],
-      walk: 20, run: 70, size: 1.35, nap: [8, 16], sit: [4, 9], chase: [5, 9],
+      // speeds: a walk, a trot (a long way, a butterfly), a run (into the hall in a raid)
+      walk: 12, trot: 26, run: 48, trotFrom: 12, size: 1.35, nap: [8, 16], sit: [4, 9], chase: [5, 9], chaseRadius: 0.9,
+      groom: [3, 6], groomShare: 0.45, stretch: 1.8,
+      avoid: 0.32,                       // tiles: how close a cat lets anyone come (it gives way to people)
+      // What a cat may jump onto, and how high it stands there (tiles): walls and low things.
+      // Anything else is walked round.
+      // A wall's height is its look's (WALL in keep-buildings3d.js): wood (levels 1-2), stone (3+), and
+      // higher on a post (where the run isn't straight through).
+      perch: { wall: { wood: 1.2, stone: 1.0, woodPost: 1.5, stonePost: 1.32 }, bench: 0.26, flowerbed: 0.13 },
+      // A jump: a crouch, then the leap (air[0] + air[1] × √height), a soft landing. cost: what a
+      // jump counts for when planning a walk (a step is 10), so a short way round still wins.
+      // Things no higher than overMax are cleared in one leap; higher ones are jumped onto, then off.
+      jump: { cost: 26, crouch: 0.24, land: 0.2, air: [0.22, 0.26], clear: 0.14, overMax: 0.5 },
     },
     sleepy: { homeShare: 0.4, yawnEvery: 8 },   // no habit done yet today
     reactions: {

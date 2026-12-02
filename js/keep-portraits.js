@@ -18,7 +18,7 @@
  * the keep page does; other pages only read what the keep saved.
  */
 
-import { CHARACTERS } from './keep-data.js?v=104';
+import { CHARACTERS } from './keep-data.js?v=105';
 
 /** Who has a 3D portrait: every hero, and the keep's guards. */
 const KEYS = new Set([...CHARACTERS.map((c) => c.key), 'spearman', 'archerguard', 'knightguard']);

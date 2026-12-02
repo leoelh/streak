@@ -23,7 +23,7 @@
  * Field tiles (the battle's) to 3D: X = x - margin, Z = y - margin.
  */
 
-import { loadCast, SIZES, createAnimal, animalMaterials, heroLook, bodiesFor } from './keep-actors.js?v=104';
+import { loadCast, SIZES, createAnimal, animalMaterials, heroLook, bodiesFor } from './keep-actors.js?v=105';
 
 const FLYERS = new Set(['scout', 'skyrider']);
 const MAX = { people: 70, shots: 90, fallen: 24 };

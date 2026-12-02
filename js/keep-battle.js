@@ -15,20 +15,20 @@
  * own randomness is the sim's seeded generator, so a replay is exact.
  */
 
-import { el, clear, prefersReducedMotion, fireConfetti, countUp } from './ui.js?v=104';
-import { COIN_SVG } from './gold.js?v=104';
-import { keepSound, createRaidMusic } from './keep-sound.js?v=104';
-import { holdTips } from './keep-kit.js?v=104';
-import { BALANCE, DEFENSES, TRAPS, buildingAt, abilityCooldown } from './keep-balance.js?v=104';
-import { createBattle, createReplay, roundPos } from './keep-sim.js?v=104';
-import { releaseCanvases, blob, graphics } from './keep-paint.js?v=104';
-import { createBaseScene } from './keep-scene.js?v=104';
-import { TILE, TILT, drawCharacter, characterCanvas, rgba, mix, readKeepPalette } from './keep-art.js?v=104';
-import { HEIGHTS } from './keep-art-buildings.js?v=104';
-import { characterInfo, formatNumber, GUARDS } from './keep-data.js?v=104';
-import { leagueOf, leagueBadge } from './keep-league.js?v=104';
-import { createVillage } from './keep-life.js?v=104';
-import { heroReach, drawRange as drawRangeRing } from './keep-ranges.js?v=104';
+import { el, clear, prefersReducedMotion, fireConfetti, countUp } from './ui.js?v=105';
+import { COIN_SVG } from './gold.js?v=105';
+import { keepSound, createRaidMusic } from './keep-sound.js?v=105';
+import { holdTips } from './keep-kit.js?v=105';
+import { BALANCE, DEFENSES, TRAPS, buildingAt, abilityCooldown } from './keep-balance.js?v=105';
+import { createBattle, createReplay, roundPos } from './keep-sim.js?v=105';
+import { releaseCanvases, blob, graphics } from './keep-paint.js?v=105';
+import { createBaseScene } from './keep-scene.js?v=105';
+import { TILE, TILT, drawCharacter, characterCanvas, rgba, mix, readKeepPalette } from './keep-art.js?v=105';
+import { HEIGHTS } from './keep-art-buildings.js?v=105';
+import { characterInfo, formatNumber, GUARDS } from './keep-data.js?v=105';
+import { leagueOf, leagueBadge } from './keep-league.js?v=105';
+import { createVillage } from './keep-life.js?v=105';
+import { heroReach, drawRange as drawRangeRing } from './keep-ranges.js?v=105';
 
 /** How tall each troop is drawn, in world pixels (a tile is 32 across). */
 // How tall each piece stands on the field. People have adult proportions
@@ -416,7 +416,7 @@ export function openRaid(opts) {
     three: new URLSearchParams(window.location.search).get('2d') !== '1',
     loadingText: live ? 'Marching to their keep…' : 'Setting up the replay…',
     async onThree(three) {
-      const { createRaid3d } = await import('./keep-raid3d.js?v=104');
+      const { createRaid3d } = await import('./keep-raid3d.js?v=105');
       const layer = await createRaid3d(three.stage, { margin: M, P: palette(), field: F, rects: dropRects, noDrop: NO_DROP, keys: [...attack.deck.map((d) => d.key), ...defenders.map((d) => d.hero ?? d.kind)].filter(Boolean) });
       if (closed) { layer.dispose(); return; }
       raid3d = layer;
