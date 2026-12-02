@@ -25,38 +25,39 @@
  * hero's raid special, and a tip in the defence log on where raids came from.
  */
 
-import './keep-debug.js?v=102';   // ?debug=1 only: the memory overlay; first, to see every canvas
-import { supabase, describeError } from './supabase.js?v=102';
-import { requireSession } from './auth.js?v=102';
-import { requireActiveProfile, listProfiles } from './profiles.js?v=102';
-import { el, clear, toast, setBusy, applyProfileTheme, emptyState, initials, skeletonList, fireConfetti } from './ui.js?v=102';
-import { announceWallet, COIN_SVG } from './gold.js?v=102';
-import { deviceTimezone, openChest } from './rewards.js?v=102';
-import { initNotifications, refreshNotifications, notify } from './notifications.js?v=102';
-import { createVillage } from './keep-life.js?v=102';
-import { leagueBadge, leagueOf, nextLeague, spanText, shieldLeft, seasonName, LEAGUES } from './keep-league.js?v=102';
-import { drawShieldDome } from './keep-world.js?v=102';
+import './keep-debug.js?v=103';   // ?debug=1 only: the memory overlay; first, to see every canvas
+import { supabase, describeError } from './supabase.js?v=103';
+import { requireSession } from './auth.js?v=103';
+import { requireActiveProfile, listProfiles } from './profiles.js?v=103';
+import { el, clear, toast, setBusy, applyProfileTheme, emptyState, initials, skeletonList, fireConfetti } from './ui.js?v=103';
+import { announceWallet, COIN_SVG } from './gold.js?v=103';
+import { deviceTimezone, openChest } from './rewards.js?v=103';
+import { initNotifications, refreshNotifications, notify } from './notifications.js?v=103';
+import { createVillage } from './keep-life.js?v=103';
+import { enablePortraits, warmPortraits, heroViewer } from './keep-portraits.js?v=103';
+import { leagueBadge, leagueOf, nextLeague, spanText, shieldLeft, seasonName, LEAGUES } from './keep-league.js?v=103';
+import { drawShieldDome } from './keep-world.js?v=103';
 import {
   GAME_NAME, CHARACTERS, RARITIES, BUILDING_INFO, BUILDERS, MAX_CHARACTER_LEVEL, GRID, GUARDS, BUILD_CATEGORIES, categoryOf, PAINTABLE,
   characterInfo, statsAt, levelNow, isBuilding, secondsLeft, formatDuration, gemsToFinish,
   mineStock, formatNumber, unlockText, unlockShort,
-} from './keep-data.js?v=102';
-import { readKeepPalette, characterCanvas, paintPortrait, TILE, TILT } from './keep-art.js?v=102';
-import { buildingIcon } from './keep-art-buildings.js?v=102';
-import { createBaseScene } from './keep-scene.js?v=102';
+} from './keep-data.js?v=103';
+import { readKeepPalette, characterCanvas, paintPortrait, TILE, TILT } from './keep-art.js?v=103';
+import { buildingIcon } from './keep-art-buildings.js?v=103';
+import { createBaseScene } from './keep-scene.js?v=103';
 import {
   BALANCE, buildingAt, troopAt, rulesMatch, rulesBehind, DEFENSES, TRAPS, wallMaterial, clearCost, landRulesMatch,
   upgradeCost, smithDiscount,
-  campaignRulesMatch, rivalryRulesMatch, trophyPreview, achievementInfo,
-} from './keep-balance.js?v=102';
-import { openRaid, shortName } from './keep-battle.js?v=102';
-import { openCampaign, mapThumbnail } from './keep-campaign.js?v=102';
-import { openWorldMap } from './keep-worldmap.js?v=102';
-import { WORLDS, levelSpec, dailySpec, endlessSpec, weeklySpec, fromIndex, indexOf } from './keep-levels.js?v=102';
-import { heroStats, heroLevelFor } from './keep-td.js?v=102';
-import { keepSound } from './keep-sound.js?v=102';
-import { releaseCanvases, graphics, setGraphics } from './keep-paint.js?v=102';
-import { rangeOf, heroReach } from './keep-ranges.js?v=102';
+  campaignRulesMatch, rivalryRulesMatch, trophyPreview, achievementInfo, abilityCooldown,
+} from './keep-balance.js?v=103';
+import { openRaid, shortName } from './keep-battle.js?v=103';
+import { openCampaign, mapThumbnail } from './keep-campaign.js?v=103';
+import { openWorldMap } from './keep-worldmap.js?v=103';
+import { WORLDS, levelSpec, dailySpec, endlessSpec, weeklySpec, fromIndex, indexOf } from './keep-levels.js?v=103';
+import { heroStats, heroLevelFor } from './keep-td.js?v=103';
+import { keepSound } from './keep-sound.js?v=103';
+import { releaseCanvases, graphics, setGraphics } from './keep-paint.js?v=103';
+import { rangeOf, heroReach } from './keep-ranges.js?v=103';
 
 const NOT_SET_UP = new Set(['PGRST202', '42883', '42P01', 'PGRST205']);
 
@@ -811,8 +812,17 @@ function renderHeroesSheet() {
 }
 
 let portraitLoop = 0;
+// the hero window's live 3D model (keep-portraits.js heroViewer): one at a time, given back on close
+let heroView = null;
+let heroViewToken = 0;
+function dropHeroView() {
+  heroViewToken += 1;
+  heroView?.dispose();
+  heroView = null;
+}
 
 function openHero(key, { celebrate = false } = {}) {
+  dropHeroView();
   const info = characterInfo(key);
   const owned = state.characters.find((c) => c.character === key);
   const rarity = RARITIES[info.rarity];
@@ -859,7 +869,7 @@ function openHero(key, { celebrate = false } = {}) {
   const size = 168;
   const art = characterCanvas(key, size, P, { silhouette: !owned, className: 'hero-modal__portrait' });
   cancelAnimationFrame(portraitLoop);
-  if (owned && !reducedMotion()) {
+  if (owned && !reducedMotion() && !art.dataset.portrait) {
     const c = art.getContext('2d');
     const start = performance.now();
     const loop = (t) => {
@@ -874,10 +884,29 @@ function openHero(key, { celebrate = false } = {}) {
 
   dialog.style.setProperty('--rarity', `var(${rarity.token})`);
   dialog.dataset.rarity = info.rarity;
+  // a hero you have turns in 3D over its still picture; a locked one stays a silhouette
+  const live3d = owned ? el('canvas', { class: 'hero-modal__portrait hero-modal__3d', 'aria-hidden': 'true', style: `width: ${size}px; height: ${size}px` }) : null;
+  if (live3d) {
+    const token = heroViewToken;
+    requestAnimationFrame(() => {
+      heroViewer(live3d, key, { reduced: reducedMotion() }).then((view) => {
+        if (!view) return;
+        if (token !== heroViewToken || !dialog.open) { view.dispose(); return; }
+        heroView = view;
+        live3d.classList.add('is-on');
+        art.classList.add('is-under');
+      }).catch((error) => console.warn('Kindlekeep hero view unavailable', error));
+    });
+    if (!dialog.dataset.viewClose) {
+      dialog.dataset.viewClose = '1';
+      dialog.addEventListener('close', dropHeroView);
+    }
+  }
   dialog.append(
     el('div', { class: 'hero-modal__art' }, [
       el('span', { class: 'hero-modal__rays', 'aria-hidden': 'true' }),
       art,
+      live3d,
       celebrate ? el('span', { class: 'hero-modal__levelup', text: `Level ${level}!` }) : null,
     ]),
     el('div', { class: 'modal__body hero-modal__body' }, [
@@ -901,7 +930,7 @@ function openHero(key, { celebrate = false } = {}) {
         el('span', { class: 'hero-ability__icon', 'aria-hidden': 'true', text: '⚡' }),
         el('span', { class: 'hero-ability__text' }, [
           el('b', { text: `Raid special: ${BALANCE.abilities[key].name}` }),
-          el('span', { text: `${BALANCE.abilities[key].blurb} Once a raid, ready ${BALANCE.abilities[key].charge}s after the hero lands.` }),
+          el('span', { text: `${BALANCE.abilities[key].blurb} Ready ${BALANCE.abilities[key].charge}s after the hero lands, then again every ${abilityCooldown(key)}s.` }),
         ]),
       ]) : null,
       owned && camp.ability ? el('div', { class: 'hero-ability' }, [
@@ -3762,7 +3791,15 @@ function renderSetupNeeded(error) {
 
 export async function initKeepPage() {
   // The 3D keep's files start downloading now, while the session and the keep load
-  if (new URLSearchParams(window.location.search).get('2d') !== '1') import('./keep-3d.js?v=102').then((m) => m.prefetch3d()).catch(() => {});
+  if (new URLSearchParams(window.location.search).get('2d') !== '1') {
+    import('./keep-3d.js?v=103').then((m) => {
+      m.prefetch3d();
+      // hero portraits are rendered here in 3D, and saved for every page
+      enablePortraits(() => m.loadThree());
+      // the rest are made in the background once the keep has settled (a card asks for its own at once)
+      setTimeout(() => warmPortraits(CHARACTERS.map((c) => c.key)), 6000);
+    }).catch(() => {});
+  }
   await requireSession();
   const profile = await requireActiveProfile();
   state.profile = profile;

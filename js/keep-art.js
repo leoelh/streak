@@ -16,11 +16,12 @@
  * in keep-art-buildings.js, the landscape in keep-world.js.
  */
 
-import { characterInfo, RARITIES } from './keep-data.js?v=102';
+import { characterInfo, RARITIES } from './keep-data.js?v=103';
 import {
   TAU, rgba, mix, shade, rrect, circle, ellipse, paint, pathOf, line, blob, canvasScale, litGrad,
-} from './keep-paint.js?v=102';
-import { drawRig, villagerLook, HATS } from './keep-rig.js?v=102';
+} from './keep-paint.js?v=103';
+import { drawRig, villagerLook, HATS } from './keep-rig.js?v=103';
+import { cachedPortrait, whenPortrait, hasPortrait } from './keep-portraits.js?v=103';
 
 export { rgba, mix };
 export const TILE = 32;      // world pixels per tile, across
@@ -883,10 +884,40 @@ export function characterCanvas(key, px, P, { silhouette = false, className = ''
   const c = canvas.getContext('2d');
   if (!c) return canvas;   // no canvas to be had (a phone out of memory): an empty frame, not an error
   c.scale(dpr, dpr);
-  paintPortrait(c, key, px, height, P, { silhouette, t });
+  // the hero's 3D portrait (keep-portraits.js) if it's ready; the painted one until it is
+  const picture = hasPortrait(key) ? cachedPortrait(key) : null;
+  if (picture) drawPicture(c, picture, px, height, P, silhouette);
+  else {
+    paintPortrait(c, key, px, height, P, { silhouette, t });
+    whenPortrait(key, (bitmap) => {
+      if (!canvas.width) return;   // released meanwhile
+      c.setTransform(dpr, 0, 0, dpr, 0, 0);
+      drawPicture(c, bitmap, px, height, P, silhouette);
+      canvas.dataset.portrait = '3d';
+    });
+  }
+  if (picture) canvas.dataset.portrait = '3d';
   const info = characterInfo(key);
   if (info && silhouette) canvas.dataset.rarity = info.rarity;
   return canvas;
+}
+
+/**
+ * A 3D portrait in a px × height box: the square picture fills the width,
+ * its feet on the bottom edge. A silhouette is the same picture filled dark
+ * (source-in over the whole canvas, so nothing outside it is touched).
+ */
+function drawPicture(c, bitmap, px, height, P, silhouette) {
+  c.clearRect(0, 0, px, height);
+  const s = Math.max(px, height) * 1.04;
+  c.drawImage(bitmap, (px - s) / 2, height - s * 0.98, s, s);
+  if (silhouette) {
+    c.save();
+    c.globalCompositeOperation = 'source-in';
+    c.fillStyle = rgba(P.outline, 0.92);
+    c.fillRect(0, 0, px, height);
+    c.restore();
+  }
 }
 
 /** Repaints a portrait canvas made by characterCanvas (for idle animation on cards). */

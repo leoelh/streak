@@ -19,8 +19,8 @@
  * in diagonal pairs), sitting, and a curl-up.
  */
 
-import { loadModel, toX, toZ, ELEVATION } from './keep-3d.js?v=102';
-import { TILE } from './keep-art.js?v=102';
+import { loadModel, toX, toZ, ELEVATION } from './keep-3d.js?v=103';
+import { TILE } from './keep-art.js?v=103';
 
 /**
  * How tall people stand, in tiles, next to buildings: a cottage is about 1.9

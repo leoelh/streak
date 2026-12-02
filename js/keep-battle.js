@@ -15,19 +15,19 @@
  * own randomness is the sim's seeded generator, so a replay is exact.
  */
 
-import { el, clear, prefersReducedMotion, fireConfetti, countUp } from './ui.js?v=102';
-import { COIN_SVG } from './gold.js?v=102';
-import { keepSound, createRaidMusic } from './keep-sound.js?v=102';
-import { BALANCE, DEFENSES, TRAPS, buildingAt } from './keep-balance.js?v=102';
-import { createBattle, createReplay, roundPos } from './keep-sim.js?v=102';
-import { releaseCanvases, blob, graphics } from './keep-paint.js?v=102';
-import { createBaseScene } from './keep-scene.js?v=102';
-import { TILE, TILT, drawCharacter, characterCanvas, rgba, mix, readKeepPalette } from './keep-art.js?v=102';
-import { HEIGHTS } from './keep-art-buildings.js?v=102';
-import { characterInfo, formatNumber, GUARDS } from './keep-data.js?v=102';
-import { leagueOf, leagueBadge } from './keep-league.js?v=102';
-import { createVillage } from './keep-life.js?v=102';
-import { heroReach, drawRange as drawRangeRing } from './keep-ranges.js?v=102';
+import { el, clear, prefersReducedMotion, fireConfetti, countUp } from './ui.js?v=103';
+import { COIN_SVG } from './gold.js?v=103';
+import { keepSound, createRaidMusic } from './keep-sound.js?v=103';
+import { BALANCE, DEFENSES, TRAPS, buildingAt } from './keep-balance.js?v=103';
+import { createBattle, createReplay, roundPos } from './keep-sim.js?v=103';
+import { releaseCanvases, blob, graphics } from './keep-paint.js?v=103';
+import { createBaseScene } from './keep-scene.js?v=103';
+import { TILE, TILT, drawCharacter, characterCanvas, rgba, mix, readKeepPalette } from './keep-art.js?v=103';
+import { HEIGHTS } from './keep-art-buildings.js?v=103';
+import { characterInfo, formatNumber, GUARDS } from './keep-data.js?v=103';
+import { leagueOf, leagueBadge } from './keep-league.js?v=103';
+import { createVillage } from './keep-life.js?v=103';
+import { heroReach, drawRange as drawRangeRing } from './keep-ranges.js?v=103';
 
 /** How tall each troop is drawn, in world pixels (a tile is 32 across). */
 // How tall each piece stands on the field. People have adult proportions
@@ -357,7 +357,7 @@ export function openRaid(opts) {
     three: new URLSearchParams(window.location.search).get('2d') !== '1',
     loadingText: live ? 'Marching to their keep…' : 'Setting up the replay…',
     async onThree(three) {
-      const { createRaid3d } = await import('./keep-raid3d.js?v=102');
+      const { createRaid3d } = await import('./keep-raid3d.js?v=103');
       const layer = await createRaid3d(three.stage, { margin: M, P: palette(), field: F, rects: dropRects, noDrop: NO_DROP, keys: [...attack.deck.map((d) => d.key), ...defenders.map((d) => d.hero ?? d.kind)].filter(Boolean) });
       if (closed) { layer.dispose(); return; }
       raid3d = layer;
@@ -1647,9 +1647,17 @@ export function openRaid(opts) {
           const level = attack.deck.find((d) => d.key === key)?.level ?? 1;
           btn.append(
             el('span', { class: 'raid-card__cost num', 'aria-hidden': 'true', text: String(cost(key) / 1000) }),
-            characterCanvas(key, 54, palette()),
+            el('span', { class: 'raid-card__art' }, [
+              characterCanvas(key, 54, palette()),
+              // short of energy: what it needs and how long until it's there, over a dimmed portrait
+              el('span', { class: 'raid-card__need', 'aria-hidden': 'true' }, [
+                el('b', { class: 'num', text: `needs ${cost(key) / 1000}` }),
+                el('i', { class: 'raid-card__wait num' }),
+              ]),
+            ]),
             el('span', { class: 'raid-card__name', text: shortName(key) }),
             el('span', { class: 'raid-card__level num', 'aria-hidden': 'true', text: `Lv ${level}` }),
+            el('span', { class: 'raid-card__fill', 'aria-hidden': 'true' }, el('span')),
           );
           btn.setAttribute('aria-label', `${info?.name ?? key}, ${cost(key) / 1000} energy, card ${i + 1}`);
           btn.disabled = false;
@@ -1780,12 +1788,23 @@ export function openRaid(opts) {
         energyNum.textContent = String(whole);
         energyEl.setAttribute('aria-valuenow', String(whole));
       }
+      // energy a second now (faster in the last minute), for "ready in 2s"
+      const perSecond = (S.tick >= (R.energy_boost_from ?? Infinity) ? R.energy_boost_regen_per_tick : R.energy_regen_per_tick) * tps;
       cardEls.forEach((btn, i) => {
         const key = slots[i];
         if (!key) return;
         const need = cost(key);
-        btn.classList.toggle('is-short', S.energy < need);
+        const short = S.energy < need;
+        btn.classList.toggle('is-short', short);
         btn.style.setProperty('--charge', Math.min(1, energy / need).toFixed(3));
+        const wait = btn.querySelector('.raid-card__wait');
+        if (wait) {
+          const secs = short ? Math.max(1, Math.ceil((need - energy) / perSecond)) : 0;
+          const text = short ? `in ${secs}s` : '';
+          if (wait.textContent !== text) wait.textContent = text;
+        }
+        const label = `${characterInfo(key)?.name ?? key}, ${need / 1000} energy${short ? `, not enough yet` : ''}, card ${i + 1}`;
+        if (btn.getAttribute('aria-label') !== label) btn.setAttribute('aria-label', label);
       });
     }
   }
