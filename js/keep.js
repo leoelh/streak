@@ -25,38 +25,38 @@
  * hero's raid special, and a tip in the defence log on where raids came from.
  */
 
-import './keep-debug.js?v=101';   // ?debug=1 only: the memory overlay; first, to see every canvas
-import { supabase, describeError } from './supabase.js?v=101';
-import { requireSession } from './auth.js?v=101';
-import { requireActiveProfile, listProfiles } from './profiles.js?v=101';
-import { el, clear, toast, setBusy, applyProfileTheme, emptyState, initials, skeletonList, fireConfetti } from './ui.js?v=101';
-import { announceWallet, COIN_SVG } from './gold.js?v=101';
-import { deviceTimezone, openChest } from './rewards.js?v=101';
-import { initNotifications, refreshNotifications, notify } from './notifications.js?v=101';
-import { createVillage } from './keep-life.js?v=101';
-import { leagueBadge, leagueOf, nextLeague, spanText, shieldLeft, seasonName, LEAGUES } from './keep-league.js?v=101';
-import { drawShieldDome } from './keep-world.js?v=101';
+import './keep-debug.js?v=102';   // ?debug=1 only: the memory overlay; first, to see every canvas
+import { supabase, describeError } from './supabase.js?v=102';
+import { requireSession } from './auth.js?v=102';
+import { requireActiveProfile, listProfiles } from './profiles.js?v=102';
+import { el, clear, toast, setBusy, applyProfileTheme, emptyState, initials, skeletonList, fireConfetti } from './ui.js?v=102';
+import { announceWallet, COIN_SVG } from './gold.js?v=102';
+import { deviceTimezone, openChest } from './rewards.js?v=102';
+import { initNotifications, refreshNotifications, notify } from './notifications.js?v=102';
+import { createVillage } from './keep-life.js?v=102';
+import { leagueBadge, leagueOf, nextLeague, spanText, shieldLeft, seasonName, LEAGUES } from './keep-league.js?v=102';
+import { drawShieldDome } from './keep-world.js?v=102';
 import {
   GAME_NAME, CHARACTERS, RARITIES, BUILDING_INFO, BUILDERS, MAX_CHARACTER_LEVEL, GRID, GUARDS, BUILD_CATEGORIES, categoryOf, PAINTABLE,
   characterInfo, statsAt, levelNow, isBuilding, secondsLeft, formatDuration, gemsToFinish,
-  mineStock, formatNumber,
-} from './keep-data.js?v=101';
-import { readKeepPalette, characterCanvas, paintPortrait, TILE, TILT } from './keep-art.js?v=101';
-import { buildingIcon } from './keep-art-buildings.js?v=101';
-import { createBaseScene } from './keep-scene.js?v=101';
+  mineStock, formatNumber, unlockText, unlockShort,
+} from './keep-data.js?v=102';
+import { readKeepPalette, characterCanvas, paintPortrait, TILE, TILT } from './keep-art.js?v=102';
+import { buildingIcon } from './keep-art-buildings.js?v=102';
+import { createBaseScene } from './keep-scene.js?v=102';
 import {
   BALANCE, buildingAt, troopAt, rulesMatch, rulesBehind, DEFENSES, TRAPS, wallMaterial, clearCost, landRulesMatch,
   upgradeCost, smithDiscount,
   campaignRulesMatch, rivalryRulesMatch, trophyPreview, achievementInfo,
-} from './keep-balance.js?v=101';
-import { openRaid, shortName } from './keep-battle.js?v=101';
-import { openCampaign, mapThumbnail } from './keep-campaign.js?v=101';
-import { openWorldMap } from './keep-worldmap.js?v=101';
-import { WORLDS, levelSpec, dailySpec, endlessSpec, weeklySpec, fromIndex, indexOf } from './keep-levels.js?v=101';
-import { heroStats, heroLevelFor } from './keep-td.js?v=101';
-import { keepSound } from './keep-sound.js?v=101';
-import { releaseCanvases, graphics, setGraphics } from './keep-paint.js?v=101';
-import { rangeOf, heroReach } from './keep-ranges.js?v=101';
+} from './keep-balance.js?v=102';
+import { openRaid, shortName } from './keep-battle.js?v=102';
+import { openCampaign, mapThumbnail } from './keep-campaign.js?v=102';
+import { openWorldMap } from './keep-worldmap.js?v=102';
+import { WORLDS, levelSpec, dailySpec, endlessSpec, weeklySpec, fromIndex, indexOf } from './keep-levels.js?v=102';
+import { heroStats, heroLevelFor } from './keep-td.js?v=102';
+import { keepSound } from './keep-sound.js?v=102';
+import { releaseCanvases, graphics, setGraphics } from './keep-paint.js?v=102';
+import { rangeOf, heroReach } from './keep-ranges.js?v=102';
 
 const NOT_SET_UP = new Set(['PGRST202', '42883', '42P01', 'PGRST205']);
 
@@ -763,7 +763,7 @@ function heroCard(info, owned) {
     style: `--rarity: var(${rarity.token})`,
     'aria-label': owned
       ? `${info.name}, ${rarity.label.toLowerCase()}, level ${owned.level}${ready ? ', ready to upgrade' : ''}${state.homeHero === info.key ? ', guarding your keep' : ''}`
-      : `Not found yet, ${rarity.label.toLowerCase()}`,
+      : `${info.name}, ${rarity.label.toLowerCase()}, locked. ${unlockText(info.key)}`,
     onclick: () => openHero(info.key),
   }, [
     el('span', { class: 'hero-card__frame' }, [
@@ -773,7 +773,7 @@ function heroCard(info, owned) {
       el('span', { class: 'hero-card__gem', 'aria-hidden': 'true' }),
       state.homeHero === info.key ? el('span', { class: 'hero-card__home', text: 'Home' }) : null,
     ]),
-    el('span', { class: 'hero-card__name', text: owned ? info.name : '???' }),
+    el('span', { class: 'hero-card__name', text: info.name }),
     el('span', { class: 'hero-card__role', text: owned ? info.role : rarity.label }),
     owned ? reachChip(info.key) : null,
     owned
@@ -783,7 +783,7 @@ function heroCard(info, owned) {
             el('i', { class: 'num', text: `${owned.pieces}/${cost.pieces}` }),
           ])
         : el('span', { class: 'hero-card__max', text: 'Max level' })
-      : el('span', { class: 'hero-card__bar is-empty', 'aria-hidden': 'true' }, el('i', { text: 'Not found yet' })),
+      : el('span', { class: 'hero-card__unlock', 'aria-hidden': 'true' }, [el('span', { class: 'hero-card__lock', text: '🔒' }), unlockShort(info.key)]),
   ]);
 }
 
@@ -805,7 +805,7 @@ function renderHeroesSheet() {
     Number(owned.has(b.key)) - Number(owned.has(a.key)) || RARITIES[b.rarity].rank - RARITIES[a.rarity].rank);
   const body = el('div', { class: 'keep-sheet__body' }, [
     el('div', { class: 'hero-grid' }, sorted.map((info) => heroCard(info, owned.get(info.key)))),
-    el('p', { class: 'faint keep-hint', text: 'Daily chests can hold any hero. Streak chests (3, 7, 14, 30, 60 and 100 days) always bring one you don’t have yet. Campaign stars bring cards too. Open a hero to keep it home as your keep’s defender.' }),
+    el('p', { class: 'faint keep-hint', text: 'Every hero has its own way in: four start with you, chests hold more as your town hall grows, each habit streak milestone (3, 7, 14, 30, 60, 100 days) brings its own, each campaign world’s boss frees one, and an achievement and a season chest bring the last two. Tap a locked hero to see how. Open a hero you have to keep it home as your keep’s defender.' }),
   ]);
   refs.sheet.append(sheetHead('Heroes', `${owned.size} of ${CHARACTERS.length} found`), body);
 }
@@ -840,7 +840,7 @@ function openHero(key, { celebrate = false } = {}) {
 
   const actions = el('div', { class: 'modal__foot hero-modal__foot' });
   if (!owned) {
-    actions.append(el('p', { class: 'keep-reason', text: 'Not found yet. Keep your streak going: every streak chest brings a hero you don’t have.' }));
+    actions.append(el('p', { class: 'keep-reason hero-modal__unlock' }, [el('b', { text: 'How to unlock: ' }), unlockText(key)]));
   } else if (cost) {
     const short = owned.pieces < cost.pieces ? `${cost.pieces - owned.pieces} more cards needed` : state.wallet.gold < cost.gold ? `${formatNumber(cost.gold - state.wallet.gold)} more gold needed` : null;
     if (short) actions.append(el('p', { class: 'keep-reason', text: short }));
@@ -882,9 +882,9 @@ function openHero(key, { celebrate = false } = {}) {
     ]),
     el('div', { class: 'modal__body hero-modal__body' }, [
       el('span', { class: 'hero-modal__rarity', text: rarity.label }),
-      el('h2', { class: 'modal__title hero-modal__title', id: 'hero-title', text: owned ? info.name : 'Not found yet' }),
-      owned ? el('p', { class: 'hero-modal__role', text: `${info.role} · level ${level}` }) : null,
-      el('p', { class: 'muted', text: owned ? info.blurb : `A ${rarity.label.toLowerCase()} hero, still out there.` }),
+      el('h2', { class: 'modal__title hero-modal__title', id: 'hero-title', text: info.name }),
+      el('p', { class: 'hero-modal__role', text: owned ? `${info.role} · level ${level}` : `${info.role} · locked` }),
+      el('p', { class: 'muted', text: info.blurb }),
       owned ? el('div', { class: 'hero-stats' }, [
         bar('Health', now.health, next?.health, STAT_MAX.health),
         now.heal ? bar('Heals', now.heal, next?.heal, STAT_MAX.damage / 3) : bar('Damage', now.damage, next?.damage, STAT_MAX.damage),
@@ -2248,6 +2248,10 @@ function openFromLink(search) {
   } else if (params.get('open') === 'achievements') {
     state.rivalryView = 'achievements';
     openSheet('rivalry');
+  } else if (params.get('hero') && characterInfo(params.get('hero'))) {
+    // a new hero from the bell: its own window, over the Heroes sheet
+    openSheet('heroes');
+    openHero(params.get('hero'));
   } else if (params.get('open') === 'build') {
     enterBuildMode();
   } else if (['log', 'rivalry', 'help', 'campaign', 'heroes'].includes(params.get('open'))) {
@@ -3758,7 +3762,7 @@ function renderSetupNeeded(error) {
 
 export async function initKeepPage() {
   // The 3D keep's files start downloading now, while the session and the keep load
-  if (new URLSearchParams(window.location.search).get('2d') !== '1') import('./keep-3d.js?v=101').then((m) => m.prefetch3d()).catch(() => {});
+  if (new URLSearchParams(window.location.search).get('2d') !== '1') import('./keep-3d.js?v=102').then((m) => m.prefetch3d()).catch(() => {});
   await requireSession();
   const profile = await requireActiveProfile();
   state.profile = profile;

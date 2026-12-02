@@ -7012,6 +7012,26 @@ button.game-chip:active { transform: scale(0.92); }
 .hero-card__bar span { background: linear-gradient(180deg, color-mix(in srgb, var(--rarity) 60%, var(--game-white)), var(--rarity)); }
 .hero-card__bar i { color: var(--game-white); text-shadow: 0 1px 0 var(--keep-outline); line-height: 12px; font-family: var(--font-game); font-weight: 400; }
 .hero-card__bar.is-empty i { color: color-mix(in srgb, var(--game-white) 70%, transparent); }
+/* a locked hero: how to find it, on a dark pill under the silhouette */
+.hero-card__unlock {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 20px;
+  margin-top: 4px;
+  padding: 1px 8px;
+  border-radius: var(--radius-pill);
+  border: 2px solid var(--keep-outline);
+  background: color-mix(in srgb, var(--keep-hud) 85%, transparent);
+  color: var(--keep-hud-text);
+  font-family: var(--font-game);
+  font-size: 0.72rem;
+  line-height: 1.1;
+  text-align: center;
+}
+.hero-card__lock { font-size: 0.7rem; }
+.hero-modal__unlock { text-align: left; }
 .hero-card.is-locked .hero-card__frame { filter: saturate(0.4) brightness(0.8); border-style: solid; }
 .hero-card.is-locked { border: 0; background: none; }
 .hero-card.is-ready { box-shadow: none; }

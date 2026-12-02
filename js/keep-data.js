@@ -13,7 +13,7 @@
  * imports nothing.
  */
 
-import { troopAt, BALANCE, raidGrowth } from './keep-balance.js?v=101';
+import { troopAt, BALANCE, raidGrowth } from './keep-balance.js?v=102';
 
 export const GAME_NAME = 'Kindlekeep';
 /** The plot, tiles across and down (BALANCE.land.grid). */
@@ -153,6 +153,21 @@ export const UNLOCKS = {
   necromancer: { kind: 'season', key: 'gold' },
 };
 const WORLD_NAMES = ['Green Valley', 'Desert Canyon', 'Frozen Peaks', 'Murk Swamp', 'Ember Lands'];
+
+/** How to find a hero, in a few words for a card ("7-day streak"). */
+export function unlockShort(key) {
+  const u = UNLOCKS[key];
+  if (!u) return 'In chests';
+  switch (u.kind) {
+    case 'starter': return 'Starter';
+    case 'streak': return `${u.at}-day streak`;
+    case 'townhall': return u.at <= 1 ? 'In chests' : `Town hall ${u.at} chests`;
+    case 'campaign': return `World ${u.at} boss`;
+    case 'achievement': return BALANCE.rivalry.achievements.find((a) => a.key === u.key)?.name ?? 'Achievement';
+    case 'season': return `${u.key[0].toUpperCase()}${u.key.slice(1)} league season`;
+    default: return 'In chests';
+  }
+}
 
 /** How to find a hero, in words ("Reach a 7-day habit streak"). */
 export function unlockText(key) {

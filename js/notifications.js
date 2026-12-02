@@ -20,9 +20,9 @@
  * notify() below.
  */
 
-import { supabase, describeError } from './supabase.js?v=101';
-import { listProfiles } from './profiles.js?v=101';
-import { paintGamesDot, countMyTurns, setGamesDotRefresher } from './turns.js?v=101';
+import { supabase, describeError } from './supabase.js?v=102';
+import { listProfiles } from './profiles.js?v=102';
+import { paintGamesDot, countMyTurns, setGamesDotRefresher } from './turns.js?v=102';
 
 const POLL_MS = 30_000;
 const MIN_GAP_MS = 10_000;        // coming back to the app polls at once, but never in bursts
@@ -31,6 +31,14 @@ const FIELDS = 'id, type, payload, read_at, created_at';
 const NOT_SET_UP = new Set(['PGRST202', '42883', '42P01', 'PGRST205']);
 
 const GAME_TITLE = { tictactoe: 'Tic-tac-toe', connect4: 'Connect 4', fishing: 'fishing', archery: 'archery' };
+// Kindlekeep's heroes by key (a new hero's line in the bell). Mirrors CHARACTERS in keep-data.js, which every page shouldn't load.
+const HERO_NAME = {
+  knight: 'Ember Knight', archer: 'Reed Archer', scout: 'Kite Scout', rogue: 'Quickblade', bomber: 'Fizzbomb', healer: 'Lantern Mender',
+  giant: 'Boulder Giant', wizard: 'Storm Wizard', ram: 'Oakhorn Ram', golem: 'Moss Golem', wallbreaker: 'Wall Breaker', shieldmaiden: 'Shield Maiden',
+  monk: 'Healer Monk', firemage: 'Fire Mage', tamer: 'Beast Tamer', skyrider: 'Sky Rider', frostwitch: 'Frost Witch', stonegolem: 'Stone Golem',
+  shadow: 'Shadow Rogue', captain: 'Banner Captain', necromancer: 'Necromancer', berserker: 'Berserker', paladin: 'Paladin', sniper: 'Bone Sniper',
+};
+const WORLD_NAME = ['Green Valley', 'Desert Canyon', 'Frozen Peaks', 'Murk Swamp', 'Ember Lands'];
 const ACHIEVEMENT_NAME = {
   first_win: 'First blood', three_star: 'First 3-star raid', raids_25: 'Warlord', revenge_1: 'An eye for an eye',
   revenge_10: 'Ten revenges', thief: 'Master thief', held_5: 'The keep held', league_gold: 'Gold league',
@@ -114,6 +122,12 @@ export function describe(n, nameOf, meId) {
       return { icon: '🏆', text: `Season over — claim your ${LEAGUE_NAME[p.league] ?? ''} chest`.replace('  ', ' '), href: `keep.html?season=${p.season}` };
     case 'achievement':
       return { icon: '🎁', text: `Achievement unlocked: ${ACHIEVEMENT_NAME[p.key] ?? p.key}`, href: `keep.html?open=achievements` };
+    case 'hero':
+      return {
+        icon: '🦸',
+        text: `New hero: ${HERO_NAME[p.hero] ?? 'a hero'} joins you${p.how === 'campaign' && WORLD_NAME[p.world - 1] ? ` — you freed ${WORLD_NAME[p.world - 1]}` : ''}`,
+        href: `keep.html?hero=${p.hero}`,
+      };
     case 'match': {
       const href = `games.html?match=${p.match}`;
       if (p.event === 'start') return { icon: '🎯', text: `${by} started a game of ${game} — your turn`, href };

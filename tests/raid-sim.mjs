@@ -23,6 +23,8 @@
 import { BALANCE, serverRules, troopAt } from '../js/keep-balance.js';
 import { createBattle, createReplay } from '../js/keep-sim.js';
 import { rulesInSql } from '../tools/raid-rules.mjs';
+import { readFileSync } from 'node:fs';
+import { CHARACTERS, UNLOCKS } from '../js/keep-data.js';
 process.argv.push('--lib');
 const balanceLib = await import('./raid-balance.mjs');
 
@@ -311,6 +313,16 @@ function balanceTest() {
 /* ---------------------------------------------------------- 3. replays -- */
 
 function replayTest() {
+  // How each hero is found: the server's table (sql/2026-12-kindlekeep-heroes.sql) mirrors UNLOCKS.
+  {
+    const sql = readFileSync(new URL('../sql/2026-12-kindlekeep-heroes.sql', import.meta.url), 'utf8');
+    const block = sql.slice(sql.indexOf('-- unlocks:begin'), sql.indexOf('-- unlocks:end'));
+    const rows = [...block.matchAll(/\('(\w+)', '(\w+)', (null|\d+)(?:::integer)?, (null|'\w+')(?:::text)?\)/g)]
+      .map((m) => [m[1], { kind: m[2], at: m[3] === 'null' ? undefined : Number(m[3]), key: m[4] === 'null' ? undefined : m[4].slice(1, -1) }]);
+    const same = rows.length === CHARACTERS.length && rows.every(([k, u]) => UNLOCKS[k] && UNLOCKS[k].kind === u.kind && UNLOCKS[k].at === u.at && UNLOCKS[k].key === u.key);
+    check(same, 'the heroes migration\'s unlock table matches UNLOCKS in keep-data.js');
+    console.log(`  unlock paths: ${rows.length} heroes, ${same ? 'match' : 'DIFFER'}`);
+  }
   console.log('\n3. Replays\n');
   for (const seed of [3, 17, 99]) {
     const { layout, defenders } = starterKeep();

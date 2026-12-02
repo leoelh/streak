@@ -19,8 +19,8 @@
  * in diagonal pairs), sitting, and a curl-up.
  */
 
-import { loadModel, toX, toZ, ELEVATION } from './keep-3d.js?v=101';
-import { TILE } from './keep-art.js?v=101';
+import { loadModel, toX, toZ, ELEVATION } from './keep-3d.js?v=102';
+import { TILE } from './keep-art.js?v=102';
 
 /**
  * How tall people stand, in tiles, next to buildings: a cottage is about 1.9
@@ -63,7 +63,7 @@ export const HERO_LOOKS = {
   giant: { body: 'Barbarian', gear: [['axe_2handed', 'r']], tint: 0xe0c4a0, scale: 1.55, attack: 'Melee_2H_Attack_Chop', idle: 'Melee_2H_Idle' },
   wizard: { body: 'Mage', gear: [['staff', 'r']], tint: 0xb2caff, scale: 1, attack: 'Ranged_Magic_Spellcasting', shot: 'Ranged_Magic_Shoot', idle: 'Idle_A' },
   ram: { body: 'Barbarian', gear: [['axe_1handed', 'r'], ['shield_spikes_color', 'l']], tint: 0xd4b088, scale: 1.2, attack: 'Melee_1H_Attack_Chop', idle: 'Melee_Blocking' },
-  golem: { body: 'Skeleton_Warrior', hide: /Helmet|Cloak/, gear: [], tint: 0x9fd08a, scale: 1.75, attack: 'Melee_Unarmed_Attack_Punch_A', idle: 'Melee_Unarmed_Idle' },
+  golem: { body: 'Skeleton_Warrior', hide: /Cloak/, gear: [], tint: 0x9fd08a, scale: 1.75, attack: 'Melee_Unarmed_Attack_Punch_A', idle: 'Melee_Unarmed_Idle' },
   wallbreaker: { body: 'Skeleton_Minion', gear: [['smokebomb', 'r'], ['smokebomb', 'l']], tint: 0xffe0c4, scale: 0.8, attack: 'Melee_Unarmed_Attack_Punch_A', idle: 'Idle_B' },
   shieldmaiden: { body: 'Knight', hide: /Helmet/, gear: [['sword_1handed', 'r'], ['shield_square_color', 'l']], tint: 0xd2dcee, scale: 1.05, attack: 'Melee_Block_Attack', idle: 'Melee_Blocking' },
   monk: { body: 'Rogue_Hooded', hide: /Mask/, gear: [['staff', 'r']], tint: 0xead0aa, scale: 0.98, attack: 'Ranged_Magic_Spellcasting', idle: 'Idle_A' },
