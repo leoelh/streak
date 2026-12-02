@@ -25,38 +25,38 @@
  * hero's raid special, and a tip in the defence log on where raids came from.
  */
 
-import './keep-debug.js?v=92';   // ?debug=1 only: the memory overlay; first, to see every canvas
-import { supabase, describeError } from './supabase.js?v=92';
-import { requireSession } from './auth.js?v=92';
-import { requireActiveProfile, listProfiles } from './profiles.js?v=92';
-import { el, clear, toast, setBusy, applyProfileTheme, emptyState, initials, skeletonList, fireConfetti } from './ui.js?v=92';
-import { announceWallet, COIN_SVG } from './gold.js?v=92';
-import { deviceTimezone, openChest } from './rewards.js?v=92';
-import { initNotifications, refreshNotifications, notify } from './notifications.js?v=92';
-import { createVillage } from './keep-life.js?v=92';
-import { leagueBadge, leagueOf, nextLeague, spanText, shieldLeft, seasonName, LEAGUES } from './keep-league.js?v=92';
-import { drawShieldDome } from './keep-world.js?v=92';
+import './keep-debug.js?v=93';   // ?debug=1 only: the memory overlay; first, to see every canvas
+import { supabase, describeError } from './supabase.js?v=93';
+import { requireSession } from './auth.js?v=93';
+import { requireActiveProfile, listProfiles } from './profiles.js?v=93';
+import { el, clear, toast, setBusy, applyProfileTheme, emptyState, initials, skeletonList, fireConfetti } from './ui.js?v=93';
+import { announceWallet, COIN_SVG } from './gold.js?v=93';
+import { deviceTimezone, openChest } from './rewards.js?v=93';
+import { initNotifications, refreshNotifications, notify } from './notifications.js?v=93';
+import { createVillage } from './keep-life.js?v=93';
+import { leagueBadge, leagueOf, nextLeague, spanText, shieldLeft, seasonName, LEAGUES } from './keep-league.js?v=93';
+import { drawShieldDome } from './keep-world.js?v=93';
 import {
   GAME_NAME, CHARACTERS, RARITIES, BUILDING_INFO, BUILDERS, MAX_CHARACTER_LEVEL, GRID, GUARDS, BUILD_CATEGORIES, categoryOf, PAINTABLE,
   characterInfo, statsAt, levelNow, isBuilding, secondsLeft, formatDuration, gemsToFinish,
   mineStock, formatNumber,
-} from './keep-data.js?v=92';
-import { readKeepPalette, characterCanvas, paintPortrait, TILE, TILT } from './keep-art.js?v=92';
-import { buildingIcon } from './keep-art-buildings.js?v=92';
-import { createBaseScene } from './keep-scene.js?v=92';
+} from './keep-data.js?v=93';
+import { readKeepPalette, characterCanvas, paintPortrait, TILE, TILT } from './keep-art.js?v=93';
+import { buildingIcon } from './keep-art-buildings.js?v=93';
+import { createBaseScene } from './keep-scene.js?v=93';
 import {
   BALANCE, buildingAt, troopAt, rulesMatch, rulesBehind, DEFENSES, TRAPS, wallMaterial, clearCost, landRulesMatch,
   upgradeCost, smithDiscount,
   campaignRulesMatch, rivalryRulesMatch, trophyPreview, achievementInfo,
-} from './keep-balance.js?v=92';
-import { openRaid, shortName } from './keep-battle.js?v=92';
-import { openCampaign, mapThumbnail } from './keep-campaign.js?v=92';
-import { openWorldMap } from './keep-worldmap.js?v=92';
-import { WORLDS, levelSpec, dailySpec, endlessSpec, weeklySpec, fromIndex, indexOf } from './keep-levels.js?v=92';
-import { heroStats, heroLevelFor } from './keep-td.js?v=92';
-import { keepSound } from './keep-sound.js?v=92';
-import { releaseCanvases, graphics, setGraphics } from './keep-paint.js?v=92';
-import { rangeOf, heroReach } from './keep-ranges.js?v=92';
+} from './keep-balance.js?v=93';
+import { openRaid, shortName } from './keep-battle.js?v=93';
+import { openCampaign, mapThumbnail } from './keep-campaign.js?v=93';
+import { openWorldMap } from './keep-worldmap.js?v=93';
+import { WORLDS, levelSpec, dailySpec, endlessSpec, weeklySpec, fromIndex, indexOf } from './keep-levels.js?v=93';
+import { heroStats, heroLevelFor } from './keep-td.js?v=93';
+import { keepSound } from './keep-sound.js?v=93';
+import { releaseCanvases, graphics, setGraphics } from './keep-paint.js?v=93';
+import { rangeOf, heroReach } from './keep-ranges.js?v=93';
 
 const NOT_SET_UP = new Set(['PGRST202', '42883', '42P01', 'PGRST205']);
 
@@ -84,6 +84,8 @@ const state = {
   deck: [],             // the raid deck being picked, in cycle order
   raid: null,           // the open raid or replay
   raids: { loaded: false, missing: false, defense: [], attack: [], today: 0, unseen: 0 },
+  // raid tickets (game_raid_tickets): how many are left today, and how they were earned
+  tickets: { loaded: false, missing: false, left: 0, earned: 0, spent: 0, habits: 0, allDone: false },
   logView: 'defense',
   campaign: { loaded: false, missing: false, tier: 0, progress: new Map(), daily: [], endless: [], weekly: [] },
   battleOpen: false,
@@ -477,16 +479,21 @@ function renderTabs() {
   const active = activeTab();
   for (const tab of TABS) {
     const dot = tab.key === 'log' && (state.raids.unseen > 0 || revengeCount() > 0);
+    const tickets = tab.key === 'attack' && state.tickets.loaded && !state.tickets.missing ? raidsLeft() : null;
+    let label = null;
+    if (dot) label = `${tab.label}, ${state.raids.unseen} new raid${state.raids.unseen > 1 ? 's' : ''} on your keep`;
+    else if (tickets !== null) label = `${tab.label}, ${ticketText(tickets)} left`;
     refs.tabs.append(el('button', {
       class: 'keep-tab',
       type: 'button',
       'aria-pressed': String(tab.key === active),
-      'aria-label': dot ? `${tab.label}, ${state.raids.unseen} new raid${state.raids.unseen > 1 ? 's' : ''} on your keep` : null,
+      'aria-label': label,
       onclick: () => onTab(tab.key),
     }, [
       el('span', { class: 'keep-tab__icon', 'aria-hidden': 'true', text: tab.icon }),
       el('span', { text: tab.label }),
       dot ? el('span', { class: 'keep-tab__dot', 'aria-hidden': 'true' }) : null,
+      tickets !== null ? el('span', { class: `keep-tab__count num${tickets ? '' : ' is-empty'}`, 'aria-hidden': 'true', text: `🎟️${tickets}` }) : null,
     ]));
   }
 }
@@ -927,7 +934,35 @@ function openHero(key, { celebrate = false } = {}) {
 /* --- attack: pick a keep, scout it, pick troops, raid --- */
 
 const LOOT = BALANCE.loot;
-const raidsLeft = () => Math.max(0, LOOT.attacksPerDay - state.raids.today);
+const TICKETS = BALANCE.tickets;
+const raidsLeft = () => Math.max(0, state.tickets.left);
+/** "3 raid tickets": how many are left, in words. */
+const ticketText = (n = raidsLeft()) => `${n} raid ticket${n === 1 ? '' : 's'}`;
+/** How to earn the next one, or that the day's are all earned. */
+function ticketHint() {
+  if (state.tickets.missing) return 'Raid tickets need one database step: run sql/2026-12-kindlekeep-raids.sql.';
+  if (state.tickets.earned >= TICKETS.maxPerDay) return `That’s all ${TICKETS.maxPerDay} tickets for today. More tomorrow.`;
+  if (state.tickets.allDone) return 'Every habit done today. More tickets tomorrow.';
+  return `Do a habit for +${TICKETS.perHabit} raid ticket; finish them all for +${TICKETS.allHabits} more.`;
+}
+
+/** Today's raid tickets, from the server (it counts them; the app only shows them). */
+async function loadTickets() {
+  try {
+    const t = await call('game_raid_tickets', { p_profile: state.profile.id }, 'Couldn’t count your raid tickets.');
+    state.tickets = { loaded: true, missing: false, left: t.tickets, earned: t.earned, spent: t.spent, habits: t.habits, allDone: Boolean(t.all_done) };
+  } catch (error) {
+    if (NOT_SET_UP.has(error.code) || /game_raid_tickets/.test(error.message ?? '')) state.tickets = { ...state.tickets, loaded: true, missing: true, left: 0 };
+    else throw error;
+  }
+}
+
+async function refreshTickets() {
+  try { await loadTickets(); } catch (error) { toast(error.message, { type: 'error' }); return; }
+  renderTabs();
+  if (state.sheet === 'attack' || state.sheet === 'deck') renderSheet();
+  if (state.scouting) renderRaidBar();
+}
 const profileOf = (id) => (id === state.profile.id ? state.profile : state.others.find((p) => p.id === id)) ?? null;
 const nameOf = (id) => profileOf(id)?.name ?? 'Someone';
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
@@ -967,9 +1002,16 @@ function renderAttackSheet() {
     }, [avatarFor(other), `Scout ${other.name}’s keep`]))));
   }
   const left = raidsLeft();
+  body.prepend(el('div', { class: 'ticket-line' }, [
+    el('span', { class: 'ticket-line__icon', 'aria-hidden': 'true', text: '🎟️' }),
+    el('span', { class: 'ticket-line__text' }, [
+      el('b', { class: 'num', text: ticketText(left) }),
+      el('span', { text: ` left today. ${ticketHint()}` }),
+    ]),
+  ]));
   refs.sheet.append(sheetHead('Attack', left
-    ? `${left} of ${LOOT.attacksPerDay} raids left today. Scout a keep first; traps stay hidden.`
-    : `All ${LOOT.attacksPerDay} raids used today. More tomorrow.`), body);
+    ? `${ticketText(left)} left. A raid costs one; revenge is free. Scout a keep first; traps stay hidden.`
+    : `No raid tickets left. ${ticketHint()}`), body);
 }
 
 async function startScouting(other, { revenge = null } = {}) {
@@ -986,7 +1028,7 @@ async function startScouting(other, { revenge = null } = {}) {
     refs.banner.hidden = false;
     clear(refs.banner).append(
       el('span', { text: revenge
-        ? `Revenge on ${other.name}: through their shield, and it doesn’t use one of today’s raids.`
+        ? `Revenge on ${other.name}: through their shield, and it doesn’t cost a raid ticket.`
         : `Scouting ${other.name}. Traps stay hidden.` }),
       el('button', { class: 'btn btn--sm btn--secondary', type: 'button', text: 'Back to mine', onclick: () => { stopScouting(); renderTabs(); } }),
     );
@@ -1015,8 +1057,8 @@ function renderRaidBar() {
   let hint;
   if (s.revenge) hint = `Revenge: 2 stars takes back ${formatNumber(s.revenge.gold_stolen)} + ${BALANCE.rivalry.revenge.bonus_percent}% · 3 stars +${preview.gain} trophies`;
   else if (shielded) hint = `${s.profile.name} is shielded for ${spanText(shielded)}. Nobody can raid them until then.`;
-  else if (!left) hint = `All ${LOOT.attacksPerDay} raids used today. More tomorrow.`;
-  else hint = `${formatNumber(s.wallet?.gold ?? 0)} gold in the vault · ${left} of ${LOOT.attacksPerDay} raids left · 3 stars +${preview.gain}, a failed raid ${fail.gain} trophies`;
+  else if (!left) hint = `No raid tickets left. ${ticketHint()}`;
+  else hint = `${formatNumber(s.wallet?.gold ?? 0)} gold in the vault · 🎟️ ${ticketText(left)} (a raid costs one) · 3 stars +${preview.gain}, a failed raid ${fail.gain} trophies`;
   refs.place.hidden = false;
   refs.place.dataset.kind = 'raid';
   clear(refs.place).append(
@@ -1114,7 +1156,7 @@ function renderDeckSheet() {
       type: 'button',
       disabled: !state.deck.length || !left,
       onclick: (e) => startRaid(e.currentTarget),
-    }, [state.scouting?.revenge ? `Take revenge on ${target.name}` : left ? `Raid ${target.name}` : 'No raids left today']),
+    }, [state.scouting?.revenge ? `Take revenge on ${target.name} (free)` : left ? `Raid ${target.name} · 🎟️ 1 of ${left}` : 'No raid tickets left']),
   ]);
   refs.sheet.append(sheetHead('Pick your troops', `${state.deck.length} of ${max} · average ${avg} energy`, {
     onClose: () => { closeSheet(); renderRaidBar(); },
@@ -1143,7 +1185,7 @@ async function startRaid(button) {
     // Checked before the raid exists, so a stale page never wastes one of the day's raids.
     const server = await loadRules();
     if (rulesBehind(server)) {
-      throw new KeepError('Raids changed in this update and need one database step: run sql/2026-12-kindlekeep-defenders.sql in the Supabase SQL editor, then reload.');
+      throw new KeepError('Raids changed in this update and need one database step: run sql/2026-12-kindlekeep-raids.sql in the Supabase SQL editor, then reload.');
     }
     if (!rulesMatch(server)) {
       throw new KeepError('Raid rules changed since this page loaded. Reload the page, then raid again.');
@@ -1156,7 +1198,11 @@ async function startRaid(button) {
     if (!state.league.missing) args.p_revenge_of = revenge?.id ?? null;
     const res = await call('game_attack_start', args, revenge ? 'Couldn’t start the revenge.' : 'Couldn’t start the raid.');
     try { localStorage.setItem(deckStore(), JSON.stringify(state.deck)); } catch { /* a convenience only */ }
-    if (!revenge) state.raids.today += 1;
+    if (!revenge) {
+      state.raids.today += 1;
+      if (Number.isFinite(res.tickets)) state.tickets.left = res.tickets;
+      else state.tickets.left = Math.max(0, state.tickets.left - 1);
+    }
     state.wallet.shield_until = null;
     renderHud();
     closeSheet();
@@ -2123,7 +2169,8 @@ function renderHelpSheet() {
       'Select (or a long press on the map) picks several buildings: drag a box round them or tap them. Drag one of them to move them all together, keeping their shape. A selection of walls can be upgraded in one go.',
       'Ranges shows every defence’s reach at once: darker ground is covered twice, clear ground not at all. Tap a defence to see its own, and its reach follows it while you place or move it. A guard post’s ring is where its guards run out.'),
     section('⚔️', 'Raids',
-      `${LOOT.attacksPerDay} raids a day. Scout a keep, pick up to ${BALANCE.battle.deckMax} heroes, then drop them on the grass round it, at least ${BALANCE.battle.noDrop} tiles from any building: the red area shows where they can’t land.`,
+      `A raid costs a raid ticket. Every day starts with ${TICKETS.base}; each habit you do that day adds ${TICKETS.perHabit}, and finishing all of them adds ${TICKETS.allHabits} more (at most ${TICKETS.maxPerDay} a day; unused tickets don’t carry over). Revenge is free.`,
+      `Scout a keep, pick up to ${BALANCE.battle.deckMax} heroes, then drop them on the grass round it, at least ${BALANCE.battle.noDrop} tiles from any building: the red area shows where they can’t land.`,
       `Energy starts at ${BALANCE.battle.energyStart} of ${BALANCE.battle.energyMax} and refills one point every ${Math.round(1 / BALANCE.battle.energyPerSecond)} seconds, so a raid comes in waves.`,
       'Press and hold a card to see that hero’s reach on the map before you drop it; a dragged card shows it round where it would land. Every hero card says whether it fights close up or from afar, and what it goes for.',
       `One star at ${BALANCE.battle.starPercent}% destroyed, one for the town hall, one at 100%. The town hall shoots back.`,
@@ -2142,7 +2189,7 @@ function renderHelpSheet() {
       'Watchtowers shoot flyers first and reach them further. Crossbows fire fast and far. Tar slows troops on foot to half speed. Traps stay hidden until they go off; a bomb trap hits a wide circle.',
       'Walls are wood at levels 1 and 2, stone at 3 and 4, iron at 5: each much tougher. Every new keep starts with an archer tower, a cannon, a guard post with three spearmen and a ring of walls.'),
     section('🔥', 'Revenge',
-      `When someone raids you and gets a star, you have ${R.revenge.hours} hours to hit back, once. A revenge goes through their shield and doesn’t use one of your ${LOOT.attacksPerDay} raids.`,
+      `When someone raids you and gets a star, you have ${R.revenge.hours} hours to hit back, once. A revenge goes through their shield and doesn’t cost a raid ticket.`,
       `Win it with ${R.revenge.min_stars} stars or more and you take back what they stole, plus ${R.revenge.bonus_percent}%. A revenge can’t be answered with another one.`),
     section('🛡️', 'Shields',
       `After a raid on you, your keep is shielded: ${R.shields.hours_by_stars.slice(1).map((h, i) => `${h} hours for ${plural(i + 1, 'star')}`).join(', ')}.`,
@@ -3702,7 +3749,7 @@ function renderSetupNeeded(error) {
 
 export async function initKeepPage() {
   // The 3D keep's files start downloading now, while the session and the keep load
-  if (new URLSearchParams(window.location.search).get('2d') !== '1') import('./keep-3d.js?v=92').then((m) => m.prefetch3d()).catch(() => {});
+  if (new URLSearchParams(window.location.search).get('2d') !== '1') import('./keep-3d.js?v=93').then((m) => m.prefetch3d()).catch(() => {});
   await requireSession();
   const profile = await requireActiveProfile();
   state.profile = profile;
@@ -3884,6 +3931,7 @@ export async function initKeepPage() {
     // A new month while the app sat open: close the season first.
     if (new Date().getMonth() !== leagueMonth) { leagueMonth = new Date().getMonth(); await loadLeague(); }
     refreshRaids({ announce: true });
+    refreshTickets();
   });
 
   refs.help.addEventListener('click', () => { exitBuildMode(); if (state.scouting) stopScouting(); openSheet('help'); });
@@ -3915,6 +3963,7 @@ export async function initKeepPage() {
     leagueMonth = new Date().getMonth();
     loadVillage().then(() => { loadMerchant(); maybeGuest(); });
     await refreshRaids({ announce: !linked && recall(PLACE_KEY) !== 'campaign' });
+    refreshTickets();
     if (linked) {
       openFromLink(window.location.search);
       const url = new URL(window.location.href);

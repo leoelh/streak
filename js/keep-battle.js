@@ -15,18 +15,18 @@
  * own randomness is the sim's seeded generator, so a replay is exact.
  */
 
-import { el, clear, prefersReducedMotion, fireConfetti, countUp } from './ui.js?v=92';
-import { COIN_SVG } from './gold.js?v=92';
-import { BALANCE, DEFENSES, TRAPS, buildingAt } from './keep-balance.js?v=92';
-import { createBattle, createReplay, roundPos } from './keep-sim.js?v=92';
-import { releaseCanvases, blob } from './keep-paint.js?v=92';
-import { createBaseScene } from './keep-scene.js?v=92';
-import { TILE, TILT, drawCharacter, characterCanvas, rgba, mix, readKeepPalette } from './keep-art.js?v=92';
-import { HEIGHTS } from './keep-art-buildings.js?v=92';
-import { characterInfo, formatNumber, GUARDS } from './keep-data.js?v=92';
-import { leagueOf, leagueBadge } from './keep-league.js?v=92';
-import { createVillage } from './keep-life.js?v=92';
-import { heroReach, drawRange as drawRangeRing } from './keep-ranges.js?v=92';
+import { el, clear, prefersReducedMotion, fireConfetti, countUp } from './ui.js?v=93';
+import { COIN_SVG } from './gold.js?v=93';
+import { BALANCE, DEFENSES, TRAPS, buildingAt } from './keep-balance.js?v=93';
+import { createBattle, createReplay, roundPos } from './keep-sim.js?v=93';
+import { releaseCanvases, blob } from './keep-paint.js?v=93';
+import { createBaseScene } from './keep-scene.js?v=93';
+import { TILE, TILT, drawCharacter, characterCanvas, rgba, mix, readKeepPalette } from './keep-art.js?v=93';
+import { HEIGHTS } from './keep-art-buildings.js?v=93';
+import { characterInfo, formatNumber, GUARDS } from './keep-data.js?v=93';
+import { leagueOf, leagueBadge } from './keep-league.js?v=93';
+import { createVillage } from './keep-life.js?v=93';
+import { heroReach, drawRange as drawRangeRing } from './keep-ranges.js?v=93';
 
 /** How tall each troop is drawn, in world pixels (a tile is 32 across). */
 // How tall each piece stands on the field. People have adult proportions
@@ -1351,7 +1351,7 @@ export function openRaid(opts) {
         S.deploys.length ? 'Retreat now?' : 'Leave this raid?',
         S.deploys.length
           ? 'You keep whatever you’ve destroyed so far, and the gold that comes with it.'
-          : `No troops are down yet. Leaving still uses one of today’s ${BALANCE.loot.attacksPerDay} raids.`,
+          : 'No troops are down yet. Leaving still uses the raid ticket.',
         [
           el('button', { class: 'btn btn--secondary', type: 'button', text: 'Keep raiding', onclick: resume }),
           el('button', { class: 'btn btn--danger', type: 'button', text: 'Retreat', onclick: () => { panel.hidden = true; paused = false; battle.retreat(); ended(); } }),

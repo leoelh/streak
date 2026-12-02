@@ -21,6 +21,7 @@
 
 import { BALANCE, serverRules, troopAt } from '../js/keep-balance.js';
 import { createBattle, createReplay } from '../js/keep-sim.js';
+import { rulesInSql } from '../tools/raid-rules.mjs';
 
 const QUICK = process.argv.includes('--quick');
 let failures = 0;
@@ -342,6 +343,9 @@ if (process.argv[1] && !process.argv[1].endsWith('raid-sim.mjs')) { /* imported 
 const rules = serverRules();
 console.log(`Kindlekeep raid sim · BALANCE v${BALANCE.version} · energy ${rules.energy_start / 1000} start, +${(rules.energy_regen_per_tick * rules.ticks_per_second) / 1000}/s · star at ${rules.star_percent}% · no drops within ${rules.no_drop} tiles`);
 void troopAt;
+// The server's rules row is exactly serverRules() (node tools/raid-rules.mjs writes it).
+console.log(`\n0. The rules row in sql/2026-12-kindlekeep-raids.sql`);
+check(JSON.stringify(rulesInSql()) === JSON.stringify(rules), 'the SQL rules match serverRules(): run node tools/raid-rules.mjs');
 pathingTest();
 balanceTest();
 replayTest();

@@ -23,7 +23,7 @@
 const LAND_GRID = 32;
 
 export const BALANCE = {
-  version: 3,
+  version: 4,
 
   battle: {
     ticksPerSecond: 20,
@@ -49,9 +49,21 @@ export const BALANCE = {
     vaultPercent: 20,         // of the defender's gold, scaled by % destroyed
     minePercent: 50,          // of what's waiting in each mine destroyed
     defenderFloor: 200,       // nobody is raided below this
-    attacksPerDay: 3,
     attackMinutes: 10,        // a raid not finished by then is abandoned
   },
+
+  /**
+   * Raid tickets: a raid costs one (revenge is free). Each day, in the
+   * profile's own timezone (Morocco time by default), starts with `base`;
+   * every habit done that day adds `perHabit`, and finishing all of them adds
+   * `allHabits` more; never more than `maxPerDay` in a day, and what's left
+   * doesn't carry over. Earned through the habit rewards' ledger (one 'habit'
+   * row per habit per day, and the day's 'daily_chest'), so unticking and
+   * ticking again, or a past day, earns nothing. MIRRORED in
+   * game_battle_rules (`tickets`): the server counts them and spends one in
+   * game_attack_start.
+   */
+  tickets: { base: 2, perHabit: 1, allHabits: 2, maxPerDay: 10 },
 
   /**
    * Each card drops `count` troops. Stats are level 1; +10% health and damage a level.
@@ -828,7 +840,7 @@ export function serverRules(b = BALANCE) {
     margin: b.battle.margin,
     no_drop: b.battle.noDrop,
     star_percent: b.battle.starPercent,
-    attacks_per_day: b.loot.attacksPerDay,
+    tickets: { base: b.tickets.base, per_habit: b.tickets.perHabit, all_habits: b.tickets.allHabits, max_per_day: b.tickets.maxPerDay },
     attack_minutes: b.loot.attackMinutes,
     vault_loot_percent: b.loot.vaultPercent,
     mine_loot_percent: b.loot.minePercent,
