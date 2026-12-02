@@ -14,9 +14,9 @@
  * palette, shared.
  */
 
-import { HIDDEN_FROM_SCOUTS, levelNow, isBuilding, buildProgress } from './keep-data.js?v=81';
-import { rangeOf } from './keep-ranges.js?v=81';
-import { instanced } from './keep-world3d.js?v=81';
+import { HIDDEN_FROM_SCOUTS, levelNow, isBuilding, buildProgress } from './keep-data.js?v=82';
+import { rangeOf } from './keep-ranges.js?v=82';
+import { instanced } from './keep-world3d.js?v=82';
 
 const rgb = (THREE, c) => new THREE.Color().setRGB(c[0] / 255, c[1] / 255, c[2] / 255, THREE.SRGBColorSpace);
 
@@ -846,10 +846,52 @@ export function createBuildings(THREE, kit, root, valley, P) {
     s.holes.push(hole);
     return new THREE.ShapeGeometry(s, 4).rotateX(-Math.PI / 2);
   })();
-  const pads = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshLambertMaterial({ color: rgb(THREE, P.dirt), transparent: true, opacity: 0.55, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }), 300);
-  pads.receiveShadow = true;
-  pads.count = 0;
-  group.add(pads);
+  // The ground under a building: no square pad, but a patch shaped to its
+  // footprint (rounded, its edge fading into the grass) of packed earth, or
+  // of stone under the town hall, the defences and the grand buildings; and
+  // a soft dark contact shadow round its foot, so it sits in the ground
+  // instead of floating on it. Two small masks, painted once; instanced.
+  const mask = (inner, soft, dark) => {
+    const S = 64;
+    const cv = document.createElement('canvas');
+    cv.width = S; cv.height = S;
+    const c = cv.getContext('2d');
+    const img = c.createImageData(S, S);
+    for (let y = 0; y < S; y += 1) {
+      for (let x = 0; x < S; x += 1) {
+        // distance outside a rounded square of half-size `inner` (0-0.5 of the tile)
+        const u = Math.abs((x + 0.5) / S - 0.5); const v = Math.abs((y + 0.5) / S - 0.5);
+        const r = 0.12;
+        const dx = Math.max(0, u - (inner - r)); const dy = Math.max(0, v - (inner - r));
+        const out = Math.hypot(dx, dy) - r;
+        let a = 1 - Math.min(1, Math.max(0, out / soft + 0.5));
+        a = a * a * (3 - 2 * a);
+        // a little noise in the edge, so the earth isn't a perfect shape
+        const n = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453;
+        a *= 0.9 + (n - Math.floor(n)) * 0.1;
+        const i = (y * S + x) * 4;
+        img.data[i] = img.data[i + 1] = img.data[i + 2] = dark ? 0 : 255;
+        img.data[i + 3] = Math.round(a * 255);
+      }
+    }
+    c.putImageData(img, 0, 0);
+    const tex = new THREE.CanvasTexture(cv);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  };
+  const patchTex = mask(0.4, 0.14, false);
+  const aoTex = mask(0.3, 0.32, true);
+  const flat = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+  const groundMat = (color, opacity, map, offset) => new THREE.MeshLambertMaterial({ color, map, transparent: true, opacity, depthWrite: false, polygonOffset: true, polygonOffsetFactor: offset, polygonOffsetUnits: offset });
+  const patches = {
+    earth: new THREE.InstancedMesh(flat, groundMat(rgb(THREE, P.dirtLight), 0.75, patchTex, -1), 300),
+    stone: new THREE.InstancedMesh(flat, groundMat(rgb(THREE, P.stone), 0.7, patchTex, -1), 300),
+    ao: new THREE.InstancedMesh(flat, groundMat(0x000000, 0.32, aoTex, -2), 300),
+  };
+  for (const m of Object.values(patches)) { m.receiveShadow = true; m.count = 0; m.renderOrder = 1; group.add(m); }
+  // what stands on what (anything not listed and not flat stands on earth)
+  const STONE_GROUND = new Set(['townhall', 'archer', 'crossbow', 'magetower', 'cannon', 'vault', 'library', 'mosque', 'herohall', 'fountain']);
+  const NO_GROUND = new Set(['tree', 'banner', 'lantern', 'flowerbed', 'bench', 'trap', 'bombtrap', 'tarpit', 'farm']);
 
   const marksPool = [];
   function mark(geo, material, x, z, sx, sz, y = 0.04) {
@@ -942,6 +984,8 @@ export function createBuildings(THREE, kit, root, valley, P) {
     const walls = [];
     const paths = [];
     let padN = 0;
+    let earthN = 0;
+    let stoneN = 0;
     for (const b of data.buildings) {
       const d = def(f, b.type);
       if (!d || !f.visible(b)) continue;
@@ -973,15 +1017,23 @@ export function createBuildings(THREE, kit, root, valley, P) {
       e.z = b.y + d.height / 2;
       e.level = level;
       animateLive(e, t, dt);
-      // the ground it stands on
-      if (padN < pads.instanceMatrix.count && !['tree', 'banner', 'lantern', 'flowerbed', 'trap', 'bombtrap', 'tarpit', 'farm'].includes(b.type)) {
-        m4.makeScale(d.width + 0.3, 1, d.height + 0.3);
-        m4.setPosition(b.x + d.width / 2, 0.012, b.y + d.height / 2);
-        pads.setMatrixAt(padN, m4);
+      // the ground it stands on, and its contact shadow
+      if (!NO_GROUND.has(b.type) && padN < 300) {
+        const set = STONE_GROUND.has(b.type) && level >= 1 ? patches.stone : patches.earth;
+        const k = b.type === 'townhall' ? 1.12 : 1.02;
+        m4.makeScale(d.width * k + 0.2, 1, d.height * k + 0.2);
+        m4.setPosition(e.x, 0.012, e.z);
+        set.setMatrixAt(set === patches.stone ? stoneN : earthN, m4);
+        if (set === patches.stone) stoneN += 1; else earthN += 1;
+        m4.makeScale(d.width * 1.3 + 0.3, 1, d.height * 1.3 + 0.3);
+        m4.setPosition(e.x, 0.016, e.z);
+        patches.ao.setMatrixAt(padN, m4);
         padN += 1;
       }
     }
-    pads.count = padN;
+    patches.ao.count = padN;
+    patches.earth.count = earthN;
+    patches.stone.count = stoneN;
     // chimney smoke
     puffN = 0;
     for (let k = 0; k < 3; k += 1) { const ph = ((t * 0.35) + k / 3) % 1; smokeMats[k].opacity = 0.45 * Math.sin(ph * Math.PI); }
@@ -1009,7 +1061,7 @@ export function createBuildings(THREE, kit, root, valley, P) {
       }
     }
     for (let i = gi; i < glows.length; i += 1) glows[i].visible = false;
-    pads.instanceMatrix.needsUpdate = true;
+    for (const m of Object.values(patches)) { m.instanceMatrix.needsUpdate = true; m.computeBoundingSphere(); }
     for (const [id, e] of objects) if (!seen.has(id)) { group.remove(e.obj); objects.delete(id); }
     ctx.lampMat.emissiveIntensity = 0.2 + f.night * 2.2;
 
