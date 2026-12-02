@@ -23,8 +23,8 @@
  * geometry, material, texture and the GL context when the page goes.
  */
 
-import { TILE, TILT } from './keep-art.js?v=85';
-import { BALANCE } from './keep-balance.js?v=85';
+import { TILE, TILT } from './keep-art.js?v=86';
+import { BALANCE } from './keep-balance.js?v=86';
 
 export const THREE_VERSION = '0.170.0';
 const CDN = `https://cdn.jsdelivr.net/npm/three@${THREE_VERSION}`;

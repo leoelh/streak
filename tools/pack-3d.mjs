@@ -34,7 +34,8 @@ const ANIM = path.join(PACKS, 'KayKit_Character_Animations_1.1', 'Animations', '
 
 /** key -> file under the hexagon pack's gltf folder */
 const KIT = {};
-const add = (dir, names) => { for (const n of names) KIT[n.replace(/_blue$/, '')] = `${dir}/${n}.gltf`; };
+// buildings drop their '_blue' (the blue one is the plain key; VARIANTS are the other colours); props keep their names (flag_blue)
+const add = (dir, names) => { for (const n of names) KIT[dir.startsWith('buildings/') ? n.replace(/_blue$/, '') : n] = `${dir}/${n}.gltf`; };
 add('buildings/blue', ['building_castle_blue', 'building_tower_A_blue', 'building_tower_B_blue', 'building_tower_base_blue',
   'building_archeryrange_blue', 'building_barracks_blue', 'building_blacksmith_blue', 'building_home_A_blue', 'building_home_B_blue', 'building_lumbermill_blue', 'building_market_blue',
   'building_mine_blue', 'building_tavern_blue', 'building_well_blue', 'building_windmill_blue']);

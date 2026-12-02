@@ -14,9 +14,9 @@
  * palette, shared.
  */
 
-import { HIDDEN_FROM_SCOUTS, levelNow, isBuilding, buildProgress } from './keep-data.js?v=85';
-import { rangeOf } from './keep-ranges.js?v=85';
-import { instanced } from './keep-world3d.js?v=85';
+import { HIDDEN_FROM_SCOUTS, levelNow, isBuilding, buildProgress } from './keep-data.js?v=86';
+import { rangeOf } from './keep-ranges.js?v=86';
+import { instanced } from './keep-world3d.js?v=86';
 
 const rgb = (THREE, c) => new THREE.Color().setRGB(c[0] / 255, c[1] / 255, c[2] / 255, THREE.SRGBColorSpace);
 
@@ -34,6 +34,8 @@ export function stageOf(level, max = 5) {
  *   or a function (THREE, ctx) returning an Object3D (built by hand).
  */
 const FIT = 'fit';
+let flatShared = null;
+const flatGeo = () => flatShared;   // set in createBuildings (needs THREE)
 const ROOF = /_top_/;   // a kit tower's roof: its own node
 const STAGES = {
   // The town hall: the biggest thing in the keep, and one look per level (not
@@ -68,7 +70,7 @@ const STAGES = {
   guardpost: [
     [['tent', -0.35, -0.2, 1.2], ['weaponrack', 0.6, 0.55, 0.7]],
     [['tent', -0.4, -0.25, 1.2], ['tent', 0.6, -0.4, 0.9, 1], ['weaponrack', 0.55, 0.6, 0.7]],
-    [['tent', -0.45, -0.3, 1.25], ['tent', 0.6, -0.45, 1, 1], ['weaponrack', 0.6, 0.6, 0.75], ['flag_blue', -0.8, 0.7, 0.4, 0, 2]],
+    [['tent', -0.45, -0.3, 1.25], ['tent', 0.6, -0.45, 1, 1], ['weaponrack', 0.6, 0.6, 0.75], banner(-0.8, 0.7, 'btnBlue', null, 0.85)],
   ],
   // The defences are the only towers. Their roofs are left off (`hide`), so
   // whoever defends stands on top in plain view: `perch` marks the part they
@@ -76,18 +78,18 @@ const STAGES = {
   archer: [
     [{ key: 'building_tower_A', size: FIT, tall: 0.78, hide: ROOF, perch: true }],
     [{ key: 'building_tower_A', size: FIT, tall: 0.9, hide: ROOF, perch: true }, ['bucket_arrows', 0.72, 0.72, 0.32]],
-    [{ key: 'building_tower_A', size: FIT, tall: 1, hide: ROOF, perch: true }, ['bucket_arrows', 0.72, 0.72, 0.32], ['flag_blue', -0.78, 0.72, 0.4, 0, 2.4]],
+    [{ key: 'building_tower_A', size: FIT, tall: 1, hide: ROOF, perch: true }, ['bucket_arrows', 0.72, 0.72, 0.32], banner(-0.78, 0.72, 'btnBlue', null, 0.85)],
   ],
   crossbow: [
     [{ key: 'building_tower_B_red', size: FIT, tall: 0.66, hide: ROOF, perch: true }, ['crate_long_A', 0.75, 0.75, 0.45, 1]],
-    [{ key: 'building_tower_B_red', size: FIT, tall: 0.74, hide: ROOF, perch: true }, ['crate_long_A', 0.75, 0.75, 0.45, 1], ['flag_red', -0.78, 0.72, 0.4, 0, 2.2]],
-    [{ key: 'building_tower_B_red', size: FIT, tall: 0.82, hide: ROOF, perch: true }, ['crate_long_A', 0.75, 0.75, 0.45, 1], ['flag_red', -0.78, 0.72, 0.4, 0, 2.2], ['flag_red', 0.78, -0.72, 0.4, 0, 2.2]],
+    [{ key: 'building_tower_B_red', size: FIT, tall: 0.74, hide: ROOF, perch: true }, ['crate_long_A', 0.75, 0.75, 0.45, 1], banner(-0.78, 0.72, 'btnRed', null, 0.85)],
+    [{ key: 'building_tower_B_red', size: FIT, tall: 0.82, hide: ROOF, perch: true }, ['crate_long_A', 0.75, 0.75, 0.45, 1], banner(-0.78, 0.72, 'btnRed', null, 0.85), banner(0.78, -0.72, 'btnRed', null, 0.85)],
   ],
   watchtower: [[lookout], [lookout], [lookout]],
   magetower: [
     [{ key: 'building_tower_B_green', size: FIT, tall: 0.85, hide: ROOF, perch: true }, orb],
     [{ key: 'building_tower_B_green', size: FIT, tall: 0.95, hide: ROOF, perch: true }, orb],
-    [{ key: 'building_tower_B_green', size: FIT, tall: 1.05, hide: ROOF, perch: true }, orb, ['flag_green', -0.78, 0.72, 0.4, 0, 2.4]],
+    [{ key: 'building_tower_B_green', size: FIT, tall: 1.05, hide: ROOF, perch: true }, orb, banner(-0.78, 0.72, 'btnGreen', null, 0.85)],
   ],
   cannon: [[cannon], [cannon], [cannon, ['resource_stone', 0.8, 0.8, 0.45]]],
   // cottages in four colours, picked per house ({c}: the building's own colour)
@@ -115,7 +117,7 @@ const STAGES = {
   market: [
     [['building_market', 0, 0, FIT]],
     [['building_market', 0, 0, FIT], ['crate_A_big', 0.85, 0.8, 0.35]],
-    [['building_market', 0, 0, FIT], ['crate_A_big', 0.85, 0.8, 0.35], ['barrel', -0.85, 0.8, 0.3], ['flag_yellow', 0.85, -0.8, 0.4, 0, 2]],
+    [['building_market', 0, 0, FIT], ['crate_A_big', 0.85, 0.8, 0.35], ['barrel', -0.85, 0.8, 0.3], banner(0.85, -0.8, 'btnGold', null, 0.85)],
   ],
   tavern: [
     [['building_tavern_green', 0, -0.1, FIT]],
@@ -124,12 +126,12 @@ const STAGES = {
   ],
   herohall: [
     [['building_barracks_red', 0, 0, FIT]],
-    [['building_barracks_red', 0, 0, FIT], ['flag_red', 1.2, 1.2, 0.45, 0, 2.2]],
-    [['building_barracks_red', 0, 0, FIT], ['flag_red', 1.2, 1.2, 0.45, 0, 2.2], ['flag_red', -1.2, 1.2, 0.45, 0, 2.2]],
+    [['building_barracks_red', 0, 0, FIT], banner(1.2, 1.2, 'btnRed', null, 0.85)],
+    [['building_barracks_red', 0, 0, FIT], banner(1.2, 1.2, 'btnRed', null, 0.85), banner(-1.2, 1.2, 'btnRed', null, 0.85)],
   ],
   barracks: [[['building_barracks_red', 0, 0, FIT]]],
   tree: [[['tree_single_A', 0, 0, 1.4]]],
-  banner: [[['flag_blue', 0, 0, 0.45, 0, 2.4]]],
+  banner: [[banner(-0.15, 0, 'btnBlue', null, 1.3)]],
   trap: [[['crate_long_empty', 0, 0, 0.75]]],
   bombtrap: [[['barrel', 0, 0, 0.55]]],
   library: [[library]],
@@ -591,6 +593,34 @@ function banner(x, z, colour, on = null, k = 1) {
   };
 }
 
+/**
+ * What's drawn when a model is missing (a key the kit doesn't have, or a
+ * type with no look yet): a plain little stone house with a red roof sized
+ * to the footprint, so it's never a blank square. A warning names what's
+ * missing (once per key).
+ */
+function standIn(THREE, ctx) {
+  const g = new THREE.Group();
+  const W = Math.min(ctx.w, ctx.h);
+  const box = ctx.geo('box', () => new THREE.BoxGeometry(1, 1, 1));
+  const body = solid(THREE, box, mat(THREE, ctx, ctx.P.stone), 0, 0.4, 0);
+  body.scale.set(W * 0.62, 0.8, W * 0.62);
+  g.add(body);
+  const roof = solid(THREE, roofGeo(THREE, ctx), mat(THREE, ctx, ctx.P.roof, { flatShading: true }), 0, 1.05, 0);
+  roof.scale.set(W * 0.74, 0.5, W * 0.74);
+  g.add(roof);
+  const door = solid(THREE, box, mat(THREE, ctx, ctx.P.woodDark), 0, 0.22, W * 0.31 + 0.01);
+  door.scale.set(0.22, 0.44, 0.03);
+  g.add(door);
+  return g;
+}
+const warned = new Set();
+function warnMissing(what) {
+  if (warned.has(what)) return;
+  warned.add(what);
+  console.warn(`Kindlekeep 3D: ${what}; drawing a stand-in instead`);
+}
+
 function orb(THREE, ctx) {
   // a glowing orb floating over the mage's head, with a ring of light round it
   const g = new THREE.Group();
@@ -610,12 +640,21 @@ export function createBuildings(THREE, kit, root, valley, P) {
   const group = new THREE.Group();
   group.name = 'buildings';
   root.add(group);
+  flatShared = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
   const geos = new Map();
   const fireMat = new THREE.MeshBasicMaterial({ color: 0xffa040, side: THREE.DoubleSide });
   const ctx = { P, kit, fireMat, geo: (key, make) => { if (!geos.has(key)) geos.set(key, make()); return geos.get(key); }, mats: new Map(), lampMat: new THREE.MeshStandardMaterial({ color: 0xffd28a, emissive: 0xffa040, emissiveIntensity: 0.2 }) };
   const boxes = new Map();
   const size = (key) => { if (!boxes.has(key)) { const b = kit.box(key); boxes.set(key, { x: b.max.x - b.min.x, y: b.max.y - b.min.y, z: b.max.z - b.min.z, cx: (b.max.x + b.min.x) / 2, cz: (b.max.z + b.min.z) / 2 }); } return boxes.get(key); };
   const objects = new Map();   // id -> { sig, obj, spin: [], orb }
+  for (const [type, looks] of Object.entries(STAGES)) {
+    for (const parts of looks) {
+      for (const part of parts) {
+        const key = typeof part === 'function' ? null : (Array.isArray(part) ? part[0] : part.key).replace('{c}', '');
+        if (key && !kit.has(key)) warnMissing(`no model "${key}" (for ${type})`);
+      }
+    }
+  }
 
   /** A building's look as an object sitting on its footprint's middle. */
   // each house wears its own colour, picked from its id
@@ -635,7 +674,8 @@ export function createBuildings(THREE, kit, root, valley, P) {
       obj.add(m);
       return { obj, spin };
     }
-    const looks = STAGES[type] ?? [[['building_home_A', 0, 0, FIT]]];
+    if (!STAGES[type]) warnMissing(`no 3D look for the building type "${type}"`);
+    const looks = STAGES[type] ?? [[standIn]];
     const stage = stageOf(level, max);
     const parts = looks.length >= max && max > 3 ? looks[Math.max(1, Math.min(looks.length, level)) - 1] : looks[Math.min(looks.length, stage) - 1];
     let top = 1;
@@ -655,6 +695,12 @@ export function createBuildings(THREE, kit, root, valley, P) {
       const spec = Array.isArray(part) ? { key: part[0], x: part[1], z: part[2], size: part[3], turn: part[4], tall: part[5] } : part;
       const { x: px = 0, z: pz = 0, size: want, turn = 0, tall = 1, hide = null } = spec;
       const key = spec.key.replace('{c}', kit.has(spec.key.replace('{c}', colour)) ? colour : '');
+      if (!kit.has(key)) {
+        warnMissing(`no model "${key}" (for ${type})`);
+        // a missing main part stands in as a whole building; a missing prop is just left out
+        if (want === FIT || spec.main || spec.perch) obj.add(standIn(THREE, { ...ctx, w, h }));
+        continue;
+      }
       const s = size(key);
       let k;
       let sx = 1;
@@ -741,11 +787,18 @@ export function createBuildings(THREE, kit, root, valley, P) {
   beams.receiveShadow = true;
   beams.count = 0;
   group.add(beams);
-  const pathMat = new THREE.MeshStandardMaterial({ color: rgb(THREE, P.stoneLight), roughness: 0.95 });
-  const pathMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.92, 0.05, 0.92), pathMat, 800);
+  // stone paths: four flagstones a tile, each a little different in size,
+  // turn and shade, with earth showing between them (the ground patch below)
+  const pathMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, flatShading: true });
+  const pathMesh = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.5, 0.52, 1, 6), pathMat, 3200);
   pathMesh.receiveShadow = true;
   pathMesh.count = 0;
   group.add(pathMesh);
+  const pathBed = new THREE.InstancedMesh(flatGeo(), new THREE.MeshLambertMaterial({ color: rgb(THREE, P.dirt), transparent: true, opacity: 0.8, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }), 800);
+  pathBed.count = 0;
+  pathBed.receiveShadow = true;
+  group.add(pathBed);
+  const stoneTones = [P.stone, P.stoneDark, P.stone.map((v, i) => Math.round((v + P.stoneLight[i]) / 2))].map((c) => rgb(THREE, c));
   let wallSig = '';
   const stone = size('wall_straight');
   const turretBox = size('building_tower_base');
@@ -819,10 +872,28 @@ export function createBuildings(THREE, kit, root, valley, P) {
     beams.count = beamN;
     beams.instanceMatrix.needsUpdate = true;
     beams.computeBoundingSphere();
-    paths.forEach((p, i) => { m4.makeTranslation(p.x + 0.5, 0.025, p.y + 0.5); pathMesh.setMatrixAt(i, m4); });
-    pathMesh.count = paths.length;
+    let slabN = 0;
+    const tmpC = new THREE.Color();
+    paths.forEach((p, i) => {
+      if (i < pathBed.instanceMatrix.count) { m4.makeScale(1, 1, 1); m4.setPosition(p.x + 0.5, 0.01, p.y + 0.5); pathBed.setMatrixAt(i, m4); }
+      for (let q = 0; q < 4 && slabN < pathMesh.instanceMatrix.count; q += 1) {
+        const r = (k) => { const v = Math.sin((p.x * 7 + p.y * 13 + q * 3 + k) * 12.9898) * 43758.5453; return v - Math.floor(v); };
+        const qx = (q % 2) - 0.5; const qz = Math.floor(q / 2) - 0.5;
+        m4.makeRotationY(r(1) * Math.PI);
+        m4.scale(new THREE.Vector3(0.42 + r(2) * 0.08, 0.06, 0.4 + r(3) * 0.08));
+        m4.setPosition(p.x + 0.5 + qx * 0.48 + (r(4) - 0.5) * 0.05, 0.03, p.y + 0.5 + qz * 0.48 + (r(5) - 0.5) * 0.05);
+        pathMesh.setMatrixAt(slabN, m4);
+        pathMesh.setColorAt(slabN, tmpC.copy(stoneTones[Math.floor(r(6) * 3)]));
+        slabN += 1;
+      }
+    });
+    pathMesh.count = slabN;
     pathMesh.instanceMatrix.needsUpdate = true;
+    if (pathMesh.instanceColor) pathMesh.instanceColor.needsUpdate = true;
     pathMesh.computeBoundingSphere();
+    pathBed.count = Math.min(paths.length, pathBed.instanceMatrix.count);
+    pathBed.instanceMatrix.needsUpdate = true;
+    pathBed.computeBoundingSphere();
   }
 
   /* --- ghosts --- */

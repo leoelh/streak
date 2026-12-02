@@ -10,15 +10,15 @@
  *    at least one habit was done. Requiring all of them punishes adding a habit.
  */
 
-import { supabase, describeError } from './supabase.js?v=85';
-import { requireSession, signOut, goTo, PICKER_PAGE } from './auth.js?v=85';
-import { listProfiles, requireActiveProfile } from './profiles.js?v=85';
+import { supabase, describeError } from './supabase.js?v=86';
+import { requireSession, signOut, goTo, PICKER_PAGE } from './auth.js?v=86';
+import { listProfiles, requireActiveProfile } from './profiles.js?v=86';
 import {
   el, clear, toast, topbar, emptyState, skeletonList, setBusy, showBanner,
   todayISO, formatDate, initials, beat,
   prefersReducedMotion, applyProfileTheme, fireConfetti,
-} from './ui.js?v=85';
-import { completionChart } from './charts.js?v=85';
+} from './ui.js?v=86';
+import { completionChart } from './charts.js?v=86';
 
 const DAY = 86400000;
 /** Streaks can run long; a year of history is plenty to walk back through. */
@@ -53,8 +53,8 @@ function todaySubtitle(done, total) {
   return HERO_LINES.left(remaining);
 }
 
-import { mountGreeting } from './greetings.js?v=85';
-import { claimHabitReward } from './rewards.js?v=85';
+import { mountGreeting } from './greetings.js?v=86';
+import { claimHabitReward } from './rewards.js?v=86';
 
 const state = {
   profile: null,
