@@ -363,7 +363,7 @@ function replayTest() {
   for (const seed of [5, 41]) {
     const row = balanceLib.ROWS[1];
     const { layout, defenders, th } = row.keep();
-    const deck = deckOf(['paladin', 'captain', 'berserker', 'necromancer', 'shadow', 'sniper', 'wallbreaker', 'knight'], 3);
+    const deck = deckOf(['captain', 'knight', 'paladin', 'berserker', 'necromancer', 'shadow', 'sniper', 'wallbreaker'], 3);
     const live = createBattle({ layout, seed, deck, defenders, tools: { th } });
     const seen = { hidden: 0, boosted: 0, raised: 0, berserk: 0, healed: 0, specials: 0 };
     const spot = [];
@@ -371,7 +371,8 @@ function replayTest() {
     let next = 0;
     while (!live.state.over) {
       const S = live.state;
-      if (S.tick >= next) {
+      // the captain lands with a knight beside him (the first wave waits for both), so his aura has someone to lift
+      if (S.tick >= next && (S.deploys.length || S.energy >= live.rules.energy.captain + live.rules.energy.knight)) {
         for (const key of live.hand()) if (S.energy >= (live.rules.energy[key] ?? 1e9)) { if (!live.deploy(key, spot[0], spot[1])) { next = S.tick + 40; break; } }
         for (const { key } of deck) { const st = live.abilityState(key); if (st?.ready) live.useAbility(key); }
       }

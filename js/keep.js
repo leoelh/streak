@@ -25,39 +25,40 @@
  * hero's raid special, and a tip in the defence log on where raids came from.
  */
 
-import './keep-debug.js?v=105';   // ?debug=1 only: the memory overlay; first, to see every canvas
-import { supabase, describeError } from './supabase.js?v=105';
-import { requireSession } from './auth.js?v=105';
-import { requireActiveProfile, listProfiles } from './profiles.js?v=105';
-import { el, clear, toast, setBusy, applyProfileTheme, emptyState, initials, skeletonList, fireConfetti } from './ui.js?v=105';
-import { announceWallet, COIN_SVG } from './gold.js?v=105';
-import { deviceTimezone, openChest } from './rewards.js?v=105';
-import { initNotifications, refreshNotifications, notify } from './notifications.js?v=105';
-import { createVillage } from './keep-life.js?v=105';
-import { enablePortraits, warmPortraits, heroViewer } from './keep-portraits.js?v=105';
-import { leagueBadge, leagueOf, nextLeague, spanText, shieldLeft, seasonName, LEAGUES } from './keep-league.js?v=105';
-import { drawShieldDome } from './keep-world.js?v=105';
+import './keep-debug.js?v=106';   // ?debug=1 only: the memory overlay; first, to see every canvas
+import { supabase, describeError } from './supabase.js?v=106';
+import { requireSession } from './auth.js?v=106';
+import { requireActiveProfile, listProfiles } from './profiles.js?v=106';
+import { el, clear, toast, setBusy, applyProfileTheme, emptyState, initials, skeletonList, fireConfetti } from './ui.js?v=106';
+import { announceWallet, COIN_SVG } from './gold.js?v=106';
+import { deviceTimezone, openChest } from './rewards.js?v=106';
+import { initNotifications, refreshNotifications, notify } from './notifications.js?v=106';
+import { createVillage } from './keep-life.js?v=106';
+import { enablePortraits, warmPortraits, heroViewer } from './keep-portraits.js?v=106';
+import { leagueBadge, leagueOf, nextLeague, spanText, shieldLeft, seasonName, LEAGUES } from './keep-league.js?v=106';
+import { drawShieldDome } from './keep-world.js?v=106';
 import {
   GAME_NAME, CHARACTERS, RARITIES, BUILDING_INFO, BUILDERS, MAX_CHARACTER_LEVEL, GRID, GUARDS, BUILD_CATEGORIES, categoryOf, PAINTABLE,
   characterInfo, statsAt, levelNow, isBuilding, secondsLeft, formatDuration, gemsToFinish,
   mineStock, formatNumber, unlockText, unlockShort,
-} from './keep-data.js?v=105';
-import { readKeepPalette, characterCanvas, paintPortrait, TILE, TILT } from './keep-art.js?v=105';
-import { buildingIcon } from './keep-art-buildings.js?v=105';
-import { createBaseScene } from './keep-scene.js?v=105';
+} from './keep-data.js?v=106';
+import { readKeepPalette, characterCanvas, paintPortrait, TILE, TILT } from './keep-art.js?v=106';
+import { buildingIcon } from './keep-art-buildings.js?v=106';
+import { createBaseScene } from './keep-scene.js?v=106';
 import {
   BALANCE, buildingAt, troopAt, rulesMatch, rulesBehind, DEFENSES, TRAPS, wallMaterial, clearCost, landRulesMatch,
   upgradeCost, smithDiscount,
   campaignRulesMatch, rivalryRulesMatch, trophyPreview, achievementInfo, abilityCooldown, toolsFor,
-} from './keep-balance.js?v=105';
-import { openRaid, shortName } from './keep-battle.js?v=105';
-import { openCampaign, mapThumbnail } from './keep-campaign.js?v=105';
-import { openWorldMap } from './keep-worldmap.js?v=105';
-import { WORLDS, levelSpec, dailySpec, endlessSpec, weeklySpec, fromIndex, indexOf } from './keep-levels.js?v=105';
-import { heroStats, heroLevelFor } from './keep-td.js?v=105';
-import { keepSound } from './keep-sound.js?v=105';
-import { releaseCanvases, graphics, setGraphics } from './keep-paint.js?v=105';
-import { rangeOf, heroReach } from './keep-ranges.js?v=105';
+  raidSeconds, clockText,
+} from './keep-balance.js?v=106';
+import { openRaid, shortName } from './keep-battle.js?v=106';
+import { openCampaign, mapThumbnail } from './keep-campaign.js?v=106';
+import { openWorldMap } from './keep-worldmap.js?v=106';
+import { WORLDS, levelSpec, dailySpec, endlessSpec, weeklySpec, fromIndex, indexOf } from './keep-levels.js?v=106';
+import { heroStats, heroLevelFor } from './keep-td.js?v=106';
+import { keepSound } from './keep-sound.js?v=106';
+import { releaseCanvases, graphics, setGraphics } from './keep-paint.js?v=106';
+import { rangeOf, heroReach } from './keep-ranges.js?v=106';
 
 const NOT_SET_UP = new Set(['PGRST202', '42883', '42P01', 'PGRST205']);
 
@@ -1094,11 +1095,30 @@ function renderRaidBar() {
     el('div', { class: 'keep-place__text' }, [
       el('span', { class: 'keep-place__cost' }, [
         coinIcon(), el('span', { text: '\u00a0Up to\u00a0' }), el('b', { class: 'num', text: formatNumber(s.loot.total) }), el('span', { text: '\u00a0to take' }),
+        raidTimeChip(raidTimeOf(s.buildings)),
       ]),
       el('span', { class: `keep-place__hint${can ? '' : ' is-bad'}`, 'data-shield-hint': shielded ? 'true' : null, text: hint }),
     ]),
     el('button', { class: 'btn btn--primary', type: 'button', disabled: !can, onclick: () => { openSheet('deck'); renderTabs(); } }, [shielded ? 'Shielded' : s.revenge ? 'Pick troops' : 'Pick troops']),
   );
+}
+
+/**
+ * How long a raid on these buildings will last (raidSeconds), from what the
+ * server will snapshot: finished buildings that take part in raids (paths,
+ * decorations and habit buildings don't).
+ */
+function raidTimeOf(buildings) {
+  return raidSeconds(buildings
+    .filter((b) => levelNow(b) >= 1 && state.types.get(b.type)?.in_raids !== false)
+    .map((b) => ({ type: b.type, level: levelNow(b) })));
+}
+
+/** "⏱ Raid time: 4:00", on the scout bar and the troop picker. */
+function raidTimeChip(seconds) {
+  return el('span', { class: 'raid-time-chip', title: 'How long the raid lasts: a bigger keep gives you longer.' }, [
+    el('span', { 'aria-hidden': 'true', text: '⏱ ' }), 'Raid time: ', el('b', { class: 'num', text: clockText(seconds) }),
+  ]);
 }
 
 function stopScouting() {
@@ -1176,6 +1196,7 @@ function renderDeckSheet() {
     : '–';
   const left = state.scouting?.revenge ? 1 : raidsLeft();
   const body = el('div', { class: 'keep-sheet__body' }, [
+    el('p', { class: 'deck-time' }, [raidTimeChip(state.scouting.time ?? raidTimeOf(state.scouting.buildings))]),
     bringLine(),
     grid,
     el('p', { class: 'faint keep-hint', text: `Cards come round in the order you pick them; the first four start in your hand. Energy starts at ${BALANCE.battle.energyStart} and refills a point every ${(1 / BALANCE.battle.energyPerSecond).toFixed(1).replace('.0', '')} seconds (faster in the last minute), so send them in waves: a tank first. Specials charge once a hero lands and recharge after each use. Your town hall brings spells and siege.` }),
@@ -2227,7 +2248,7 @@ function renderHelpSheet() {
     section('⚔️', 'Raids',
       `A raid costs a raid ticket. Every day starts with ${TICKETS.base}; each habit you do that day adds ${TICKETS.perHabit}, and finishing all of them adds ${TICKETS.allHabits} more (at most ${TICKETS.maxPerDay} a day; unused tickets don’t carry over). Revenge is free.`,
       `Scout a keep, pick up to ${BALANCE.battle.deckMax} heroes, then drop them on the grass round it, at least ${BALANCE.battle.noDrop} tiles from any building: the red area shows where they can’t land.`,
-      `Energy starts at ${BALANCE.battle.energyStart} of ${BALANCE.battle.energyMax} and refills a point every ${(1 / BALANCE.battle.energyPerSecond).toFixed(1).replace('.0', '')} seconds; in the last ${BALANCE.battle.lastMinute.seconds} seconds it refills ${(BALANCE.battle.lastMinute.energyPerSecond / BALANCE.battle.energyPerSecond).toFixed(1).replace('.0', '')}× as fast, for a final push. A raid lasts ${Math.floor(BALANCE.battle.battleSeconds / 60)}:${String(BALANCE.battle.battleSeconds % 60).padStart(2, '0')}.`,
+      `Energy starts at ${BALANCE.battle.energyStart} of ${BALANCE.battle.energyMax} and refills a point every ${(1 / BALANCE.battle.energyPerSecond).toFixed(1).replace('.0', '')} seconds; in the last ${BALANCE.battle.lastMinute.seconds} seconds it refills ${(BALANCE.battle.lastMinute.energyPerSecond / BALANCE.battle.energyPerSecond).toFixed(1).replace('.0', '')}× as fast, for a final push. A raid lasts ${clockText(BALANCE.battle.duration.min)} on a small keep and longer on a bigger one: ${BALANCE.battle.duration.perTownHall} seconds more a town hall level, and ${BALANCE.battle.duration.perBuilding} a building past the first ${BALANCE.battle.duration.freeBuildings} (walls and traps don't count), up to ${clockText(BALANCE.battle.duration.max)}. The raid time shows before you attack, and the clock turns red for the last 30 seconds.`,
       'Troops fight smart: defences shoot a tank (knight, giant, golems, shield maiden, battering ram) in reach first, ranged troops near a tank stay behind it, and troops at a wall join whoever is already breaking it. Send a tank first, then the rest behind it, from the side the fewest defences reach.',
       'Press and hold a card to see that hero’s reach on the map before you drop it; a dragged card shows it round where it would land. Every hero card says whether it fights close up or from afar, and what it goes for.',
       `One star at ${BALANCE.battle.starPercent}% destroyed, one for the town hall, one at 100%. The town hall shoots back.`,
@@ -3820,7 +3841,7 @@ function renderSetupNeeded(error) {
 export async function initKeepPage() {
   // The 3D keep's files start downloading now, while the session and the keep load
   if (new URLSearchParams(window.location.search).get('2d') !== '1') {
-    import('./keep-3d.js?v=105').then((m) => {
+    import('./keep-3d.js?v=106').then((m) => {
       m.prefetch3d();
       // hero portraits are rendered here in 3D, and saved for every page
       enablePortraits(() => m.loadThree());

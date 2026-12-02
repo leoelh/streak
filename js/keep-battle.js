@@ -15,20 +15,20 @@
  * own randomness is the sim's seeded generator, so a replay is exact.
  */
 
-import { el, clear, prefersReducedMotion, fireConfetti, countUp } from './ui.js?v=105';
-import { COIN_SVG } from './gold.js?v=105';
-import { keepSound, createRaidMusic } from './keep-sound.js?v=105';
-import { holdTips } from './keep-kit.js?v=105';
-import { BALANCE, DEFENSES, TRAPS, buildingAt, abilityCooldown } from './keep-balance.js?v=105';
-import { createBattle, createReplay, roundPos } from './keep-sim.js?v=105';
-import { releaseCanvases, blob, graphics } from './keep-paint.js?v=105';
-import { createBaseScene } from './keep-scene.js?v=105';
-import { TILE, TILT, drawCharacter, characterCanvas, rgba, mix, readKeepPalette } from './keep-art.js?v=105';
-import { HEIGHTS } from './keep-art-buildings.js?v=105';
-import { characterInfo, formatNumber, GUARDS } from './keep-data.js?v=105';
-import { leagueOf, leagueBadge } from './keep-league.js?v=105';
-import { createVillage } from './keep-life.js?v=105';
-import { heroReach, drawRange as drawRangeRing } from './keep-ranges.js?v=105';
+import { el, clear, prefersReducedMotion, fireConfetti, countUp } from './ui.js?v=106';
+import { COIN_SVG } from './gold.js?v=106';
+import { keepSound, createRaidMusic } from './keep-sound.js?v=106';
+import { holdTips } from './keep-kit.js?v=106';
+import { BALANCE, DEFENSES, TRAPS, buildingAt, abilityCooldown } from './keep-balance.js?v=106';
+import { createBattle, createReplay, roundPos } from './keep-sim.js?v=106';
+import { releaseCanvases, blob, graphics } from './keep-paint.js?v=106';
+import { createBaseScene } from './keep-scene.js?v=106';
+import { TILE, TILT, drawCharacter, characterCanvas, rgba, mix, readKeepPalette } from './keep-art.js?v=106';
+import { HEIGHTS } from './keep-art-buildings.js?v=106';
+import { characterInfo, formatNumber, GUARDS } from './keep-data.js?v=106';
+import { leagueOf, leagueBadge } from './keep-league.js?v=106';
+import { createVillage } from './keep-life.js?v=106';
+import { heroReach, drawRange as drawRangeRing } from './keep-ranges.js?v=106';
 
 /** How tall each troop is drawn, in world pixels (a tile is 32 across). */
 // How tall each piece stands on the field. People have adult proportions
@@ -416,7 +416,7 @@ export function openRaid(opts) {
     three: new URLSearchParams(window.location.search).get('2d') !== '1',
     loadingText: live ? 'Marching to their keep…' : 'Setting up the replay…',
     async onThree(three) {
-      const { createRaid3d } = await import('./keep-raid3d.js?v=105');
+      const { createRaid3d } = await import('./keep-raid3d.js?v=106');
       const layer = await createRaid3d(three.stage, { margin: M, P: palette(), field: F, rects: dropRects, noDrop: NO_DROP, keys: [...attack.deck.map((d) => d.key), ...defenders.map((d) => d.hero ?? d.kind)].filter(Boolean) });
       if (closed) { layer.dispose(); return; }
       raid3d = layer;
@@ -1815,7 +1815,8 @@ export function openRaid(opts) {
       shown.tick = S.tick;
       const end = stopAt ?? battle.maxTicks;
       timerEl.textContent = clock2((battle.maxTicks - S.tick) / tps);
-      timerEl.classList.toggle('is-low', battle.maxTicks - S.tick <= 10 * tps && !S.over);
+      // the last 30 seconds: the clock turns red and pulses
+      timerEl.classList.toggle('is-low', battle.maxTicks - S.tick <= 30 * tps && !S.over);
       if (trackFill) trackFill.style.transform = `scaleX(${Math.min(1, S.tick / Math.max(1, end)).toFixed(4)})`;
     }
     if (S.destruction !== shown.pct || S.stars !== shown.stars) {
@@ -1833,10 +1834,10 @@ export function openRaid(opts) {
     }
     // the music: on while the battle runs and the sound is on, faster in the last 30 seconds
     const left = (battle.maxTicks - S.tick) / tps;
+    if (left <= 30 && !hornDone && phase === 'battle' && !S.over && (live || playing)) { hornDone = true; keepSound.play('horn', { gap: 0 }); shout('Last 30 seconds!', 'red'); }
     if (keepSound.on && phase === 'battle' && !paused && (live || playing)) {
       if (!music.playing) music.start();
       music.intense(left <= 30);
-      if (left <= 30 && !hornDone) { hornDone = true; keepSound.play('horn', { gap: 0 }); shout('Last 30 seconds!', 'red'); }
     } else if (music.playing) music.stop();
     const loot = lootNow();
     if (loot !== lootShown) {

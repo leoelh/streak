@@ -25,21 +25,21 @@
  * buildings, and taps add or remove them.
  */
 
-import { TILE, TILT, readKeepPalette } from './keep-art.js?v=105';
+import { TILE, TILT, readKeepPalette } from './keep-art.js?v=106';
 import {
   drawBuilding, drawBuildingOverlay, drawRubble, footprint, heightOf, lightsOf, smokeOf, FLAT,
-} from './keep-art-buildings.js?v=105';
+} from './keep-art-buildings.js?v=106';
 import {
   WORLD_PX, drawGround, drawWater, treesInView, drawTree, villagers, drawCritters, drawSmoke, drawFireflies,
   drawFog, daylight, drawDaylight, drawGlows, drawHaze, obstacleItem, drawLandEdge,
-} from './keep-world.js?v=105';
-import { beginFrame, bucketFor, clearSprites, canvasScale, fitScale, graphics, rgba, rrect } from './keep-paint.js?v=105';
-import { villageClock } from './keep-life.js?v=105';
-import { rangeOf, drawRange } from './keep-ranges.js?v=105';
-import { BALANCE } from './keep-balance.js?v=105';
+} from './keep-world.js?v=106';
+import { beginFrame, bucketFor, clearSprites, canvasScale, fitScale, graphics, rgba, rrect } from './keep-paint.js?v=106';
+import { villageClock } from './keep-life.js?v=106';
+import { rangeOf, drawRange } from './keep-ranges.js?v=106';
+import { BALANCE } from './keep-balance.js?v=106';
 import {
   GRID, HIDDEN_FROM_SCOUTS, levelNow, isBuilding, buildProgress, secondsLeft, formatDuration, mineStock,
-} from './keep-data.js?v=105';
+} from './keep-data.js?v=106';
 
 const PLOT_W = GRID * TILE;
 const PLOT_D = GRID * TILE * TILT;
@@ -133,7 +133,7 @@ export function createBaseScene(canvas, hooks = {}) {
       if (three || !waiting3d) { stopWaiting(); return; }
       if (performance.now() - started > WAIT_3D) { stopWaiting(); return; }
       try {
-        const { loadProgress } = await import('./keep-3d.js?v=105');
+        const { loadProgress } = await import('./keep-3d.js?v=106');
         const p = loadProgress();
         loader.querySelector('span').style.width = `${Math.round(10 + 90 * (p.done / Math.max(1, p.total)))}%`;
       } catch { /* not there yet */ }
@@ -615,8 +615,8 @@ export function createBaseScene(canvas, hooks = {}) {
     // a rebuild (back from a raid, High/Low): a blank moment, never the painted keep
     waiting3d = true;
     threeLoading = (async () => {
-      const { loadThree, createStage } = await import('./keep-3d.js?v=105');
-      const { createKeep3d } = await import('./keep-world3d.js?v=105');
+      const { loadThree, createStage } = await import('./keep-3d.js?v=106');
+      const { createKeep3d } = await import('./keep-world3d.js?v=106');
       const lib = await loadThree();
       if (suspended || destroyed) return;
       const stage = createStage(glCanvas, lib, { quality: graphics() });

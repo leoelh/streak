@@ -30,7 +30,7 @@ const arg = (name, fallback) => { const i = process.argv.indexOf(name); return i
 const DIR = path.resolve(arg('--modules', fileURLToPath(new URL('../js', import.meta.url))));
 const SEEDS = Number(arg('--seeds', 24));
 const AIMS = !process.argv.includes('--no-aims');
-const { BALANCE, serverRules } = await import(pathToFileURL(path.join(DIR, 'keep-balance.js')).href);
+const { BALANCE, serverRules, raidSeconds = () => 180, clockText = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` } = await import(pathToFileURL(path.join(DIR, 'keep-balance.js')).href);
 const { createBattle } = await import(pathToFileURL(path.join(DIR, 'keep-sim.js')).href);
 
 /* ------------------------------------------------------------- the keeps -- */
@@ -273,9 +273,9 @@ function run(row, plan, seed) {
 export { th1, th3, th5, careless, sensible, smart, ROWS };
 if (process.argv.includes('--lib')) { /* imported by raid-sim.mjs */ } else {
 const rules = serverRules();
-console.log(`Kindlekeep raid balance · ${path.relative(process.cwd(), DIR) || DIR} · BALANCE v${BALANCE.version} · energy ${rules.energy_start / 1000} start, max ${rules.energy_max / 1000}, +${(rules.energy_regen_per_tick * rules.ticks_per_second) / 1000}/s${rules.energy_boost_regen_per_tick ? `, +${(rules.energy_boost_regen_per_tick * rules.ticks_per_second) / 1000}/s in the last ${rules.battle_seconds - rules.energy_boost_from / rules.ticks_per_second}s` : ''}`);
+console.log(`Kindlekeep raid balance · ${path.relative(process.cwd(), DIR) || DIR} · BALANCE v${BALANCE.version} · energy ${rules.energy_start / 1000} start, max ${rules.energy_max / 1000}, +${(rules.energy_regen_per_tick * rules.ticks_per_second) / 1000}/s${rules.energy_boost_regen_per_tick ? `, +${(rules.energy_boost_regen_per_tick * rules.ticks_per_second) / 1000}/s in the last ${rules.last_minute}s` : ''} · raids ${rules.duration.min}-${rules.duration.max}s by the village`);
 console.log(`${SEEDS} seeds a row, ${SEEDS * ROWS.length * Object.keys(PLANS).length} raids\n`);
-const head = ['keep', 'attack', 'stars 0/1/2/3', 'avg ★', 'avg %', 'TH down', 'aim', ''];
+const head = ['keep', 'time', 'attack', 'stars 0/1/2/3', 'avg ★', 'avg %', 'TH down', 'aim', ''];
 const out = [];
 let misses = 0;
 const t0 = Date.now();
@@ -290,7 +290,7 @@ for (const row of ROWS) {
     const avg = (stars[1] + 2 * stars[2] + 3 * stars[3]) / SEEDS;
     const ok = avg >= aim[0] - 0.01 && avg <= aim[1] + 0.01;
     if (!ok) misses += 1;
-    out.push([`TH${row.keep().th}`, name, stars.join(' / '), avg.toFixed(2), `${Math.round(pct / SEEDS)}%`, `${th}/${SEEDS}`, `${aim[0]}-${aim[1]}`, ok ? 'ok' : 'off']);
+    out.push([`TH${row.keep().th}`, clockText(raidSeconds(row.keep().layout)), name, stars.join(' / '), avg.toFixed(2), `${Math.round(pct / SEEDS)}%`, `${th}/${SEEDS}`, `${aim[0]}-${aim[1]}`, ok ? 'ok' : 'off']);
   }
 }
 const w = head.map((h, i) => Math.max(h.length, ...out.map((r) => String(r[i]).length)));

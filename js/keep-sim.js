@@ -34,8 +34,8 @@
  */
 
 import {
-  BALANCE, DEFENSES, TRAPS, PASSIVE, countsToward, troopAt, buildingAt, abilityAt, guardAt, serverRules, toolsFor, raidGrowth, levelFactor,
-} from './keep-balance.js?v=105';
+  BALANCE, DEFENSES, TRAPS, PASSIVE, countsToward, troopAt, buildingAt, abilityAt, guardAt, serverRules, toolsFor, raidGrowth, levelFactor, raidSeconds, battleRules,
+} from './keep-balance.js?v=106';
 
 export function mulberry32(seed) {
   let a = seed >>> 0;
@@ -97,7 +97,8 @@ const GUARD_SLOTS = [[-0.6, 1.4], [0.6, 1.4], [0, 1.9], [-1.4, 0.6], [1.4, 0.6],
  *            snapshot): which spells and siege it brings (toolsFor)
  */
 export function createBattle({ layout, seed, deck, defenders = [], balance = BALANCE, tools = null }) {
-  const R = serverRules(balance);
+  // this raid's length comes from the village (the server works it out from the same snapshot)
+  const R = battleRules(serverRules(balance), raidSeconds(layout, balance));
   const B = balance.battle;
   const G = balance.guards;
   const tps = R.ticks_per_second;

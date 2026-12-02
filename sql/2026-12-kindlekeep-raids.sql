@@ -25,6 +25,40 @@
 --      field), siege ('siege:<key>': energy, the allowance, clear of the
 --      keep) and Charge! ('charge': with troops down, once a cooldown).
 --      Loot, the 200 floor, trophies and the shield are as before.
+--   6. A raid's length grows with the village (round 3 of the raids):
+--      game__raid_seconds(layout, rules) from the town hall's level and how
+--      many buildings count toward the % (the rules' `duration`), the same
+--      sum as raidSeconds() in js/keep-balance.js. game_attack_start keeps it
+--      on the raid (game_attacks.seconds); game_attack_finish checks the
+--      record against it, and the last minute's faster energy starts
+--      `last_minute` seconds before that raid's end.
+
+-- --------------------------------------------------------------------
+-- 0. How long a raid lasts: by the village raided
+-- --------------------------------------------------------------------
+-- min + per_town_hall × (town hall - 1) + per_building × (buildings past
+-- free_buildings), rounded down to step, between min and max. Buildings are
+-- the ones that count toward the % (walls, traps and tar pits don't).
+-- Exactly raidSeconds() in js/keep-balance.js.
+create or replace function public.game__raid_seconds(p_layout jsonb, p_rules jsonb)
+returns integer
+language sql immutable set search_path = public, pg_temp
+as $$
+  with d as (select p_rules->'duration' as j),
+  v as (
+    select coalesce(max((e->>'level')::integer) filter (where e->>'type' = 'townhall'), 1) as th,
+           count(*) filter (where e->>'type' not in ('wall', 'trap', 'bombtrap', 'tarpit'))::integer as n
+    from jsonb_array_elements(coalesce(p_layout, '[]'::jsonb)) e
+  )
+  select greatest((j->>'min')::integer, least((j->>'max')::integer,
+           (((j->>'min')::integer + (j->>'per_town_hall')::integer * (greatest(th, 1) - 1)
+             + (j->>'per_building')::integer * greatest(0, n - (j->>'free_buildings')::integer))
+            / (j->>'step')::integer) * (j->>'step')::integer))
+  from d, v;
+$$;
+revoke all on function public.game__raid_seconds(jsonb, jsonb) from public, anon, authenticated;
+
+alter table public.game_attacks add column if not exists seconds integer;
 
 -- --------------------------------------------------------------------
 -- 1. Raid tickets
@@ -75,13 +109,20 @@ $$;
 -- --------------------------------------------------------------------
 -- rules:begin
 insert into public.game_battle_rules (id, rules) values (1, '{
-  "version": 4,
+  "version": 5,
   "ticks_per_second": 20,
-  "battle_seconds": 180,
+  "duration": {
+    "min": 180,
+    "max": 300,
+    "step": 15,
+    "per_town_hall": 15,
+    "per_building": 2,
+    "free_buildings": 12
+  },
   "energy_start": 5000,
   "energy_max": 11000,
-  "energy_regen_per_tick": 11,
-  "energy_boost_from": 2400,
+  "energy_regen_per_tick": 10,
+  "last_minute": 60,
   "energy_boost_regen_per_tick": 20,
   "hand_size": 4,
   "deck_max": 8,
@@ -392,11 +433,12 @@ begin
    where profile_id = p_attacker and shield_until is not null;
 
   insert into public.game_attacks
-    (attacker, defender, seed, sim_version, layout, deck, defenders, defender_gold, loot_available, revenge_of)
+    (attacker, defender, seed, sim_version, layout, deck, defenders, defender_gold, loot_available, revenge_of, seconds)
   values
     (p_attacker, p_defender, floor(random() * 2147483647)::integer, (v_rules->>'version')::integer,
      coalesce(v_layout, '[]'::jsonb), v_deck, v_defenders, v_gold,
-     v_vault + floor(v_mines * (v_rules->>'mine_loot_percent')::numeric / 100)::integer, p_revenge_of)
+     v_vault + floor(v_mines * (v_rules->>'mine_loot_percent')::numeric / 100)::integer, p_revenge_of,
+     public.game__raid_seconds(coalesce(v_layout, '[]'::jsonb), v_rules))
   returning * into v_row;
 
   if p_revenge_of is not null then
@@ -435,8 +477,9 @@ create trigger game_attacks_tools before insert on public.game_attacks
 -- --------------------------------------------------------------------
 -- 5. Finishing a raid: the record now has spells, siege and Charge!
 -- --------------------------------------------------------------------
--- As in 2026-12-kindlekeep-defenders.sql, plus: energy refills faster from
--- energy_boost_from; specials recharge (a cooldown after each use);
+-- As in 2026-12-kindlekeep-defenders.sql, plus: the raid lasts its own
+-- length (game_attacks.seconds) and energy refills faster in its last
+-- `last_minute` seconds; specials recharge (a cooldown after each use);
 -- 'spell:<key>' entries (no energy, at most the town hall's per_raid, on the
 -- field), 'siege:<key>' entries (energy, the town hall's per_raid, clear of
 -- the keep like a card) and 'charge' entries (once every charge_cooldown).
@@ -455,6 +498,7 @@ declare
   v_boost bigint;
   v_boost_from integer;
   v_hand integer;
+  v_seconds integer;
   v_last integer := 0;
   v_max_ticks integer;
   v_queue text[];
@@ -521,9 +565,10 @@ begin
   v_max := (r->>'energy_max')::bigint;
   v_regen := (r->>'energy_regen_per_tick')::bigint;
   v_boost := coalesce((r->>'energy_boost_regen_per_tick')::bigint, v_regen);
-  v_boost_from := coalesce((r->>'energy_boost_from')::integer, 2147483647);
+  v_seconds := coalesce(a.seconds, public.game__raid_seconds(a.layout, r));
+  v_boost_from := (r->>'ticks_per_second')::integer * greatest(0, v_seconds - (r->>'last_minute')::integer);
   v_hand := (r->>'hand_size')::integer;
-  v_max_ticks := (r->>'ticks_per_second')::integer * (r->>'battle_seconds')::integer;
+  v_max_ticks := (r->>'ticks_per_second')::integer * v_seconds;
   v_m := (r->>'margin')::numeric;
   v_p := (r->>'plot')::numeric;
   v_f := v_p + 2 * v_m;

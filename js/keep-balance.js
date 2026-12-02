@@ -23,14 +23,18 @@
 const LAND_GRID = 32;
 
 export const BALANCE = {
-  version: 4,
+  version: 5,
 
   battle: {
     ticksPerSecond: 20,
-    battleSeconds: 180,
+    // How long a raid lasts grows with the village raided (raidSeconds): its town hall and how
+    // many buildings count toward the % (walls, traps and tar pits don't). Never under `min` or
+    // over `max`; rounded down to `step`. A small keep is 3:00, a full town hall 5 about 4:30,
+    // the strongest Wild lands strongholds 5:00.
+    duration: { min: 180, max: 300, step: 15, perTownHall: 15, perBuilding: 2, freeBuildings: 12 },
     energyStart: 5,
     energyMax: 11,
-    energyPerSecond: 0.22,    // one point every 4.5s: a raid still comes in waves...
+    energyPerSecond: 0.2,     // one point every 5s: a raid still comes in waves (longer raids, round 3: 0.22 before)...
     lastMinute: { seconds: 60, energyPerSecond: 0.4 },   // ...and the last minute refills nearly twice as fast
     handSize: 4,
     deckMax: 8,
@@ -924,15 +928,17 @@ export function wallMaterial(level = 1) {
  */
 export function serverRules(b = BALANCE) {
   const tps = b.battle.ticksPerSecond;
+  const D = b.battle.duration;
   return {
     version: b.version,
     ticks_per_second: tps,
-    battle_seconds: b.battle.battleSeconds,
+    // a raid's length, by the village (raidSeconds; the server's game__raid_seconds)
+    duration: { min: D.min, max: D.max, step: D.step, per_town_hall: D.perTownHall, per_building: D.perBuilding, free_buildings: D.freeBuildings },
     energy_start: b.battle.energyStart * 1000,
     energy_max: b.battle.energyMax * 1000,
     energy_regen_per_tick: Math.round((b.battle.energyPerSecond * 1000) / tps),
-    // the last minute refills faster: from this tick on, this much a tick
-    energy_boost_from: (b.battle.battleSeconds - b.battle.lastMinute.seconds) * tps,
+    // the last minute refills faster: from `last_minute` seconds before the end, this much a tick
+    last_minute: b.battle.lastMinute.seconds,
     energy_boost_regen_per_tick: Math.round((b.battle.lastMinute.energyPerSecond * 1000) / tps),
     hand_size: b.battle.handSize,
     deck_max: b.battle.deckMax,
@@ -959,6 +965,35 @@ export function serverRules(b = BALANCE) {
     siege: Object.fromEntries(Object.entries(b.siege).map(([k, v]) => [k, { per_raid: v.perRaid, energy: v.energy * 1000 }])),
     charge_cooldown: b.charge.cooldown * tps,
   };
+}
+
+/**
+ * How long a raid on this layout lasts, in seconds: the town hall's level
+ * and how many buildings count toward the %, between the duration's min and
+ * max, rounded down to its step. Whole numbers only, so the server's
+ * game__raid_seconds gets the same answer.
+ */
+export function raidSeconds(layout, b = BALANCE) {
+  const D = b.battle.duration;
+  let th = 1;
+  let n = 0;
+  for (const r of layout ?? []) {
+    if (r.type === 'townhall') th = Math.max(th, r.level ?? 1);
+    if (countsToward(r.type)) n += 1;
+  }
+  const raw = D.min + D.perTownHall * (th - 1) + D.perBuilding * Math.max(0, n - D.freeBuildings);
+  return Math.max(D.min, Math.min(D.max, Math.floor(raw / D.step) * D.step));
+}
+
+/** The rules for one raid: serverRules with its length, and when its last minute starts (ticks). */
+export function battleRules(rules, seconds) {
+  const tps = rules.ticks_per_second;
+  return { ...rules, battle_seconds: seconds, energy_boost_from: Math.max(0, seconds - rules.last_minute) * tps };
+}
+
+/** "4:30" */
+export function clockText(seconds) {
+  return `${Math.floor(seconds / 60)}:${String(Math.round(seconds % 60)).padStart(2, '0')}`;
 }
 
 /** True when the server's row says exactly what this app was built with. */
