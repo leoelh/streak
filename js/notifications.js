@@ -20,9 +20,9 @@
  * notify() below.
  */
 
-import { supabase, describeError } from './supabase.js?v=108';
-import { listProfiles } from './profiles.js?v=108';
-import { paintGamesDot, countMyTurns, setGamesDotRefresher } from './turns.js?v=108';
+import { supabase, describeError } from './supabase.js?v=109';
+import { listProfiles } from './profiles.js?v=109';
+import { paintGamesDot, countMyTurns, setGamesDotRefresher } from './turns.js?v=109';
 
 const POLL_MS = 30_000;
 const MIN_GAP_MS = 10_000;        // coming back to the app polls at once, but never in bursts
@@ -47,6 +47,9 @@ const ACHIEVEMENT_NAME = {
   season_1: 'First season',
 };
 const LEAGUE_NAME = { bronze: 'Bronze', silver: 'Silver', gold: 'Gold', crystal: 'Crystal', legend: 'Legend' };
+// Kindlekeep's Wild lands villages (BALANCE.wild's tiers' names: the bell's every page shouldn't load the balance)
+const WILD_NAME = { bandit: 'Bandit camp', skeleton: 'Skeleton outpost', raider: 'Raider fort', bone: 'Bone keep', citadel: 'Dark citadel' };
+const ROMAN = ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'];
 
 /* ------------------------------------------------------------ writing -- */
 
@@ -147,6 +150,9 @@ export function describe(n, nameOf, meId) {
     case 'daily_result':
       if (!p.winner) return { icon: '🤝', text: 'Yesterday’s daily challenge was a tie', href: 'games.html#daily' };
       return { icon: '🏅', text: p.winner === meId ? 'You won yesterday’s daily challenge' : `${nameOf(p.winner)} won yesterday’s daily challenge`, href: 'games.html#daily' };
+    case 'wild':
+      if (p.slot === 'warlord') return { icon: '👑', text: `${by} defeated this week’s Warlord in the Wild lands`, href: 'keep.html?open=wild' };
+      return { icon: '🗺️', text: `${by} beat the ${WILD_NAME[p.slot] ?? 'village'}${p.rank > 1 ? ` ${ROMAN[p.rank] ?? p.rank}` : ''} in the Wild lands`, href: 'keep.html?open=wild' };
     case 'visit':
       return { icon: '💌', text: `${by} came by to look at your keep`, href: 'keep.html' };
     case 'legacy':

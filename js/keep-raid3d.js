@@ -23,7 +23,7 @@
  * Field tiles (the battle's) to 3D: X = x - margin, Z = y - margin.
  */
 
-import { loadCast, SIZES, createAnimal, animalMaterials, heroLook, bodiesFor } from './keep-actors.js?v=108';
+import { loadCast, SIZES, createAnimal, animalMaterials, heroLook, bodiesFor, wildLookKey } from './keep-actors.js?v=109';
 
 const FLYERS = new Set(['scout', 'skyrider']);
 const MAX = { people: 70, shots: 90, fallen: 24 };
@@ -41,11 +41,14 @@ function clipFor(u, moving, look, events) {
   return look.idle === 'Melee_2H_Idle' || look.idle === 'Melee_Blocking' || look.idle === 'Melee_Unarmed_Idle' ? look.idle : 'Idle_A';
 }
 
-export async function createRaid3d(stage, { margin, P, field, rects = [], noDrop = 2, keys = [] }) {
+export async function createRaid3d(stage, { margin, P, field, rects = [], noDrop = 2, keys = [], wild = false }) {
   const { THREE } = stage;
   const cast = await loadCast(stage);
   // the bodies this raid's heroes, guards and what they call up are made of (the Skeletons only if needed)
-  await cast.need(bodiesFor([...keys, 'mossling', 'stoneling', 'skeleton', 'spearman', 'archerguard', 'knightguard']));
+  // (a Wild lands camp's guards are skeletons: wild_spearman…)
+  const guardKeys = ['spearman', 'archerguard', 'knightguard'];
+  await cast.need(bodiesFor([...keys, 'mossling', 'stoneling', 'skeleton', ...guardKeys, ...(wild ? guardKeys.map(wildLookKey) : [])]));
+  const lookOf = (u) => (wild && u.team === 'def' && u.ref !== 'hero' ? wildLookKey(u.key) : u.key);
   const group = new THREE.Group();
   group.name = 'raid';
   stage.scene.add(group);
@@ -57,7 +60,7 @@ export async function createRaid3d(stage, { margin, P, field, rects = [], noDrop
   let now = 0;
 
   /* --- people and things --- */
-  const lookKey = (u) => `${u.key}:${u.team}`;
+  const lookKey = (u) => `${lookOf(u)}:${u.team}`;
   function makeActor(u) {
     const key = lookKey(u);
     const pool = free.get(key);
@@ -65,7 +68,7 @@ export async function createRaid3d(stage, { margin, P, field, rects = [], noDrop
     if (u.key === 'wolf') return { animal: createAnimal(THREE, 'dog', mats), get object() { return this.animal.object; } };
     if (u.key === 'batteringram') return siegeRam();
     if (u.key === 'catapult') return siegeCatapult();
-    const actor = cast.hero(u.key, (u.team === 'def' && u.ref !== 'hero' ? SIZES.guard : SIZES.hero) * RAID_SCALE);
+    const actor = cast.hero(lookOf(u), (u.team === 'def' && u.ref !== 'hero' ? SIZES.guard : SIZES.hero) * RAID_SCALE);
     return actor;
   }
   function release(key, a) {

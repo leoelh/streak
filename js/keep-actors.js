@@ -19,8 +19,8 @@
  * in diagonal pairs), sitting, and a curl-up.
  */
 
-import { loadModel, toX, toZ, ELEVATION } from './keep-3d.js?v=108';
-import { TILE } from './keep-art.js?v=108';
+import { loadModel, toX, toZ, ELEVATION } from './keep-3d.js?v=109';
+import { TILE } from './keep-art.js?v=109';
 
 /**
  * How tall people stand, in tiles, next to buildings: a cottage is about 1.9
@@ -86,7 +86,17 @@ export const HERO_LOOKS = {
   spearman: { body: 'Knight', hide: /Cape|Visor/, gear: [['sword_1handed', 'r'], ['shield_round_color', 'l']], tint: 0xffffff, scale: 1, attack: 'Melee_1H_Attack_Stab', idle: 'Idle_A' },
   archerguard: { body: 'Ranger', gear: [['bow_withString', 'l']], tint: 0xffffff, scale: 1, attack: 'Ranged_Bow_Aiming_Idle', shot: 'Ranged_Bow_Release', idle: 'Ranged_Bow_Idle' },
   knightguard: { body: 'Knight', gear: [['sword_1handed', 'r'], ['shield_square_color', 'l']], tint: 0xffffff, scale: 1.05, attack: 'Melee_1H_Attack_Chop', idle: 'Melee_Blocking' },
+  // Wild lands camps are garrisoned by the Skeletons: bone, a dusky archer, a dark-iron brute
+  wild_spearman: { body: 'Skeleton_Warrior', gear: [['Skeleton_Blade', 'r'], ['Skeleton_Shield_Small_B', 'l']], tint: 0xf2e8d4, scale: 1, attack: 'Melee_1H_Attack_Chop', idle: 'Idle_A' },
+  wild_archerguard: { body: 'Skeleton_Rogue', gear: [['Skeleton_Crossbow', 'r']], tint: 0xc8bce0, scale: 0.98, attack: 'Ranged_2H_Aiming', shot: 'Ranged_2H_Shoot', idle: 'Ranged_2H_Aiming' },
+  wild_knightguard: { body: 'Skeleton_Warrior', gear: [['Skeleton_Axe', 'r'], ['Skeleton_Shield_Large_A', 'l']], tint: 0x8c93a8, scale: 1.12, attack: 'Melee_1H_Attack_Chop', idle: 'Melee_Blocking' },
+  // ...and the skeleton lookouts on their towers
+  wild_tower: { body: 'Skeleton_Rogue', gear: [['Skeleton_Crossbow', 'r']], tint: 0xe6dcc6, scale: 1, attack: 'Ranged_2H_Aiming', shot: 'Ranged_2H_Shoot', idle: 'Ranged_2H_Aiming' },
+  wild_mage: { body: 'Skeleton_Mage', gear: [['Skeleton_Staff', 'r']], tint: 0xd8c8ff, scale: 1, attack: 'Ranged_Magic_Spellcasting', shot: 'Ranged_Magic_Shoot', idle: 'Idle_A' },
 };
+
+/** The Wild lands look for a guard kind (spearman → wild_spearman). */
+export const wildLookKey = (kind) => (HERO_LOOKS[`wild_${kind}`] ? `wild_${kind}` : kind);
 
 /** A hero's look (a spare Knight for anyone without one). */
 export function heroLook(key) {

@@ -9548,6 +9548,122 @@ button.keep-chip:active { transform: scale(0.94); }
 .bring-line__why { font-size: var(--text-xs); }
 
 /* ==========================================================================
+   Kindlekeep Wild lands: the 3D map, its villages' labels and sheets, the
+   Attack sheet's tab, a raid's rewards
+   ========================================================================== */
+.wild-map {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-game);
+  overflow: hidden;
+  background: var(--wild-map-ground);
+  overscroll-behavior: none;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.wild-map__canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.wild-map__labels { position: absolute; inset: 0; pointer-events: none; }
+.wild-map__loading {
+  position: absolute; left: 50%; top: 45%; transform: translate(-50%, -50%);
+  padding: var(--space-2) var(--space-4); border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--keep-hud) 85%, transparent); color: var(--keep-hud-text); font-family: var(--font-game);
+}
+.wild-map__loading[hidden] { display: none; }
+.wild-map__head {
+  position: absolute; top: 0; left: 0; right: 0; z-index: 2;
+  display: flex; align-items: center; gap: var(--space-3);
+  padding: calc(var(--safe-top) + 8px) max(12px, var(--safe-right)) 10px max(12px, var(--safe-left));
+  background: var(--keep-hud);
+  box-shadow: 0 4px 0 color-mix(in srgb, var(--keep-outline) 50%, transparent);
+}
+.wild-map__back { min-width: 44px; min-height: 44px; font-size: 1.6rem; line-height: 1; }
+.wild-map__title { display: flex; flex-direction: column; gap: 2px; color: var(--keep-hud-text); }
+.wild-map__title > b { font-family: var(--font-game); font-weight: 400; font-size: 1.5rem; line-height: 1.05; text-shadow: 0 2px 0 var(--keep-outline); }
+.wild-map__gold { font-size: var(--text-xs); }
+.wild-map__gold b { font-family: var(--font-mono); }
+.wild-map__gold.is-full b { color: var(--keep-btn-gold); }
+.wild-map__foot {
+  position: absolute; left: 0; right: 0; bottom: 0; z-index: 2;
+  display: flex; justify-content: center; gap: var(--space-3);
+  padding: 10px max(12px, var(--safe-right)) calc(var(--safe-bottom) + 12px) max(12px, var(--safe-left));
+}
+.wild-map__foot .btn-game { min-height: 44px; padding-inline: var(--space-5); }
+
+.wild-site {
+  position: absolute; left: 0; top: 0;
+  display: flex; align-items: center; gap: 6px;
+  max-width: 190px; padding: 5px 10px 5px 6px;
+  border: 2px solid var(--keep-outline); border-radius: 14px;
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  box-shadow: 0 3px 0 var(--keep-outline);
+  color: var(--text); text-align: left;
+  pointer-events: auto; cursor: pointer;
+  will-change: transform;
+}
+.wild-site[hidden] { display: none; }
+.wild-site.is-down { opacity: 0.78; }
+.wild-site:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.wild-site__text { display: flex; flex-direction: column; min-width: 0; }
+.wild-site__name { font-family: var(--font-game); font-weight: 400; font-size: 0.95rem; line-height: 1.1; }
+.wild-site__meta { display: flex; align-items: center; gap: 2px; font-size: var(--text-xs); }
+.wild-site__state { font-size: 0.7rem; color: var(--text-muted); }
+.wild-banner { display: inline-grid; flex: none; filter: drop-shadow(0 2px 0 color-mix(in srgb, var(--keep-outline) 70%, transparent)); }
+
+.wild-badge {
+  display: inline-block; padding: 0 7px; border-radius: var(--radius-pill);
+  font-size: 0.7rem; font-weight: 700; line-height: 1.6; color: var(--wild-trim);
+  background: var(--wild-bandit);
+}
+.wild-badge--skeleton { background: var(--wild-skeleton); }
+.wild-badge--raider { background: var(--wild-raider); }
+.wild-badge--bone { background: var(--wild-bone); }
+.wild-badge--citadel { background: var(--wild-citadel); }
+.wild-badge--warlord { background: var(--wild-warlord); }
+
+.wild-sheet {
+  position: absolute; left: 50%; bottom: 0; z-index: 3;
+  display: flex; flex-direction: column; gap: var(--space-3);
+  width: min(560px, calc(100% - 16px)); max-height: 78%;
+  margin-bottom: calc(var(--safe-bottom) + 8px);
+  padding: var(--space-4);
+  transform: translateX(-50%);
+  border-radius: 24px; background: var(--surface); color: var(--text);
+  box-shadow: 0 -6px 30px color-mix(in srgb, var(--keep-outline) 45%, transparent);
+  overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y;
+}
+.wild-sheet[hidden] { display: none; }
+.wild-sheet__head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-3); }
+.wild-sheet__title { font-family: var(--font-game); font-weight: 400; font-size: 1.4rem; line-height: 1.1; }
+.wild-sheet__sub { font-size: var(--text-sm); color: var(--text-muted); }
+.wild-sheet__row { display: flex; align-items: center; gap: var(--space-3); }
+.wild-sheet__facts { display: flex; flex-direction: column; gap: 6px; }
+.wild-sheet__facts .raid-time-chip { margin-left: 0; align-self: flex-start; }
+.wild-sheet__pay { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; font-size: var(--text-sm); }
+.wild-sheet__pay b { font-family: var(--font-mono); }
+.wild-sheet__why { font-size: var(--text-sm); color: var(--text-muted); }
+
+.wild-board, .wild-recent { display: flex; flex-direction: column; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
+.wild-board__row { display: flex; flex-direction: column; padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); background: var(--surface-2); }
+.wild-board__row.is-me { box-shadow: inset 3px 0 0 var(--accent); }
+.wild-board__name { font-family: var(--font-game); font-weight: 400; }
+.wild-board__best { font-size: var(--text-sm); }
+.wild-board__nums { font-size: var(--text-xs); color: var(--text-muted); }
+.wild-recent__row { display: flex; align-items: center; gap: var(--space-2); }
+.wild-recent__text { flex: 1; min-width: 0; font-size: var(--text-sm); }
+
+.wild-panel__intro { font-size: var(--text-sm); color: var(--text-muted); }
+.wild-panel__gold { display: flex; align-items: center; gap: 4px; }
+.wild-panel__gold b { font-family: var(--font-mono); }
+.wild-rewards li { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.wild-sheet__pay li { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.wild-panel__board { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; list-style: none; font-size: var(--text-sm); }
+
+.wild-rewards { display: flex; flex-direction: column; gap: 4px; margin: var(--space-2) 0 0; padding: 0; list-style: none; font-size: var(--text-sm); text-align: left; }
+.wild-rewards b { font-family: var(--font-mono); }
+.wild-rewards .is-full b { color: var(--keep-btn-gold); }
+
+/* ==========================================================================
    Form fields on touch screens — keep this last in the file
    iPhone Safari zooms the whole page in on any field under 16px and leaves it
    zoomed when you're done, which is most of what made the app feel like a web

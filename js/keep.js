@@ -25,40 +25,42 @@
  * hero's raid special, and a tip in the defence log on where raids came from.
  */
 
-import './keep-debug.js?v=108';   // ?debug=1 only: the memory overlay; first, to see every canvas
-import { supabase, describeError } from './supabase.js?v=108';
-import { requireSession } from './auth.js?v=108';
-import { requireActiveProfile, listProfiles } from './profiles.js?v=108';
-import { el, clear, toast, setBusy, applyProfileTheme, emptyState, initials, skeletonList, fireConfetti } from './ui.js?v=108';
-import { announceWallet, COIN_SVG } from './gold.js?v=108';
-import { deviceTimezone, openChest } from './rewards.js?v=108';
-import { initNotifications, refreshNotifications, notify } from './notifications.js?v=108';
-import { createVillage } from './keep-life.js?v=108';
-import { enablePortraits, warmPortraits, heroViewer } from './keep-portraits.js?v=108';
-import { leagueBadge, leagueOf, nextLeague, spanText, shieldLeft, seasonName, LEAGUES } from './keep-league.js?v=108';
-import { drawShieldDome } from './keep-world.js?v=108';
+import './keep-debug.js?v=109';   // ?debug=1 only: the memory overlay; first, to see every canvas
+import { supabase, describeError } from './supabase.js?v=109';
+import { requireSession } from './auth.js?v=109';
+import { requireActiveProfile, listProfiles } from './profiles.js?v=109';
+import { el, clear, toast, setBusy, applyProfileTheme, emptyState, initials, skeletonList, fireConfetti } from './ui.js?v=109';
+import { announceWallet, COIN_SVG } from './gold.js?v=109';
+import { deviceTimezone, openChest } from './rewards.js?v=109';
+import { initNotifications, refreshNotifications, notify } from './notifications.js?v=109';
+import { createVillage } from './keep-life.js?v=109';
+import { enablePortraits, warmPortraits, heroViewer } from './keep-portraits.js?v=109';
+import { leagueBadge, leagueOf, nextLeague, spanText, shieldLeft, seasonName, LEAGUES } from './keep-league.js?v=109';
+import { drawShieldDome } from './keep-world.js?v=109';
 import {
   GAME_NAME, CHARACTERS, RARITIES, BUILDING_INFO, BUILDERS, MAX_CHARACTER_LEVEL, GRID, GUARDS, BUILD_CATEGORIES, categoryOf, PAINTABLE,
   characterInfo, statsAt, levelNow, isBuilding, secondsLeft, formatDuration, gemsToFinish,
   mineStock, formatNumber, unlockText, unlockShort,
-} from './keep-data.js?v=108';
-import { readKeepPalette, characterCanvas, paintPortrait, TILE, TILT } from './keep-art.js?v=108';
-import { buildingIcon } from './keep-art-buildings.js?v=108';
-import { createBaseScene } from './keep-scene.js?v=108';
+} from './keep-data.js?v=109';
+import { readKeepPalette, characterCanvas, paintPortrait, TILE, TILT } from './keep-art.js?v=109';
+import { buildingIcon } from './keep-art-buildings.js?v=109';
+import { createBaseScene } from './keep-scene.js?v=109';
 import {
   BALANCE, buildingAt, troopAt, rulesMatch, rulesBehind, DEFENSES, TRAPS, wallMaterial, clearCost, landRulesMatch,
   upgradeCost, smithDiscount,
   campaignRulesMatch, rivalryRulesMatch, trophyPreview, achievementInfo, abilityCooldown, toolsFor,
-  raidSeconds, clockText,
-} from './keep-balance.js?v=108';
-import { openRaid, shortName } from './keep-battle.js?v=108';
-import { openCampaign, mapThumbnail } from './keep-campaign.js?v=108';
-import { openWorldMap } from './keep-worldmap.js?v=108';
-import { WORLDS, levelSpec, dailySpec, endlessSpec, weeklySpec, fromIndex, indexOf } from './keep-levels.js?v=108';
-import { heroStats, heroLevelFor } from './keep-td.js?v=108';
-import { keepSound } from './keep-sound.js?v=108';
-import { releaseCanvases, graphics, setGraphics } from './keep-paint.js?v=108';
-import { rangeOf, heroReach } from './keep-ranges.js?v=108';
+  raidSeconds, clockText, wildRulesMatch,
+} from './keep-balance.js?v=109';
+import { wildLayout, wildName, wildPayPreview, difficultyOf } from './keep-wild.js?v=109';
+import { openWildMap, villageName } from './keep-wildmap.js?v=109';
+import { openRaid, shortName } from './keep-battle.js?v=109';
+import { openCampaign, mapThumbnail } from './keep-campaign.js?v=109';
+import { openWorldMap } from './keep-worldmap.js?v=109';
+import { WORLDS, levelSpec, dailySpec, endlessSpec, weeklySpec, fromIndex, indexOf } from './keep-levels.js?v=109';
+import { heroStats, heroLevelFor } from './keep-td.js?v=109';
+import { keepSound } from './keep-sound.js?v=109';
+import { releaseCanvases, graphics, setGraphics } from './keep-paint.js?v=109';
+import { rangeOf, heroReach } from './keep-ranges.js?v=109';
 
 const NOT_SET_UP = new Set(['PGRST202', '42883', '42P01', 'PGRST205']);
 
@@ -113,6 +115,9 @@ const state = {
   habits: [],
   // The travelling merchant today (game_merchant): { here, items: [{ character, rarity, price, cards, bought }] }.
   merchant: null,
+  // Wild lands (game_wild_open): the villages, today's gold, the board; and which Attack tab is open
+  wild: { loaded: false, missing: false, data: null, rules: null },
+  attackTab: 'rival',
 };
 
 let refs = {};
@@ -399,9 +404,9 @@ let shownGold = null;
 function renderHud() {
   const scouting = state.scouting;
   const buildings = scouting ? scouting.buildings : state.buildings;
-  refs.title.textContent = scouting ? `${scouting.profile.name}’s keep` : GAME_NAME;
+  refs.title.textContent = scouting ? (scouting.wild ? scouting.wild.name : `${scouting.profile.name}’s keep`) : GAME_NAME;
   refs.sub.textContent = scouting
-    ? `Town hall ${townHall(buildings)} · scouting`
+    ? (scouting.wild ? `${difficultyOf(scouting.wild.slot)} · power ${scouting.wild.power} · scouting` : `Town hall ${townHall(buildings)} · scouting`)
     : `${state.profile.name} · Town hall ${townHall()}${state.campaign.tier ? ` · ★ Prestige ${state.campaign.tier}` : ''}`;
 
   renderChips();
@@ -513,7 +518,6 @@ function onTab(key) {
     openSheet('heroes');
   } else if (key === 'attack') {
     if (state.scouting) openSheet('deck');
-    else if (state.others.length === 1 && !state.raids.missing) startScouting(state.others[0]);
     else openSheet('attack');
   } else if (key === 'log') {
     if (state.scouting) stopScouting();
@@ -1014,6 +1018,17 @@ function avatarFor(p) {
 }
 
 function renderAttackSheet() {
+  const view = state.attackTab;
+  const tab = (key, label) => el('button', {
+    class: 'keep-seg__btn', type: 'button', role: 'tab', 'aria-selected': String(view === key),
+    onclick: () => { state.attackTab = key; renderSheet(); if (key === 'wild' && !state.wild.loaded) refreshWild(); },
+  }, [label]);
+  const seg = el('div', { class: 'keep-seg', role: 'tablist', 'aria-label': 'Who to raid' }, [tab('rival', 'Rival'), tab('wild', 'Wild lands')]);
+  if (view === 'wild') {
+    if (!state.wild.loaded) refreshWild();
+    refs.sheet.append(sheetHead('Attack', 'Wild lands: computer villages, as many raids as you like.'), el('div', { class: 'keep-sheet__body' }, [seg, wildPanel()]));
+    return;
+  }
   const body = el('div', { class: 'keep-sheet__body' });
   if (state.raids.missing) {
     body.append(emptyState({
@@ -1032,7 +1047,7 @@ function renderAttackSheet() {
     }, [avatarFor(other), `Scout ${other.name}’s keep`]))));
   }
   const left = raidsLeft();
-  body.prepend(el('div', { class: 'ticket-line' }, [
+  body.prepend(seg, el('div', { class: 'ticket-line' }, [
     el('span', { class: 'ticket-line__icon', 'aria-hidden': 'true', text: '🎟️' }),
     el('span', { class: 'ticket-line__text' }, [
       el('b', { class: 'num', text: ticketText(left) }),
@@ -1079,6 +1094,7 @@ function renderRaidBar() {
     if (refs.place.dataset.kind === 'raid') { refs.place.hidden = true; delete refs.place.dataset.kind; }
     return;
   }
+  if (s.wild) { renderWildBar(s.wild); return; }
   const left = raidsLeft();
   const shielded = !s.revenge && shieldLeft(s.wallet?.shield_until);
   const can = s.revenge ? true : left > 0 && !shielded;
@@ -1121,6 +1137,25 @@ function raidTimeChip(seconds) {
   ]);
 }
 
+/** Under a scouted Wild lands camp: what it pays, how long the raid lasts, the way in (no ticket). */
+function renderWildBar(v) {
+  const today = state.wild.data?.today ?? { gold: 0, cap: BALANCE.wild.goldPerDay };
+  const pay = wildPayPreview(v.slot, v.power);
+  const room = Math.max(0, today.cap - today.gold);
+  refs.place.hidden = false;
+  refs.place.dataset.kind = 'raid';
+  clear(refs.place).append(
+    el('div', { class: 'keep-place__text' }, [
+      el('span', { class: 'keep-place__cost' }, [
+        coinIcon(), el('span', { text: ' Up to ' }), el('b', { class: 'num', text: formatNumber(Math.min(room, pay.gold)) }), el('span', { text: ' gold' }),
+        raidTimeChip(v.time),
+      ]),
+      el('span', { class: 'keep-place__hint', text: `${difficultyOf(v.slot)} · power ${v.power} · no raid ticket · +${pay.xp[0]}–${pay.xp[3]} XP each hero and cards every raid${room <= 0 ? ' · today’s Wild lands gold is all won' : ''}` }),
+    ]),
+    el('button', { class: 'btn btn--primary', type: 'button', onclick: () => { openSheet('deck'); renderTabs(); } }, ['Pick troops']),
+  );
+}
+
 function stopScouting() {
   state.scouting = null;
   refs.banner.hidden = true;
@@ -1129,6 +1164,262 @@ function stopScouting() {
   pushScene();
   scene.fit();
   renderHud();
+}
+
+/* --- Wild lands: computer villages, raided as often as you like --- */
+
+let wildMap = null;
+const cssVar = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+/** "the Bandit camp II", but just "Grimjaw’s stronghold". */
+const wildThe = (v) => (v.slot === 'warlord' ? v.name : `the ${v.name}`);
+
+async function loadWild() {
+  const [data, rows] = await Promise.all([
+    call('game_wild_open', { p_profile: state.profile.id }, 'Couldn’t open the Wild lands.', { timeout: NETWORK_TIMEOUT_MS }),
+    read(supabase.from('game_wild_rules').select('rules').eq('id', 1), 'Couldn’t load the Wild lands rules.', { timeout: NETWORK_TIMEOUT_MS }),
+  ]);
+  state.wild = { loaded: true, missing: false, data, rules: rows[0]?.rules ?? null };
+  return data;
+}
+
+async function refreshWild() {
+  try {
+    await loadWild();
+  } catch (error) {
+    if (NOT_SET_UP.has(error.code)) state.wild = { ...state.wild, loaded: true, missing: true };
+    else toast(error.message, { type: 'error' });
+  }
+  if (state.sheet === 'attack') renderSheet();
+}
+
+const profileNames = () => new Map([state.profile, ...state.others].map((p) => [p.id, p.name]));
+
+/** The Attack sheet's Wild lands tab: what it is, today's gold, the board, the way in. */
+function wildPanel() {
+  const W = state.wild;
+  if (W.missing) {
+    return emptyState({
+      title: 'Wild lands need one database step',
+      body: 'Run sql/2026-12-kindlekeep-raids.sql, then sql/2026-12-kindlekeep-wild.sql in the Supabase SQL editor, then reload this page.',
+      actionLabel: 'Reload',
+      onAction: () => window.location.reload(),
+    });
+  }
+  if (!W.loaded) return skeletonList(3);
+  const d = W.data;
+  const names = profileNames();
+  const best = (b) => (b.best_slot ? `the ${wildName(b.best_slot, b.best_rank)}` : 'nothing yet');
+  return el('div', { class: 'stack-sm wild-panel' }, [
+    el('p', { class: 'wild-panel__intro', text: 'Computer villages to raid as often as you like: no raid tickets, no trophies, no shields. Every raid pays hero XP and cards; gold too, up to a daily limit, so your habits stay the way to get rich. Beaten villages rebuild a rank stronger, and a new Warlord rises every week.' }),
+    el('p', { class: 'wild-panel__gold' }, [coinIcon(), ' Wild lands gold today: ', el('b', { class: 'num', text: `${formatNumber(d.today.gold)} / ${formatNumber(d.today.cap)}` })]),
+    el('ul', { class: 'wild-panel__board' }, d.board.map((b) => el('li', {}, [
+      el('b', { text: names.get(b.profile_id) ?? 'Someone' }), ` beat ${best(b)}`,
+      el('span', { class: 'faint', text: ` · ${plural(b.warlords, 'Warlord')} · ${b.wins} won` }),
+    ]))),
+    el('button', { class: 'btn btn--primary btn--lg btn--block', type: 'button', text: 'Open the Wild lands map', onclick: (e) => openWildLands(e.currentTarget) }),
+  ]);
+}
+
+async function openWildLands(button = null) {
+  if (button) setBusy(button, true, 'Riding out…');
+  try {
+    await loadWild();
+    if (!wildRulesMatch(state.wild.rules)) {
+      throw new KeepError(state.wild.rules && Number(state.wild.rules.version) > BALANCE.wild.version
+        ? 'The Wild lands changed since this page loaded. Reload the page.'
+        : 'The Wild lands changed in this update and need one database step: run sql/2026-12-kindlekeep-wild.sql in the Supabase SQL editor, then reload.');
+    }
+  } catch (error) {
+    if (button) setBusy(button, false);
+    if (NOT_SET_UP.has(error.code)) { state.wild = { ...state.wild, loaded: true, missing: true }; if (state.sheet === 'attack') renderSheet(); return; }
+    toast(error.message, { type: 'error' });
+    return;
+  }
+  if (button) setBusy(button, false);
+  showWildMap();
+}
+
+function showWildMap() {
+  if (state.scouting) stopScouting();
+  closeSheet();
+  scene.suspend(true);
+  refs.keep.inert = true;
+  wildMap = openWildMap({
+    host: document.body,
+    data: state.wild.data,
+    names: profileNames(),
+    me: state.profile.id,
+    quality: graphics(),
+    coin: coinIcon,
+    onScout: (v) => scoutWild(v),
+    onReplay: (id) => replayWild(id),
+    onClose: () => {
+      wildMap = null;
+      refs.keep.inert = false;
+      scene.suspend(false);
+      state.attackTab = 'wild';
+      openSheet('attack');
+      renderTabs();
+    },
+  });
+}
+
+/** Closes the map without going back to the Attack sheet (a village was picked, a replay opened). */
+function leaveWildMap() {
+  wildMap?.close({ quiet: true });
+  wildMap = null;
+  refs.keep.inert = false;
+  scene.suspend(false);
+}
+
+/** Looks round a Wild lands camp before raiding it: the camp laid out from its seed, traps hidden. */
+function scoutWild(v) {
+  leaveWildMap();
+  const camp = wildLayout({ slot: v.slot, power: v.power, seed: v.seed, week: v.week });
+  const name = villageName(v);
+  const old = new Date(0).toISOString();
+  const boss = camp.defenders.find((d) => d.id === 'hero') ?? null;
+  const time = raidSeconds(camp.layout);
+  state.scouting = {
+    wild: { ...v, name, camp, time },
+    profile: { id: null, name, avatar_color: cssVar(`--wild-${v.slot}`) || '#7a2e2e' },
+    buildings: camp.layout.map((b) => ({ id: b.id, type: b.type, level: b.level, x: b.x, y: b.y, upgrading_to: null, upgrade_ends_at: null, collected_at: null, created_at: old })),
+    guards: camp.defenders.filter((d) => d.id !== 'hero').map((d) => ({ id: d.id, kind: d.kind, post: d.post, ready_at: old })),
+    obstacles: [],
+    characters: boss ? [{ character: boss.hero, level: boss.level }] : [],
+    home: boss?.hero ?? null,
+    wallet: null,
+    loot: null,
+    time,
+  };
+  refs.banner.hidden = false;
+  clear(refs.banner).append(
+    el('span', { text: `Scouting ${wildThe(state.scouting.wild)}. Traps stay hidden.` }),
+    el('button', { class: 'btn btn--sm btn--secondary', type: 'button', text: 'Back to the map', onclick: () => showWildMap() }),
+  );
+  renderRaidBar();
+  pushScene();
+  scene.fit();
+  renderHud();
+  renderTabs();
+}
+
+/** What a Wild lands raid shows: its gold preview (up to what's left of today's cap) and the rewards on the results. */
+function wildOpts(v) {
+  const today = state.wild.data?.today ?? { gold: 0, cap: BALANCE.wild.goldPerDay };
+  const pay = wildPayPreview(v.slot, v.power);
+  const room = Math.max(0, today.cap - today.gold);
+  return {
+    name: v.name,
+    back: 'Back to the map',
+    goldAt: (pct) => Math.min(room, Math.floor((pay.gold * pct) / 100)),
+    beatenLine: () => (v.slot === 'warlord' ? 'The Warlord is down for the week. A new one rises on Monday.' : `It rebuilds a rank stronger: ${wildName(v.slot, v.rank + 1)}.`),
+    rewards: (a, r) => {
+      const t = r.today ?? today;
+      const deck = a.deck?.length ?? state.deck.length;
+      const card = a.cards ? characterInfo(a.cards.character) : null;
+      return el('ul', { class: 'wild-rewards' }, [
+        el('li', {}, ['⭐ ', el('b', { class: 'num', text: `+${a.xp} XP` }), ` for each of your ${deck} hero${deck === 1 ? '' : 'es'}`]),
+        card ? el('li', {}, ['🃏 ', el('b', { class: 'num', text: `${a.cards.count}` }), ` ${card.name} card${a.cards.count === 1 ? '' : 's'}${a.cards.new ? ': a new hero!' : ''}`]) : null,
+        a.gems ? el('li', {}, ['💎 ', el('b', { class: 'num', text: `${a.gems}` }), ` gem${a.gems === 1 ? '' : 's'} for beating it`]) : null,
+        el('li', { class: a.capped || t.gold >= t.cap ? 'is-full' : '' }, [
+          coinIcon(), ' Wild lands gold today: ', el('b', { class: 'num', text: `${formatNumber(t.gold)} / ${formatNumber(t.cap)}` }),
+          a.capped || t.gold >= t.cap ? el('span', { class: 'faint', text: '. That’s all the gold for today; raids still pay XP and cards.' }) : null,
+        ]),
+      ]);
+    },
+  };
+}
+
+async function startWildRaid(button) {
+  const v = state.scouting?.wild;
+  if (!v || !state.deck.length) return;
+  setBusy(button, true, 'Marching out…');
+  try {
+    const server = await loadRules();
+    if (rulesBehind(server)) throw new KeepError('Raids changed in this update and need one database step: run sql/2026-12-kindlekeep-raids.sql in the Supabase SQL editor, then reload.');
+    if (!rulesMatch(server)) throw new KeepError('Raid rules changed since this page loaded. Reload the page, then raid again.');
+    const res = await call('game_wild_start', {
+      p_profile: state.profile.id, p_slot: v.slot, p_deck: state.deck, p_layout: v.camp.layout, p_defenders: v.camp.defenders,
+    }, 'Couldn’t start the raid.');
+    try { localStorage.setItem(deckStore(), JSON.stringify(state.deck)); } catch { /* a convenience only */ }
+    closeSheet();
+    beginWildRaid(res.raid, v);
+  } catch (error) {
+    setBusy(button, false);
+    toast(error.message, { type: 'error' });
+  }
+}
+
+function beginWildRaid(raid, v) {
+  let won = 0;
+  renderRaidBar();
+  refs.place.hidden = true;
+  scene.suspend(true);
+  const opts = wildOpts(v);
+  state.raid = openRaid({
+    mode: 'live',
+    attack: raid,
+    P,
+    title: v.name,
+    subtitle: `${difficultyOf(v.slot)} · power ${v.power} · up to ${formatNumber(opts.goldAt(100))} gold`,
+    defs: state.types,
+    levels: state.levels,
+    flag: state.scouting?.profile.avatar_color,
+    inert: refs.keep,
+    wild: opts,
+    async finish(record) {
+      const res = await call('game_wild_finish', {
+        p_profile: state.profile.id, p_raid: raid.id, p_deploys: record.deploys, p_destroyed: record.destroyed, p_ticks: record.ticks, p_fallen: record.fallen ?? [],
+      }, 'Couldn’t save the raid.');
+      if (res?.abandoned) return res;
+      if (res?.wallet) setWallet(res.wallet);
+      if (res?.today && state.wild.data) state.wild.data.today = res.today;
+      won = res?.raid?.stars ?? 0;
+      return { attack: res.raid, today: res.today, fought: res.fought };
+    },
+    onClose() {
+      state.raid = null;
+      scene.suspend(false);
+      if (won > 0) setTimeout(() => life?.react('celebrate'), 600);
+      stopScouting();
+      renderTabs();
+      // back to the map, with the village as it now is
+      openWildLands();
+    },
+  });
+}
+
+async function replayWild(id) {
+  let row;
+  try {
+    row = (await read(supabase.from('game_wild_raids').select('*').eq('id', id), 'Couldn’t load that raid.'))[0];
+  } catch (error) {
+    toast(error.message, { type: 'error' });
+    return;
+  }
+  if (!row?.layout) { toast('That raid’s replay has been cleared: only the last few keep one.', { type: 'info' }); return; }
+  if (row.sim_version !== BALANCE.version) toast('This raid was recorded under older rules, so its replay may play out differently.', { type: 'info', duration: 4000 });
+  const v = { slot: row.slot, rank: row.rank, power: row.power, week: row.week, name: wildName(row.slot, row.rank, row.week) };
+  leaveWildMap();
+  scene.suspend(true);
+  state.raid = openRaid({
+    mode: 'replay',
+    attack: { ...row, gold_stolen: row.gold },
+    P,
+    title: v.name,
+    subtitle: `${row.stars} star${row.stars === 1 ? '' : 's'}, ${row.destruction}%, ${formatNumber(row.gold)} gold`,
+    defs: state.types,
+    levels: state.levels,
+    flag: cssVar(`--wild-${row.slot}`),
+    inert: refs.keep,
+    wild: wildOpts(v),
+    onClose() {
+      state.raid = null;
+      scene.suspend(false);
+      showWildMap();
+    },
+  });
 }
 
 /* --- the deck --- */
@@ -1194,7 +1485,7 @@ function renderDeckSheet() {
   const avg = state.deck.length
     ? (state.deck.reduce((sum, k) => sum + troopAt(k).energy, 0) / state.deck.length).toFixed(1)
     : '–';
-  const left = state.scouting?.revenge ? 1 : raidsLeft();
+  const left = state.scouting?.revenge || state.scouting?.wild ? 1 : raidsLeft();
   const body = el('div', { class: 'keep-sheet__body' }, [
     el('p', { class: 'deck-time' }, [raidTimeChip(state.scouting.time ?? raidTimeOf(state.scouting.buildings))]),
     bringLine(),
@@ -1207,7 +1498,7 @@ function renderDeckSheet() {
       type: 'button',
       disabled: !state.deck.length || !left,
       onclick: (e) => startRaid(e.currentTarget),
-    }, [state.scouting?.revenge ? `Take revenge on ${target.name} (free)` : left ? `Raid ${target.name} · 🎟️ 1 of ${left}` : 'No raid tickets left']),
+    }, [state.scouting?.wild ? `Raid ${wildThe(state.scouting.wild)} (free)` : state.scouting?.revenge ? `Take revenge on ${target.name} (free)` : left ? `Raid ${target.name} · 🎟️ 1 of ${left}` : 'No raid tickets left']),
   ]);
   refs.sheet.append(sheetHead('Pick your troops', `${state.deck.length} of ${max} · average ${avg} energy`, {
     onClose: () => { closeSheet(); renderRaidBar(); },
@@ -1246,6 +1537,7 @@ async function loadRules() {
 }
 
 async function startRaid(button) {
+  if (state.scouting?.wild) { startWildRaid(button); return; }
   const target = state.scouting?.profile;
   const revenge = state.scouting?.revenge ?? null;
   if (!target || !state.deck.length) return;
@@ -2299,6 +2591,8 @@ function renderHelpSheet() {
       'Finish every habit for a festival in the square; with none done yet, the village is sleepy. Your streak raises a statue and feeds a flame on the town hall. Tap a villager to hear what’s on their mind, and tap a mine’s coin bubble to collect.'),
     section('🎁', 'Achievements',
       `${R.achievements.length} of them, from a first raid won to level 100. Each one opens a chest on the Rivalry sheet.`),
+    section('🗺️', 'Wild lands',
+      `On the Attack sheet, Wild lands are computer villages to raid as often as you like: no raid tickets, no trophies, no shields. A Bandit camp (easy), a Skeleton outpost, a Raider fort, a Bone keep and a Dark citadel (very hard), and every week a Warlord’s stronghold far stronger than the rest, with a boss kept home. They grow with your town hall and trophies, so there’s always something easy, something fair and something brutal. Every raid pays hero XP to each hero you bring and hero cards; gold too, by how much you destroy, up to ${formatNumber(BALANCE.wild.goldPerDay)} a day across the Wild lands, so habits stay the way to get rich. A raid with ${plural(BALANCE.wild.beatStars, 'star')} beats a village: it pays its gems, then rebuilds a rank stronger (Bandit camp II, III…). The Warlord, beaten once, is down until Monday. Spells, specials, siege, Charge! and replays work as in any raid.`),
     section('🔔', 'Notifications',
       'Raids, revenge, shields, seasons and achievements, and the other games’ moves and scores, go to the bell. The chat stays for what you write to each other.'),
     section('🎨', 'Credits',
@@ -2332,6 +2626,11 @@ function openFromLink(search) {
     openHero(params.get('hero'));
   } else if (params.get('open') === 'build') {
     enterBuildMode();
+  } else if (params.get('open') === 'wild') {
+    // the bell's Wild lands line: the Attack sheet on its Wild lands tab
+    if (state.scouting) stopScouting();
+    state.attackTab = 'wild';
+    openSheet('attack');
   } else if (['log', 'rivalry', 'help', 'campaign', 'heroes'].includes(params.get('open'))) {
     openSheet(params.get('open'));
   } else {
@@ -3633,6 +3932,7 @@ function refreshLife() {
   if (!life) return;
   const list = state.scouting ? state.scouting.buildings : state.buildings;
   life.setMode(state.scouting ? 'scout' : 'own');
+  life.setWild(Boolean(state.scouting?.wild));
   // Rio and Leah live in the owner's keep, and are there when it's scouted
   const keeper = state.scouting ? state.scouting.profile : state.profile;
   const keeperName = String(keeper?.name ?? '').trim().toLowerCase();
@@ -3841,7 +4141,7 @@ function renderSetupNeeded(error) {
 export async function initKeepPage() {
   // The 3D keep's files start downloading now, while the session and the keep load
   if (new URLSearchParams(window.location.search).get('2d') !== '1') {
-    import('./keep-3d.js?v=108').then((m) => {
+    import('./keep-3d.js?v=109').then((m) => {
       m.prefetch3d();
       // hero portraits are rendered here in 3D, and saved for every page
       enablePortraits(() => m.loadThree());

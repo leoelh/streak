@@ -15,20 +15,20 @@
  * own randomness is the sim's seeded generator, so a replay is exact.
  */
 
-import { el, clear, prefersReducedMotion, fireConfetti, countUp } from './ui.js?v=108';
-import { COIN_SVG } from './gold.js?v=108';
-import { keepSound, createRaidMusic } from './keep-sound.js?v=108';
-import { holdTips } from './keep-kit.js?v=108';
-import { BALANCE, DEFENSES, TRAPS, buildingAt, abilityCooldown } from './keep-balance.js?v=108';
-import { createBattle, createReplay, roundPos } from './keep-sim.js?v=108';
-import { releaseCanvases, blob, graphics } from './keep-paint.js?v=108';
-import { createBaseScene } from './keep-scene.js?v=108';
-import { TILE, TILT, drawCharacter, characterCanvas, rgba, mix, readKeepPalette } from './keep-art.js?v=108';
-import { HEIGHTS } from './keep-art-buildings.js?v=108';
-import { characterInfo, formatNumber, GUARDS } from './keep-data.js?v=108';
-import { leagueOf, leagueBadge } from './keep-league.js?v=108';
-import { createVillage } from './keep-life.js?v=108';
-import { heroReach, drawRange as drawRangeRing } from './keep-ranges.js?v=108';
+import { el, clear, prefersReducedMotion, fireConfetti, countUp } from './ui.js?v=109';
+import { COIN_SVG } from './gold.js?v=109';
+import { keepSound, createRaidMusic } from './keep-sound.js?v=109';
+import { holdTips } from './keep-kit.js?v=109';
+import { BALANCE, DEFENSES, TRAPS, buildingAt, abilityCooldown } from './keep-balance.js?v=109';
+import { createBattle, createReplay, roundPos } from './keep-sim.js?v=109';
+import { releaseCanvases, blob, graphics } from './keep-paint.js?v=109';
+import { createBaseScene } from './keep-scene.js?v=109';
+import { TILE, TILT, drawCharacter, characterCanvas, rgba, mix, readKeepPalette } from './keep-art.js?v=109';
+import { HEIGHTS } from './keep-art-buildings.js?v=109';
+import { characterInfo, formatNumber, GUARDS } from './keep-data.js?v=109';
+import { leagueOf, leagueBadge } from './keep-league.js?v=109';
+import { createVillage } from './keep-life.js?v=109';
+import { heroReach, drawRange as drawRangeRing } from './keep-ranges.js?v=109';
 
 /** How tall each troop is drawn, in world pixels (a tile is 32 across). */
 // How tall each piece stands on the field. People have adult proportions
@@ -398,7 +398,8 @@ export function openRaid(opts) {
 
   // The defender's villagers: the bell rings, flags go red, and everyone
   // runs into the town hall while guards take torches to the walls.
-  const village = createVillage({ mode: 'raid' });
+  // (a Wild lands camp has no villagers: only its skeleton garrison, which the battle draws)
+  const village = createVillage({ mode: 'raid', wild: Boolean(opts.wild) });
   village.setLayout(attack.layout.map((b) => ({ id: b.id, type: b.type, x: b.x, y: b.y, w: b.w, h: b.h, level: b.level, building: false })));
 
   // In 3D (as the keep is), the troops, shots and the drop zone are drawn in
@@ -416,8 +417,8 @@ export function openRaid(opts) {
     three: new URLSearchParams(window.location.search).get('2d') !== '1',
     loadingText: live ? 'Marching to their keep…' : 'Setting up the replay…',
     async onThree(three) {
-      const { createRaid3d } = await import('./keep-raid3d.js?v=108');
-      const layer = await createRaid3d(three.stage, { margin: M, P: palette(), field: F, rects: dropRects, noDrop: NO_DROP, keys: [...attack.deck.map((d) => d.key), ...defenders.map((d) => d.hero ?? d.kind)].filter(Boolean) });
+      const { createRaid3d } = await import('./keep-raid3d.js?v=109');
+      const layer = await createRaid3d(three.stage, { margin: M, P: palette(), field: F, rects: dropRects, noDrop: NO_DROP, keys: [...attack.deck.map((d) => d.key), ...defenders.map((d) => d.hero ?? d.kind)].filter(Boolean), wild: Boolean(opts.wild) });
       if (closed) { layer.dispose(); return; }
       raid3d = layer;
       world3d = three.keep;
@@ -593,6 +594,8 @@ export function openRaid(opts) {
   const vaultMax = Math.max(0, Math.min(Math.floor(((attack.defender_gold ?? 0) * L.vaultPercent) / 100), (attack.defender_gold ?? 0) - L.defenderFloor));
   let lootShown = 0;
   function lootNow() {
+    // a Wild lands camp pays by how much fell, up to what's left of the day's cap (opts.wild.goldAt)
+    if (opts.wild) return opts.wild.goldAt(S.destruction);
     let mines = 0;
     for (const b of battle.buildings) if (b.destroyed && b.type === 'goldmine') mines += Math.floor(((b.stock ?? 0) * L.minePercent) / 100);
     return Math.floor((vaultMax * S.destruction) / 100) + mines;
@@ -1962,7 +1965,7 @@ export function openRaid(opts) {
     try {
       const out = await opts.finish({ deploys: S.deploys, destroyed: local.destroyed, ticks: local.ticks, fallen: local.fallen });
       if (out?.abandoned) renderResults({ abandoned: true, local });
-      else renderResults({ attack: out.attack, local });
+      else renderResults({ ...out, attack: out.attack, local });
     } catch (error) {
       renderResults({ error: error.message, local });
     }
@@ -2107,6 +2110,7 @@ export function openRaid(opts) {
     }
 
     const a = r.attack;
+    if (opts.wild) { renderWildResults(a, r, card); return; }
     const won = a.stars > 0;
     const revenge = Boolean(a.revenge_of);
     const trophies = trophyRow(a.trophies_delta ?? 0, opts.rivals?.attacker?.trophies);
@@ -2153,6 +2157,58 @@ export function openRaid(opts) {
       if (won) fireConfetti({ host: root, count: 30 + a.stars * 15 });
       keepSound.play(won ? 'fanfare' : 'lose', { gap: 0 });
     }, delay);
+    requestAnimationFrame(() => card.querySelector('.btn--primary')?.focus());
+  }
+
+  /**
+   * A Wild lands raid's results: no trophies; the gold (up to the day's
+   * cap, which it shows), XP for every hero that came, the cards, the gems
+   * for beating the village. opts.wild.describe(a) gives the words for what
+   * it paid, from the server's row.
+   */
+  function renderWildResults(a, r, card) {
+    const won = a.stars > 0;
+    const gold = el('b', { class: 'raid-results__gold num', text: '0' });
+    const vault = svg(VAULT_SVG, 'raid-vault');
+    const goldBox = el('div', { class: 'raid-results__stat raid-results__stat--gold' }, [
+      el('span', { class: 'raid-results__label', text: 'Gold' }),
+      el('span', { class: 'raid-results__value' }, [vault, gold]),
+    ]);
+    const W = opts.wild;
+    card.classList.add(won ? 'is-win' : 'is-loss');
+    const fought = r.fought !== false;
+    card.append(
+      el('p', { class: 'raid-results__ribbon', 'aria-hidden': 'true', text: won ? 'Victory!' : 'Defeat' }),
+      el('h2', { class: 'raid-results__title', id: 'raid-results-title', text: a.beaten ? `${W.name} beaten` : won ? 'Raid won' : 'The camp held' }),
+      el('p', { class: 'raid-results__sub', text: a.beaten ? W.beatenLine(a) : opts.subtitle ?? '' }),
+      starRow(a.stars, true),
+      el('div', { class: 'raid-results__stats' }, [
+        el('div', { class: 'raid-results__stat' }, [
+          el('span', { class: 'raid-results__label', text: 'Destroyed' }),
+          el('b', { class: 'raid-results__value num', text: `${a.destruction}%` }),
+        ]),
+        goldBox,
+        el('div', { class: 'raid-results__stat' }, [
+          el('span', { class: 'raid-results__label', text: 'Time' }),
+          el('b', { class: 'raid-results__value num', text: clock2((a.ticks ?? r.local.ticks) / tps) }),
+        ]),
+      ]),
+      fought ? W.rewards(a, r) : el('p', { class: 'raid-results__note', text: 'That raid ended too soon to count, so it paid nothing.' }),
+      el('h3', { class: 'raid-results__h', text: 'Troops used' }),
+      troopsUsed(a.deploys ?? S.deploys),
+      el('div', { class: 'raid-results__actions' }, [
+        el('button', { class: 'btn btn--secondary btn--lg', type: 'button', text: 'Watch replay', onclick: () => watch({ ...attack, ...a, gold_stolen: a.gold }) }),
+        el('button', { class: 'btn btn--primary btn--lg', type: 'button', text: W.back ?? 'Back to the Wild lands', onclick: () => close() }),
+      ]),
+    );
+    say(`${won ? 'Raid won' : 'The camp held'}: ${a.stars} stars, ${a.destruction}% destroyed, ${a.gold} gold.`);
+    setTimeout(() => {
+      if (closed) return;
+      countUp(gold, a.gold, { duration: 900 + Math.min(14, 4 + Math.round(a.gold / 60)) * 70, format: (v) => formatNumber(v) });
+      if (a.gold > 0) { if (reduced) coinBurst(goldBox); else lootIntoVault(card, vault, a.gold); }
+      if (won) fireConfetti({ host: root, count: 30 + a.stars * 15 });
+      keepSound.play(won ? 'fanfare' : 'lose', { gap: 0 });
+    }, reduced ? 0 : 520);
     requestAnimationFrame(() => card.querySelector('.btn--primary')?.focus());
   }
 

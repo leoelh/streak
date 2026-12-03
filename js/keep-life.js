@@ -30,13 +30,13 @@
  * always happen. Reduced motion holds everything still.
  */
 
-import { TILE, TILT, drawCharacter } from './keep-art.js?v=108';
-import { villagerLook } from './keep-rig.js?v=108';
-import { footprint, heightOf } from './keep-art-buildings.js?v=108';
-import { rgba, mix, circle, ellipse, line, blob, rrect, paint, hash2, TAU } from './keep-paint.js?v=108';
-import { BALANCE } from './keep-balance.js?v=108';
-import { VILLAGER_LINES, VILLAGERS, GUARD_NAMES, PERSONALITY_LINES, TIME_LINES, CAT_LINES, TRAVELLERS } from './keep-data.js?v=108';
-import { keepSound } from './keep-sound.js?v=108';
+import { TILE, TILT, drawCharacter } from './keep-art.js?v=109';
+import { villagerLook } from './keep-rig.js?v=109';
+import { footprint, heightOf } from './keep-art-buildings.js?v=109';
+import { rgba, mix, circle, ellipse, line, blob, rrect, paint, hash2, TAU } from './keep-paint.js?v=109';
+import { BALANCE } from './keep-balance.js?v=109';
+import { VILLAGER_LINES, VILLAGERS, GUARD_NAMES, PERSONALITY_LINES, TIME_LINES, CAT_LINES, TRAVELLERS } from './keep-data.js?v=109';
+import { keepSound } from './keep-sound.js?v=109';
 
 const V = BALANCE.village;
 const D = TILE * TILT;
@@ -582,8 +582,10 @@ function drawWagon(c, x, y, P, t) {
  * mode: 'own' (my keep: everything), 'scout' (someone else's: they go about
  * their day, no mood), 'raid' (a battle: they run into the town hall).
  */
-export function createVillage({ mode: startMode = 'own' } = {}) {
+export function createVillage({ mode: startMode = 'own', wild: startWild = false } = {}) {
   let mode = startMode;
+  // A Wild lands camp: no villagers, cats, chickens or passers-by, only its skeleton garrison (setWild)
+  let wild = startWild;
   const raid = mode === 'raid';
   const blocked = new Uint8Array(CELLS);   // 1 building, 2 wall, 3 a prop, 4 something low (a bench, a flower bed)
   const onPath = new Uint8Array(CELLS);    // 1 where a stone path runs: cheaper to plan along, quicker to walk
@@ -1033,6 +1035,7 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
     const room = houses.reduce((sum, h) => sum + (h.room ?? 0), 0);
     // the server's headcount when there is one (habits bring villagers and send them away)
     const n = Math.min(V.villagers.max, population ?? (V.villagers.base + (th - 1) * V.villagers.perTownHall + room));
+    if (wild) return 0;
     if (raid) return Math.min(n, low ? V.villagers.lowMin + 2 : 10);
     return low ? Math.max(V.villagers.lowMin, Math.round(n * V.villagers.lowShare)) : n;
   }
@@ -1746,7 +1749,7 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
       for (const pet of pets) { pet.on = mood.streak >= (V.pets[pet.kind] ?? Infinity); if (pet.on) stepPet(pet, dt); }
     }
     // passers-by: in the day, one more every few seconds, up to the cap
-    if (!raid && !night && !alarm && dayPart === 'day' && now >= nextPasser) {
+    if (!raid && !wild && !night && !alarm && dayPart === 'day' && now >= nextPasser) {
       const P_ = V.passersby;
       nextPasser = now + P_.every[0] + (P_.every[1] - P_.every[0]) * hash2(Math.floor(now), 87);
       const cap = low ? P_.lowCount : P_.count;
@@ -2108,6 +2111,14 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
     setGuards(list) { guardList = list ?? []; populate(); },
     /** Rio and Leah live in this keep (the owner's: setCats(true)), and come along when it's scouted. */
     setCats(on) { catsOn = Boolean(on) && !raid; },
+    /** A Wild lands camp (scouting one, or raiding it): only its garrison, drawn as skeletons. */
+    setWild(on) {
+      if (wild === Boolean(on)) return;
+      wild = Boolean(on);
+      if (wild) { for (const v of pool) if (v.i < GUARD_FROM) { v.active = false; } for (const v of pool) if (v.i >= PASSER_FROM) v.active = false; }
+      populate();
+    },
+    get wild() { return wild; },
     /** The travelling merchant is at the market today; `onTap` opens his wares. */
     setMerchant(on, onTap = null) { merchantHere = Boolean(on); onMerchant = onTap; buildPropItems(); },
     /** A villager from another keep comes to visit for a while. */
@@ -2156,7 +2167,7 @@ export function createVillage({ mode: startMode = 'own' } = {}) {
           x: f.x + f.w * (0.18 + (k / Math.max(1, list.length - 1)) * 0.64), y: f.y + f.d + 8 + (k % 2) * 4,
         }));
       }
-      return { pool, cats: catsOn && !raid ? cats : [], pets: !raid && mode === 'own' ? pets.filter((p) => p.on) : [], chickens: raid ? [] : chickens, heroes: spots, wagon: props.wagon, raid };
+      return { pool, cats: catsOn && !raid && !wild ? cats : [], pets: !raid && !wild && mode === 'own' ? pets.filter((p) => p.on) : [], chickens: raid || wild ? [] : chickens, heroes: wild ? [] : spots, wagon: props.wagon, raid, wild };
     },
     /** 'clear' | 'rain' | 'snow': the sky the 3D keep draws. */
     weatherKind: () => (raid ? 'clear' : weather.kind),

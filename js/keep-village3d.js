@@ -20,7 +20,7 @@
  * heroes by the hall.
  */
 
-import { loadCast, villagerLook, BODY, SIZES, createAnimal, animalMaterials, groundOf, heroLook } from './keep-actors.js?v=108';
+import { loadCast, villagerLook, BODY, SIZES, createAnimal, animalMaterials, groundOf, heroLook, wildLookKey } from './keep-actors.js?v=109';
 
 /** The clip for what a person is doing (keep-life's anim and doing). */
 function clipFor(v) {
@@ -55,6 +55,10 @@ const DEFENDERS = {
   crossbow: { body: 'Rogue', gear: [['crossbow_2handed', 'r']], idle: 'Ranged_2H_Aiming', aim: 'Ranged_2H_Aiming', shoot: 'Ranged_2H_Shoot', shot: 'bolt' },
   watchtower: { body: 'Rogue_Hooded', gear: [['bow_withString', 'l']], idle: 'Idle_B', aim: 'Ranged_Bow_Aiming_Idle', draw: 'Ranged_Bow_Draw', shoot: 'Ranged_Bow_Release', shot: 'arrow' },
   magetower: { body: 'Mage', gear: [['staff', 'r']], idle: 'Idle_A', aim: 'Ranged_Magic_Spellcasting', shoot: 'Ranged_Magic_Shoot', shot: 'magic' },
+};
+/** In a Wild lands camp the defences are manned by skeletons (HERO_LOOKS' wild_tower and wild_mage). */
+const WILD_DEFENDERS = {
+  archer: 'wild_tower', crossbow: 'wild_tower', watchtower: 'wild_tower', magetower: 'wild_mage',
 };
 /** What the keep's guards and the heroes carry. */
 const GUARD_GEAR = {
@@ -156,23 +160,28 @@ export async function createVillage3d(stage, P) {
   const outward = (p, hall) => Math.atan2(p.x - hall.x, p.z - hall.z);
   const sweep = (d, k = 1) => Math.sin(now * (0.18 + d.seed * 0.12) + d.seed * 40) * LOOK * k;
 
-  function updateDefenders(perches, view, dt, hall = { x: 16, z: 16 }) {
+  function updateDefenders(perches, view, dt, hall = { x: 16, z: 16 }, wild = false) {
     const seen = new Set();
     for (const p of perches ?? []) {
-      const cfg = DEFENDERS[p.type];
-      if (!cfg) continue;
-      seen.add(p.id);
-      let d = defenders.get(p.id);
+      const base = DEFENDERS[p.type];
+      if (!base) continue;
+      // a Wild lands camp: the same post, a skeleton on it (its body is fetched the first time)
+      const wl = wild ? heroLook(WILD_DEFENDERS[p.type]) : null;
+      if (wl && !cast.has(wl.body)) { cast.need([wl.body]).catch(() => {}); continue; }
+      const cfg = wl ? { ...base, body: wl.body, gear: wl.gear, idle: wl.idle, aim: wl.attack, draw: null, shoot: wl.shot ?? base.shoot } : base;
+      const key = `${p.id}:${wild ? 'w' : ''}`;
+      seen.add(key);
+      let d = defenders.get(key);
       if (!d) {
-        const actor = cast.person({ body: cfg.body, height: SIZES.defender });
-        for (const [key, hand] of cfg.gear) actor.hold(cast.gear(key), hand);
+        const actor = wl ? cast.hero(WILD_DEFENDERS[p.type], SIZES.defender) : cast.person({ body: cfg.body, height: SIZES.defender });
+        if (!wl) for (const [k, hand] of cfg.gear) actor.hold(cast.gear(k), hand);
         group.add(actor.object);
         // to start with, looking out from the middle of the keep
         const yaw = outward(p, hall);
         actor.face(yaw);
         actor.play(cfg.idle, 0);
         d = { actor, cfg, id: p.id, seed: p.seed, yaw, next: now + 1 + rnd(p.seed, 1) * 4, mode: 'idle', until: 0, target: null };
-        defenders.set(p.id, d);
+        defenders.set(key, d);
       }
       d.x = p.x; d.z = p.z; d.y = p.y;
       d.actor.place(p.x, p.z, p.y);
@@ -205,6 +214,9 @@ export async function createVillage3d(stage, P) {
     for (const [id, d] of defenders) if (!seen.has(id)) { group.remove(d.actor.object); d.actor.dispose(); defenders.delete(id); }
   }
 
+  // defenders are kept by perch id and whether the camp is wild (a skeleton or a person on the same post)
+  const defOf = (id) => defenders.get(`${id}:`) ?? defenders.get(`${id}:w`);
+
   function makeTorch() {
     const g = new THREE.Group();
     const stick = new THREE.Mesh(torchGeo.stick, torchMats.stick);
@@ -231,6 +243,13 @@ export async function createVillage3d(stage, P) {
     }
     return { key: `g:${v.key}`, look: { body: BODY[v.key] ?? 'Knight', height: SIZES.guard } };
   }
+  /** A Wild lands guard: its skeleton look (HERO_LOOKS wild_*), or null until that body has loaded. */
+  function wildGuard(v) {
+    const lk = wildLookKey(v.key);
+    const look = heroLook(lk);
+    if (!cast.has(look.body)) { cast.need([look.body]).catch(() => {}); return null; }
+    return lk;
+  }
 
   function track(map, o, make, x, z, y, dt) {
     let e = map.get(o);
@@ -255,7 +274,7 @@ export async function createVillage3d(stage, P) {
       const dt = lastT === null ? 0 : Math.min(0.1, Math.max(0, f.t - lastT));
       lastT = f.t;
       now = f.t;
-      updateDefenders(f.perches, f.view, dt, f.hall ?? undefined);
+      updateDefenders(f.perches, f.view, dt, f.hall ?? undefined, Boolean(scene?.wild));
       stepShots();
       if (!scene) { for (const [v, e] of people) e.actor.object.visible = false; return; }
       const view = f.view;
@@ -265,10 +284,12 @@ export async function createVillage3d(stage, P) {
       for (const v of scene.pool) {
         if (!v.active || v.hidden) continue;
         const [x, z, y] = groundOf(v.x + (v.ix ?? 0) + (v.sx ?? 0), v.y + (v.iy ?? 0) + (v.sy ?? 0), v.lift ?? 0);
-        const { key, look } = lookFor(v);
+        const wl = scene.wild && v.key !== 'villager' ? wildGuard(v) : null;
+        if (scene.wild && v.key !== 'villager' && !wl) continue;
+        const { key, look } = wl ? { key: `w:${wl}`, look: null } : lookFor(v);
         let entry = people.get(v);
         if (entry && entry.key !== key) { group.remove(entry.actor.object); entry.actor.dispose(); people.delete(v); entry = null; }
-        const { e, dx, dz, step } = track(people, v, () => cast.person(look), x, z, y, dt);
+        const { e, dx, dz, step } = track(people, v, () => (wl ? cast.hero(wl, SIZES.guard) : cast.person(look)), x, z, y, dt);
         e.key = key;
         seen.add(v);
         const shown = inView(view, x, z);
@@ -279,9 +300,12 @@ export async function createVillage3d(stage, P) {
         // a torch in the right hand while it carries one, flickering
         if (!e.geared) {
           e.geared = true;
+          if (wl) { e.gearR = null; }
+          else {
           const g = GUARD_GEAR[v.key];
           if (g?.r) { e.gearR = cast.gear(g.r); e.actor.hold(e.gearR, 'r'); }
           if (g?.l) e.actor.hold(cast.gear(g.l), 'l');
+          }
         }
         const torch = v.item === 'torch';
         if (torch && !e.torch) { e.torch = makeTorch(); e.actor.hold(e.torch, 'r'); }
@@ -363,9 +387,9 @@ export async function createVillage3d(stage, P) {
      * there. shoot(kind, from, to) sends any shot ('ball' for the cannon).
      */
     defend: {
-      aim(id, x, z) { const d = defenders.get(id); if (d) d.target = { x, z, at: now }; },
+      aim(id, x, z) { const d = defOf(id); if (d) d.target = { x, z, at: now }; },
       fire(id, x, z, quiet = false) {
-        const d = defenders.get(id);
+        const d = defOf(id);
         if (!d) return false;
         d.target = { x, z, at: now };
         d.yaw = Math.atan2(x - d.x, z - d.z);
@@ -377,7 +401,7 @@ export async function createVillage3d(stage, P) {
         return true;
       },
       shoot(kind, from, to) { shot(kind, from, to); },
-      get list() { return [...defenders.keys()]; },
+      get list() { return [...defenders.values()].map((d) => d.id); },
       /** For tests: each defender's facing now and the way out from the town hall (radians). */
       facing(hall) { return [...defenders.values()].map((d) => ({ id: d.id, now: d.actor.object.rotation.y, out: outward(d, hall) })); },
     },

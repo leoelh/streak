@@ -313,6 +313,16 @@
   --league-crystal-hi:  #cdbdff;
   --league-legend:      #dc3f2a;
   --league-legend-hi:   #ffb65c;
+  /* Wild lands: each village's banner and badge */
+  --wild-bandit:        #b5793a;
+  --wild-skeleton:      #8c8f86;
+  --wild-raider:        #c0432f;
+  --wild-bone:          #6f6a8f;
+  --wild-citadel:       #3b2f57;
+  --wild-warlord:       #a31d2b;
+  --wild-trim:          #f3d27a;
+  --wild-map-ground:    #8cbf5c;
+  --wild-map-road:      #c9a46a;
   --keep-shield:        #6fd3ff;
   --keep-shield-rim:    #eafcff;
   /* Kindlekeep's people: skin, hair, natural dyes, metal and leather; warm sun, cool shade */
@@ -537,6 +547,15 @@
   --league-crystal-hi:  #cdbdff;
   --league-legend:      #e0472f;
   --league-legend-hi:   #ffb65c;
+  --wild-bandit:        #c78a48;
+  --wild-skeleton:      #a3a69b;
+  --wild-raider:        #d4553f;
+  --wild-bone:          #8a84ad;
+  --wild-citadel:       #5b4a82;
+  --wild-warlord:       #c42a3a;
+  --wild-trim:          #f3d27a;
+  --wild-map-ground:    #4f7a3a;
+  --wild-map-road:      #9a7a4c;
   --keep-shield:        #5cc4ff;
   --keep-shield-rim:    #d8f6ff;
   /* Kindlekeep's people: skin, hair, natural dyes, metal and leather; warm sun, cool shade */
@@ -751,6 +770,15 @@
     --league-crystal-hi:  #cdbdff;
     --league-legend:      #e0472f;
     --league-legend-hi:   #ffb65c;
+    --wild-bandit:        #c78a48;
+    --wild-skeleton:      #a3a69b;
+    --wild-raider:        #d4553f;
+    --wild-bone:          #8a84ad;
+    --wild-citadel:       #5b4a82;
+    --wild-warlord:       #c42a3a;
+    --wild-trim:          #f3d27a;
+    --wild-map-ground:    #4f7a3a;
+    --wild-map-road:      #9a7a4c;
     --keep-shield:        #5cc4ff;
     --keep-shield-rim:    #d8f6ff;
     /* Kindlekeep's people: skin, hair, natural dyes, metal and leather; warm sun, cool shade */
