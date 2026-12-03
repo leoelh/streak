@@ -35,7 +35,7 @@
 
 import {
   BALANCE, DEFENSES, TRAPS, PASSIVE, countsToward, troopAt, buildingAt, abilityAt, guardAt, serverRules, toolsFor, raidGrowth, levelFactor, raidSeconds, battleRules,
-} from './keep-balance.js?v=110';
+} from './keep-balance.js?v=111';
 
 export function mulberry32(seed) {
   let a = seed >>> 0;

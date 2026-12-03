@@ -25,42 +25,43 @@
  * hero's raid special, and a tip in the defence log on where raids came from.
  */
 
-import './keep-debug.js?v=110';   // ?debug=1 only: the memory overlay; first, to see every canvas
-import { supabase, describeError } from './supabase.js?v=110';
-import { requireSession } from './auth.js?v=110';
-import { requireActiveProfile, listProfiles } from './profiles.js?v=110';
-import { el, clear, toast, setBusy, applyProfileTheme, emptyState, initials, skeletonList, fireConfetti } from './ui.js?v=110';
-import { announceWallet, COIN_SVG } from './gold.js?v=110';
-import { deviceTimezone, openChest } from './rewards.js?v=110';
-import { initNotifications, refreshNotifications, notify } from './notifications.js?v=110';
-import { createVillage } from './keep-life.js?v=110';
-import { enablePortraits, warmPortraits, heroViewer } from './keep-portraits.js?v=110';
-import { leagueBadge, leagueOf, nextLeague, spanText, shieldLeft, seasonName, LEAGUES } from './keep-league.js?v=110';
-import { drawShieldDome } from './keep-world.js?v=110';
+import './keep-debug.js?v=111';   // ?debug=1 only: the memory overlay; first, to see every canvas
+import { supabase, describeError } from './supabase.js?v=111';
+import { requireSession } from './auth.js?v=111';
+import { requireActiveProfile, listProfiles } from './profiles.js?v=111';
+import { el, clear, toast, setBusy, applyProfileTheme, emptyState, initials, skeletonList, fireConfetti } from './ui.js?v=111';
+import { announceWallet, COIN_SVG } from './gold.js?v=111';
+import { deviceTimezone, openChest } from './rewards.js?v=111';
+import { initNotifications, refreshNotifications, notify } from './notifications.js?v=111';
+import { createVillage } from './keep-life.js?v=111';
+import { enablePortraits, warmPortraits, heroViewer } from './keep-portraits.js?v=111';
+import { leagueBadge, leagueOf, nextLeague, spanText, shieldLeft, seasonName, LEAGUES } from './keep-league.js?v=111';
+import { drawShieldDome } from './keep-world.js?v=111';
 import {
   GAME_NAME, CHARACTERS, RARITIES, BUILDING_INFO, BUILDERS, MAX_CHARACTER_LEVEL, GRID, GUARDS, BUILD_CATEGORIES, categoryOf, PAINTABLE,
   characterInfo, statsAt, levelNow, isBuilding, secondsLeft, formatDuration, gemsToFinish,
   mineStock, formatNumber, unlockText, unlockShort,
-} from './keep-data.js?v=110';
-import { readKeepPalette, characterCanvas, paintPortrait, TILE, TILT } from './keep-art.js?v=110';
-import { buildingIcon } from './keep-art-buildings.js?v=110';
-import { createBaseScene } from './keep-scene.js?v=110';
+} from './keep-data.js?v=111';
+import { readKeepPalette, characterCanvas, paintPortrait, TILE, TILT } from './keep-art.js?v=111';
+import { buildingIcon } from './keep-art-buildings.js?v=111';
+import { createBaseScene } from './keep-scene.js?v=111';
 import {
   BALANCE, buildingAt, troopAt, rulesMatch, rulesBehind, DEFENSES, TRAPS, wallMaterial, clearCost, landRulesMatch,
   upgradeCost, smithDiscount,
   campaignRulesMatch, rivalryRulesMatch, trophyPreview, achievementInfo, abilityCooldown, toolsFor,
   raidSeconds, clockText, wildRulesMatch,
-} from './keep-balance.js?v=110';
-import { wildLayout, wildName, wildPayPreview, difficultyOf } from './keep-wild.js?v=110';
-import { openWildMap, villageName } from './keep-wildmap.js?v=110';
-import { openRaid, shortName } from './keep-battle.js?v=110';
-import { openCampaign, mapThumbnail } from './keep-campaign.js?v=110';
-import { openWorldMap } from './keep-worldmap.js?v=110';
-import { WORLDS, levelSpec, dailySpec, endlessSpec, weeklySpec, fromIndex, indexOf } from './keep-levels.js?v=110';
-import { heroStats, heroLevelFor } from './keep-td.js?v=110';
-import { keepSound } from './keep-sound.js?v=110';
-import { releaseCanvases, graphics, setGraphics } from './keep-paint.js?v=110';
-import { rangeOf, heroReach } from './keep-ranges.js?v=110';
+} from './keep-balance.js?v=111';
+import { wildLayout, wildName, wildPayPreview, difficultyOf } from './keep-wild.js?v=111';
+import { openWildMap, villageName } from './keep-wildmap.js?v=111';
+import { openRaid, shortName } from './keep-battle.js?v=111';
+import { openCampaign, mapThumbnail, spritesFor } from './keep-campaign.js?v=111';
+import { enableSprites, prepareSprites } from './keep-sprites.js?v=111';
+import { openWorldMap } from './keep-worldmap.js?v=111';
+import { WORLDS, levelSpec, dailySpec, endlessSpec, weeklySpec, fromIndex, indexOf } from './keep-levels.js?v=111';
+import { heroStats, heroLevelFor } from './keep-td.js?v=111';
+import { keepSound } from './keep-sound.js?v=111';
+import { releaseCanvases, graphics, setGraphics } from './keep-paint.js?v=111';
+import { rangeOf, heroReach } from './keep-ranges.js?v=111';
 
 const NOT_SET_UP = new Set(['PGRST202', '42883', '42P01', 'PGRST205']);
 
@@ -3824,6 +3825,32 @@ function applyCampaignResult(mode, at, saved) {
 
 let campaignStarting = false;
 
+/**
+ * Makes a level's sprite sheets with a loading bar over everything, and
+ * never holds the level up for long: after SPRITE_WAIT_MS it starts anyway
+ * (the painted figures stand in for any not ready yet).
+ */
+const SPRITE_WAIT_MS = 12000;
+async function spritesWithBar(list, world) {
+  const fill = el('span', { class: 'sprite-load__fill' });
+  const box = el('div', { class: 'sprite-load', role: 'status', 'aria-live': 'polite' }, [
+    el('p', { class: 'sprite-load__text', text: 'Gathering the troops…' }),
+    el('span', { class: 'sprite-load__bar' }, [fill]),
+  ]);
+  let shown = false;
+  // only shown if it takes a moment (sheets already made come back at once)
+  const showTimer = setTimeout(() => { shown = true; document.body.append(box); }, 250);
+  try {
+    await Promise.race([
+      prepareSprites(list, world, (k) => { fill.style.transform = `scaleX(${k.toFixed(3)})`; }),
+      new Promise((r) => setTimeout(r, SPRITE_WAIT_MS)),
+    ]);
+  } catch { /* the painted figures stand in */ } finally {
+    clearTimeout(showTimer);
+    if (shown) box.remove();
+  }
+}
+
 async function startCampaign(mode, at, button) {
   if (campaignStarting || state.battleOpen) return;
   if (state.campaign.stale) { toast('The campaign’s rules were updated. Reload the page first.', { type: 'error' }); return; }
@@ -3855,6 +3882,8 @@ async function startCampaign(mode, at, button) {
     scene.suspend(true);
     refs.keep.inert = true;
     worldMap?.hide(true);
+    // the level's figures, made from the 3D models (or read back from the last time): a short bar
+    await spritesWithBar(spritesFor(spec, hero.character), spec.world ?? 1);
     openCampaign({
       spec,
       heroKey: hero.character,
@@ -4193,10 +4222,12 @@ function renderSetupNeeded(error) {
 export async function initKeepPage() {
   // The 3D keep's files start downloading now, while the session and the keep load
   if (new URLSearchParams(window.location.search).get('2d') !== '1') {
-    import('./keep-3d.js?v=110').then((m) => {
+    import('./keep-3d.js?v=111').then((m) => {
       m.prefetch3d();
       // hero portraits are rendered here in 3D, and saved for every page
       enablePortraits(() => m.loadThree());
+      // ...and the campaign's figures, from the same 3D models (keep-sprites.js)
+      enableSprites(() => m.loadThree());
       // the rest are made in the background once the keep has settled (a card asks for its own at once)
       setTimeout(() => warmPortraits(CHARACTERS.map((c) => c.key)), 6000);
     }).catch(() => {});

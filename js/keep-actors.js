@@ -19,8 +19,8 @@
  * in diagonal pairs), sitting, and a curl-up.
  */
 
-import { loadModel, toX, toZ, ELEVATION } from './keep-3d.js?v=110';
-import { TILE } from './keep-art.js?v=110';
+import { loadModel, toX, toZ, ELEVATION } from './keep-3d.js?v=111';
+import { TILE } from './keep-art.js?v=111';
 
 /**
  * How tall people stand, in tiles, next to buildings: a cottage is about 1.9
@@ -386,6 +386,25 @@ function createPerson(THREE, root, clips, natural, look) {
     /** Sets where it stands: tiles, and how high (tiles). */
     place(x, z, y = 0) { holder.position.set(x, y, z); },
     face(y) { yaw = y; wantYaw = y; holder.rotation.y = y; },
+    /**
+     * Holds a clip still at a share k (0–1) of its length, nothing blended:
+     * one frame of a sprite sheet (keep-sprites.js). Returns false if the
+     * rig has no such clip.
+     */
+    pose(name, k) {
+      if (!clips.has(name)) return false;
+      mixer.stopAllAction();
+      const a = action(name);
+      a.reset();
+      a.setEffectiveTimeScale(1);
+      a.setEffectiveWeight(1);
+      a.play();
+      a.time = Math.max(0, Math.min(1, k)) * a.getClip().duration * 0.999;
+      current = a;
+      currentName = name;
+      mixer.update(0);
+      return true;
+    },
     /**
      * Puts something in a hand ('r' or 'l'), or takes it away (null). It's
      * in the model's own units (a character is 2.35 tall) and follows the

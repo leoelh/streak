@@ -9681,6 +9681,17 @@ button.keep-chip:active { transform: scale(0.94); }
 .wild-rewards b { font-family: var(--font-mono); }
 .wild-rewards .is-full b { color: var(--keep-btn-gold); }
 
+/* The campaign's figures being made from the 3D models (keep-sprites.js), before a level */
+.sprite-load {
+  position: fixed; inset: 0; z-index: calc(var(--z-game) + 1);
+  display: grid; place-content: center; gap: var(--space-3); justify-items: center;
+  background: color-mix(in srgb, var(--keep-hud) 92%, transparent); color: var(--keep-hud-text);
+}
+.sprite-load__text { font-family: var(--font-game); font-size: 1.3rem; }
+.sprite-load__bar { display: block; width: min(240px, 70vw); height: 12px; border-radius: var(--radius-pill); background: color-mix(in srgb, var(--keep-hud-text) 20%, transparent); overflow: hidden; }
+.sprite-load__fill { display: block; height: 100%; background: var(--keep-btn-gold); transform: scaleX(0); transform-origin: left; transition: transform 160ms var(--ease-out); }
+@media (prefers-reduced-motion: reduce) { .sprite-load__fill { transition: none; } }
+
 /* ==========================================================================
    Form fields on touch screens — keep this last in the file
    iPhone Safari zooms the whole page in on any field under 16px and leaves it

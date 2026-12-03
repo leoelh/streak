@@ -17,12 +17,12 @@
  * bigger and grander than the one before.
  */
 
-import { TILE, TILT, drawCharacter, coin } from './keep-art.js?v=110';
-import { paintTree } from './keep-world.js?v=110';
+import { TILE, TILT, drawCharacter, coin } from './keep-art.js?v=111';
+import { paintTree } from './keep-world.js?v=111';
 import {
   TAU, rgba, mix, shade, rrect, circle, ellipse, poly, pathOf, line, paint, litGrad, texture,
   blob, sprite, drawSprite, bucketFor, seeded, gameText, canvasScale,
-} from './keep-paint.js?v=110';
+} from './keep-paint.js?v=111';
 
 const LW = 1.4;   // outline width in world pixels
 
@@ -709,7 +709,7 @@ ART.archer = {
   smoke: () => [],
   live(c, f, P, level, o) {
     const g = this.geometry(f, level);
-    drawCharacter(c, 'archer', g.cx, g.top + 8, 30, P, { shadow: false, t: o.t, seed: f.x, facing: Math.sin(o.t * 0.3 + f.x) > 0 ? 1 : -1, anim: o.attack ? 'attack' : 'idle', phase: o.attack ?? 0 });
+    (o.figure ?? drawCharacter)(c, 'archer', g.cx, g.top + 8, 30, P, { shadow: false, t: o.t, seed: f.x, facing: Math.sin(o.t * 0.3 + f.x) > 0 ? 1 : -1, anim: o.attack ? 'attack' : 'idle', phase: o.attack ?? 0 });
     // The rail and roof are part of the still sprite's "front" layer.
   },
 };
@@ -1045,7 +1045,7 @@ ART.watchtower = {
   live(c, f, P, level, o) {
     const g = this.geometry(f, level);
     // a lookout with a spyglass, scanning the sky
-    drawCharacter(c, 'archerguard', g.cx, g.top + 8, 26, P, { shadow: false, t: o.t, seed: f.x + 3, facing: Math.sin(o.t * 0.4 + f.y) > 0 ? 1 : -1, anim: o.attack ? 'attack' : 'idle', phase: o.attack ?? 0 });
+    (o.figure ?? drawCharacter)(c, 'archerguard', g.cx, g.top + 8, 26, P, { shadow: false, t: o.t, seed: f.x + 3, facing: Math.sin(o.t * 0.4 + f.y) > 0 ? 1 : -1, anim: o.attack ? 'attack' : 'idle', phase: o.attack ?? 0 });
   },
 };
 

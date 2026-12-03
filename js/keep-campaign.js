@@ -10,27 +10,28 @@
  * (keep.js) through `finish`; nothing here decides gold.
  */
 
-import { el, clear, prefersReducedMotion, fireConfetti, toast } from './ui.js?v=110';
-import { holdTips } from './keep-kit.js?v=110';
-import { COIN_SVG } from './gold.js?v=110';
-import { BALANCE } from './keep-balance.js?v=110';
-import { createBattle, towerStats, heroStats, heroLevelFor, enemyDef } from './keep-td.js?v=110';
-import { prepareLevelMap, MAP_W, MAP_H } from './keep-maps.js?v=110';
-import { drawCharacter, characterCanvas, readKeepPalette, rgba, worldSkin, ENEMY_ART } from './keep-art.js?v=110';
-import { biome } from './keep-campaign-art.js?v=110';
-import { drawTowerArt } from './keep-art-buildings.js?v=110';
-import { drawTree } from './keep-world.js?v=110';
+import { el, clear, prefersReducedMotion, fireConfetti, toast } from './ui.js?v=111';
+import { holdTips } from './keep-kit.js?v=111';
+import { COIN_SVG } from './gold.js?v=111';
+import { BALANCE } from './keep-balance.js?v=111';
+import { createBattle, towerStats, heroStats, heroLevelFor, enemyDef } from './keep-td.js?v=111';
+import { prepareLevelMap, MAP_W, MAP_H } from './keep-maps.js?v=111';
+import { drawCharacter, characterCanvas, readKeepPalette, rgba, worldSkin, ENEMY_ART } from './keep-art.js?v=111';
+import { drawFigure, spriteKey, releaseSprites } from './keep-sprites.js?v=111';
+import { biome } from './keep-campaign-art.js?v=111';
+import { drawTowerArt } from './keep-art-buildings.js?v=111';
+import { drawTree } from './keep-world.js?v=111';
 import {
   beginFrame, bucketFor, clearSprites, blob, gameText,
   canvasScale, fitScale, releaseCanvases, graphics, setGraphics, lowerGraphicsForNow,
   stampMarker, canvasAlive, takeCanvas, giveBack,
-} from './keep-paint.js?v=110';
+} from './keep-paint.js?v=111';
 import {
   paintMapGround, drawRiverShimmer, drawCrackGlow, drawEntrance, bridgeSpots, drawBridge,
   drawProjectile, drawEffect, drawRange, drawHealth, drawStatus,
-} from './keep-campaign-art.js?v=110';
-import { keepSound } from './keep-sound.js?v=110';
-import { characterInfo } from './keep-data.js?v=110';
+} from './keep-campaign-art.js?v=111';
+import { keepSound } from './keep-sound.js?v=111';
+import { characterInfo } from './keep-data.js?v=111';
 
 const C = BALANCE.campaign;
 const TOWER_ART = { archer: ['archer', [1, 3, 5]], cannon: ['cannon', [1, 3, 5]], mage: ['magetower', [1, 2, 3]], barracks: ['barracks', [1, 2, 3]] };
@@ -82,6 +83,43 @@ export function mapThumbnail(spec, w, h, P) {
  *                                       (result: stars, score, waves or damage)
  *   onClose(result|null, { replay })    back to the keep (or straight into a replay)
  */
+/**
+ * The figures a level shows, for keep-sprites.js to make before it starts
+ * (only those): [{ key, size }]. The hero, the barracks' three kinds of
+ * soldier, the towers' defenders, and every kind of the Gloom its waves
+ * bring (all of them for Endless, whose waves are made as it goes), their
+ * bosses, what bosses call up and what splitters split into.
+ */
+export function spritesFor(spec, heroKey) {
+  const C = BALANCE.campaign;
+  const out = [
+    { key: spriteKey(heroKey, 'hero'), size: HERO_SIZE[heroKey] ?? 42 },
+    { key: spriteKey('soldier', 'soldier'), size: 30 }, { key: spriteKey('soldierKnight', 'soldier'), size: 30 }, { key: spriteKey('ranger', 'soldier'), size: 30 },
+    { key: spriteKey('archer', 'hero'), size: 30 }, { key: spriteKey('archerguard', 'hero'), size: 26 },
+  ];
+  const kinds = new Set();
+  const bosses = new Set();
+  const waves = Array.isArray(spec.waves) ? spec.waves : [];
+  if (!waves.length || spec.kind === 'endless') for (const k of Object.keys(C.enemies)) kinds.add(k);
+  for (const wave of waves) {
+    for (const g of wave ?? []) {
+      const kind = String(g[0]);
+      if (kind.startsWith('boss:')) bosses.add(kind.slice(5)); else kinds.add(kind);
+    }
+  }
+  if (spec.kind === 'weekly' && C.modes?.weekly?.boss) bosses.add(C.modes.weekly.boss);
+  for (const b of bosses) {
+    const d = C.bosses[b];
+    if (!d) continue;
+    out.push({ key: spriteKey(d.art, 'boss'), size: d.size });
+    if (d.summon?.kind) kinds.add(d.summon.kind);
+    if (d.split?.into) kinds.add(d.split.into);
+  }
+  for (const k of [...kinds]) if (C.enemies[k]?.split?.into) kinds.add(C.enemies[k].split.into);
+  for (const k of kinds) if (C.enemies[k]) out.push({ key: spriteKey(k, 'enemy'), size: C.enemies[k].size });
+  return out.filter((x) => x.key);
+}
+
 export function openCampaign(opts) {
   dispatchEvent(new CustomEvent('kindlekeep:level'));   // counted by the ?debug=1 overlay
   const P0 = readKeepPalette();
@@ -203,7 +241,9 @@ export function openCampaign(opts) {
     const top = hud.offsetHeight;
     const bottom = bar.offsetHeight + 6;
     const s = Math.min(w / MAP_W, (h - top - bottom) / MAP_H);
-    Object.assign(view, { s, w, h, dpr, ox: (w - MAP_W * s) / 2, oy: top + (h - top - bottom - MAP_H * s) / 2 });
+    // the whole map fits (adaptive framing: it's sized to this screen); a pinch zooms in from there
+    Object.assign(view, { base: s, w, h, dpr, top, room: h - top - bottom });
+    applyZoom();
     canvas.width = Math.round(w * dpr);
     canvas.height = Math.round(h * dpr);
     paintGround();
@@ -211,6 +251,36 @@ export function openCampaign(opts) {
     if (menuSpot !== null) openMenu(menuSpot);
     // Resizing a canvas empties it: draw again now, so no frame shows it blank.
     if (!released) draw(clock);
+  }
+  /**
+   * Pinch zoom: view.s is the fitted scale × zoom (1 to ZOOM_MAX), centred
+   * on (zx, zy) in map pixels, never past the map's edges. While a pinch is
+   * under way the ground layer is stretched; when it settles it's painted
+   * again, sharp, for the new view.
+   */
+  const ZOOM_MAX = 2.6;
+  let zoom = 1;
+  let zx = MAP_W / 2;
+  let zy = MAP_H / 2;
+  let groundView = null;        // the view the ground layer was painted for
+  let repaintTimer = 0;
+  function applyZoom() {
+    zoom = Math.max(1, Math.min(ZOOM_MAX, zoom));
+    const s = view.base * zoom;
+    const halfW = view.w / 2 / s;
+    const halfH = view.room / 2 / s;
+    zx = zoom === 1 ? MAP_W / 2 : Math.max(halfW, Math.min(MAP_W - halfW, zx));
+    zy = zoom === 1 ? MAP_H / 2 : Math.max(Math.min(halfH, MAP_H / 2), Math.min(Math.max(MAP_H - halfH, MAP_H / 2), zy));
+    view.s = s;
+    view.ox = view.w / 2 - zx * s;
+    view.oy = view.top + view.room / 2 - zy * s;
+  }
+  function zoomed() {
+    applyZoom();
+    placeSpots();
+    if (menuSpot !== null) openMenu(menuSpot);
+    clearTimeout(repaintTimer);
+    repaintTimer = setTimeout(() => { if (!released) { paintGround(); draw(clock); } }, 220);
   }
   const area = () => ({ left: -view.ox / view.s - 4, top: -view.oy / view.s - 4, right: (view.w - view.ox) / view.s + 4, bottom: (view.h - view.oy) / view.s + 4 });
   /**
@@ -237,6 +307,7 @@ export function openCampaign(opts) {
     }
     if (g && canvasAlive(layer)) {
       ground = layer;
+      groundView = { s: view.s, ox: view.ox, oy: view.oy };
       groundDirect = false;
     } else {
       giveBack(layer);
@@ -424,21 +495,79 @@ export function openCampaign(opts) {
   /* --- taps on the map --- */
   let down = null;
   const pointersDown = new Set();
+  const touches = new Map();   // pointer id -> { x, y }
+  let pinch = null;           // { d0, z0, wx, wy }
+  let pan = null;             // { x, y, zx, zy }
+  let lastTap = 0;
   canvas.addEventListener('pointerdown', (e) => {
     if (performance.now() - openedAt < 450 || stopped) return;
     pointersDown.add(e.pointerId);
+    touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    try { canvas.setPointerCapture(e.pointerId); } catch { /* */ }
+    if (touches.size === 2) {
+      const [a, b] = [...touches.values()];
+      const r = canvas.getBoundingClientRect();
+      const w = toWorld((a.x + b.x) / 2 - r.left, (a.y + b.y) / 2 - r.top);
+      pinch = { d0: Math.hypot(a.x - b.x, a.y - b.y) || 1, z0: zoom, wx: w.x, wy: w.y };
+      down = null; pan = null;
+      return;
+    }
     down = { x: e.clientX, y: e.clientY };
+    pan = zoom > 1 ? { x: e.clientX, y: e.clientY, zx, zy } : null;
     keepSound.wake();
   });
-  canvas.addEventListener('pointercancel', (e) => { pointersDown.delete(e.pointerId); down = null; });
+  canvas.addEventListener('pointermove', (e) => {
+    if (!touches.has(e.pointerId)) return;
+    touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pinch && touches.size >= 2) {
+      const [a, b] = [...touches.values()];
+      const r = canvas.getBoundingClientRect();
+      zoom = pinch.z0 * (Math.hypot(a.x - b.x, a.y - b.y) / pinch.d0);
+      // keep the map point under the fingers' middle where it is
+      const mx = (a.x + b.x) / 2 - r.left; const my = (a.y + b.y) / 2 - r.top;
+      const s = view.base * Math.max(1, Math.min(ZOOM_MAX, zoom));
+      zx = pinch.wx - (mx - view.w / 2) / s;
+      zy = pinch.wy - (my - view.top - view.room / 2) / s;
+      zoomed();
+      return;
+    }
+    if (pan && down && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 12) {
+      zx = pan.zx - (e.clientX - pan.x) / view.s;
+      zy = pan.zy - (e.clientY - pan.y) / view.s;
+      zoomed();
+    }
+  });
+  canvas.addEventListener('pointercancel', (e) => { pointersDown.delete(e.pointerId); touches.delete(e.pointerId); down = null; pinch = null; pan = null; });
   canvas.addEventListener('pointerup', (e) => {
     pointersDown.delete(e.pointerId);
+    touches.delete(e.pointerId);
+    if (pinch) { if (touches.size < 2) pinch = null; down = null; return; }
+    pan = null;
     if (stopped || !down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 12) { down = null; return; }
     down = null;
     const r = canvas.getBoundingClientRect();
     const w = toWorld(e.clientX - r.left, e.clientY - r.top);
+    // a double tap on the map (not mid-spell): in close there, or back out to the whole map
+    const now = performance.now();
+    if (now - lastTap < 300 && !targeting) {
+      lastTap = 0;
+      if (zoom > 1.2) zoom = 1; else { zoom = 2; zx = w.x; zy = w.y; }
+      zoomed();
+      return;
+    }
+    lastTap = now;
     tapAt(w);
   });
+  canvas.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const r = canvas.getBoundingClientRect();
+    const w = toWorld(e.clientX - r.left, e.clientY - r.top);
+    zoom *= Math.exp(-e.deltaY * 0.0015);
+    const s = view.base * Math.max(1, Math.min(ZOOM_MAX, zoom));
+    zx = w.x - (e.clientX - r.left - view.w / 2) / s;
+    zy = w.y - (e.clientY - r.top - view.top - view.room / 2) / s;
+    zoomed();
+  }, { passive: false });
   function tapAt(w) {
     if (S.over) return;
     if (targeting) {
@@ -682,7 +811,7 @@ export function openCampaign(opts) {
         if (!ev.flying) {
           const def = enemyDef(ev.kind);
           if (fallen.length >= (lowNow ? 8 : 20)) fallen.shift();
-          fallen.push({ art: def.boss ? def.art : ENEMY_ART[ev.kind] ?? ev.kind, x: ev.x, y: ev.y, size: def.size, facing: ev.facing || 1, at: drawClock, seed: fallen.length });
+          fallen.push({ art: def.boss ? def.art : ENEMY_ART[ev.kind] ?? ev.kind, sk: def.boss ? spriteKey(def.art, 'boss') : spriteKey(ev.kind, 'enemy'), x: ev.x, y: ev.y, size: def.size, facing: ev.facing || 1, at: drawClock, seed: fallen.length });
         }
         coins(ev.x, ev.y - 10, ev.gold);
         puff(ev.x, ev.y - 8, ev.boss ? 14 : 5, ev.boss ? 26 : 11, P.gloomDark, ev.boss ? 40 : 12);
@@ -899,7 +1028,17 @@ export function openCampaign(opts) {
       sy = (Math.random() - 0.5) * shake;
     }
     keepGroundAlive();
-    if (ground?.width) {
+    if (ground?.width && groundView && (groundView.s !== view.s || groundView.ox !== view.ox || groundView.oy !== view.oy)) {
+      // mid-pinch: the layer painted for another view, stretched onto this one until it's painted again
+      const g = groundView;
+      const r = view.s / g.s;
+      const gk = (ground.height - 1) / view.h;
+      c.setTransform(1, 0, 0, 1, 0, 0);
+      c.fillStyle = rgba(B.grass ?? P.grass);
+      c.fillRect(0, 0, canvas.width, canvas.height);
+      c.drawImage(ground, 0, 0, ground.width, ground.height - 1,
+        (view.ox - g.ox * r + sx) * view.dpr, (view.oy - g.oy * r + sy) * view.dpr, (ground.width / gk) * r * view.dpr, (view.h) * r * view.dpr);
+    } else if (ground?.width) {
       // The layer, without its marker row.
       c.drawImage(ground, 0, 0, ground.width, ground.height - 1, sx * view.dpr, sy * view.dpr, canvas.width, canvas.height);
     } else {
@@ -999,6 +1138,8 @@ export function openCampaign(opts) {
     const attack = tw.attackT > 0 ? 1 - tw.attackT / 0.5 : null;
     drawTowerArt(c, type, { x: -32, y: -30, w: 64, d: 49.92 }, P, level, {
       t, scale: k * 0.72 / view.dpr, dpr: view.dpr, aim: tw.aim, recoil: tw.recoil, attack,
+      // the archer up top: the same 3D figure as everywhere else
+      figure: (cc, key, x, y, size, PP, opt) => figure(cc, key, spriteKey(key, 'hero'), x, y, size, opt),
     });
     c.restore();
     if (tw.special) {
@@ -1045,14 +1186,16 @@ export function openCampaign(opts) {
     const phase = e.attackT > 0 ? 1 - e.attackT / 0.4 : anim === 'hit' ? (1 - e.flash) / 0.3 : 0;
     const y = e.y - e.z;
     if (e.z > 0 && !lowNow) blob(c, e.x, e.y, size * 0.4, size * 0.14, P.outline, 0.3);
-    const opt = { t, anim, phase, seed: e.seed, facing: faceOf(e), shadow: e.z <= 0, skin };
+    const sk = def.boss ? spriteKey(def.art, 'boss') : spriteKey(e.kind, 'enemy');
+    const opt = { t, anim, phase, seed: e.seed, facing: faceOf(e), shadow: e.z <= 0, skin, heading: headingOf(e) };
     if (def.boss && e.enraged && !lowNow) blob(c, e.x, y - size * 0.5, size * 0.8, size * 0.8, P.fire, 0.35 + Math.sin(t * 8) * 0.1);
-    drawCharacter(c, art, e.x, y, size, P, opt);
+    if (sk && !lowNow) blob(c, e.x, e.y, size * 0.36, size * 0.13, P.outline, 0.28);   // a sprite's own shadow on the road
+    figure(c, art, sk, e.x, y, size, opt);
     if (e.flash > 0.05) {
       c.save();
       c.globalCompositeOperation = 'lighter';
       c.globalAlpha = e.flash * 0.65;
-      drawCharacter(c, art, e.x, y, size, P, { ...opt, shadow: false });
+      figure(c, art, sk, e.x, y, size, { ...opt, shadow: false });
       c.restore();
     }
     drawStatus(c, P, e, e.x, y, t, size);
@@ -1060,6 +1203,26 @@ export function openCampaign(opts) {
     if (!def.boss) drawHealth(c, P, e.x, barY, e.hp, e.max, 22);
   }
 
+  // The world's number for the Gloom's tint in the sprite sheets (keep-sprites.js)
+  const WORLD = spec.world ?? 1;
+  /**
+   * A figure from its 3D sprite sheet (keep-sprites.js), or the painted one
+   * until there is one: the same signature as drawCharacter, plus the
+   * sprite key and, for something on the move, the way it's heading.
+   */
+  function figure(c, art, sk, x, y, size, opt) {
+    if (sk && drawFigure(c, sk, WORLD, x, y, size, opt)) return;
+    drawCharacter(c, art, x, y, size, P, opt);
+  }
+  /** Where something is heading on screen (eased, kept on it, for drawing only). */
+  function headingOf(o) {
+    const dx = o.x - (o.hx ?? o.x);
+    const dy = o.y - (o.hy ?? o.y);
+    o.hx = o.x; o.hy = o.y;
+    o.vx = (o.vx ?? 0) * 0.82 + dx * 0.18;
+    o.vy = (o.vy ?? 0) * 0.82 + dy * 0.18;
+    return Math.abs(o.vx) + Math.abs(o.vy) > 0.02 ? { x: o.vx, y: o.vy } : null;
+  }
   /** The way a figure faces, turned gradually (kept on it, for drawing only): never a flip. */
   function faceOf(o) {
     const f = (o.shownFace ?? o.facing ?? 1) + ((o.facing || 1) - (o.shownFace ?? o.facing ?? 1)) * 0.22;
@@ -1073,7 +1236,7 @@ export function openCampaign(opts) {
     if (p < 0 || p >= 1) return;
     c.save();
     if (p > 0.7) c.globalAlpha = 1 - (p - 0.7) / 0.3;
-    drawCharacter(c, f.art, f.x, f.y, f.size, P, { t, anim: 'die', phase: Math.min(1, p * 1.15), seed: f.seed, facing: f.facing, shadow: false, skin });
+    figure(c, f.art, f.sk, f.x, f.y, f.size, { t, anim: 'die', phase: Math.min(1, p * 1.15), seed: f.seed, facing: f.facing, shadow: false, skin });
     c.restore();
   }
 
@@ -1082,10 +1245,13 @@ export function openCampaign(opts) {
     const anim = s.attackT > 0 ? 'attack' : s.flash > 0.35 ? 'hit' : s.moving ? 'walk' : 'idle';
     const phase = s.attackT > 0 ? 1 - s.attackT / 0.45 : anim === 'hit' ? 1 - s.flash : 0;
     const face = faceOf(s);
-    drawCharacter(c, s.kind, s.x, s.y - drop, 30, P, { t, anim, phase, seed: s.id, facing: face });
+    const sk = spriteKey(s.kind, 'soldier');
+    const heading = s.moving ? headingOf(s) : null;
+    if (sk && !lowNow) blob(c, s.x, s.y, 11, 4, P.outline, 0.28);
+    figure(c, s.kind, sk, s.x, s.y - drop, 30, { t, anim, phase, seed: s.id, facing: face, heading });
     if (s.flash > 0.05) {
       c.save(); c.globalCompositeOperation = 'lighter'; c.globalAlpha = s.flash * 0.5;
-      drawCharacter(c, s.kind, s.x, s.y - drop, 30, P, { t, anim, phase, seed: s.id, facing: face, shadow: false });
+      figure(c, s.kind, sk, s.x, s.y - drop, 30, { t, anim, phase, seed: s.id, facing: face, shadow: false, heading });
       c.restore();
     }
     drawHealth(c, P, s.x, s.y - 30, s.hp, s.max, 18, P.positive);
@@ -1110,10 +1276,12 @@ export function openCampaign(opts) {
     const anim = h.attackT > 0 ? 'attack' : h.flash > 0.35 ? 'hit' : h.moving ? 'walk' : 'idle';
     const phase = h.attackT > 0 ? 1 - h.attackT / 0.5 : anim === 'hit' ? 1 - h.flash : 0;
     const face = faceOf(h);
-    drawCharacter(c, h.key, h.x, h.y, size, P, { t, anim, phase, seed: 3, facing: face });
+    const sk = spriteKey(h.key, 'hero');
+    const heading = h.moving ? headingOf(h) : null;
+    figure(c, h.key, sk, h.x, h.y, size, { t, anim, phase, seed: 3, facing: face, heading });
     if (h.flash > 0.05) {
       c.save(); c.globalCompositeOperation = 'lighter'; c.globalAlpha = h.flash * 0.5;
-      drawCharacter(c, h.key, h.x, h.y, size, P, { t, anim, phase, seed: 3, facing: face, shadow: false });
+      figure(c, h.key, sk, h.x, h.y, size, { t, anim, phase, seed: 3, facing: face, shadow: false, heading });
       c.restore();
     }
     drawHealth(c, P, h.x, h.y - size * 1.12, h.hp, h.max, 28, P.positive);
@@ -1413,6 +1581,8 @@ export function openCampaign(opts) {
     closeMenu();
     root.classList.add('is-released');
     releaseCanvases(canvas);
+    // the figures' sprite sheets: their bitmaps closed (the next level reads them back from IndexedDB)
+    releaseSprites();
     if (ground) { giveBack(ground); ground = null; }
     effects.length = 0;
     queued.length = 0;

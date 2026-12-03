@@ -16,14 +16,14 @@
  * when it closes, so nothing stays behind for the raid or the keep.
  */
 
-import { el, clear } from './ui.js?v=110';
-import { loadThree, createStage, disposeTree } from './keep-3d.js?v=110';
-import { loadKit, instanced } from './keep-world3d.js?v=110';
-import { TILE, TILT } from './keep-art.js?v=110';
-import { BALANCE, raidSeconds, clockText } from './keep-balance.js?v=110';
-import { WILD_SLOTS, wildName, wildLayout, wildPayPreview, difficultyOf, tierOf, roman } from './keep-wild.js?v=110';
-import { characterInfo } from './keep-data.js?v=110';
-import { keepSound } from './keep-sound.js?v=110';
+import { el, clear } from './ui.js?v=111';
+import { loadThree, createStage, disposeTree } from './keep-3d.js?v=111';
+import { loadKit, instanced } from './keep-world3d.js?v=111';
+import { TILE, TILT } from './keep-art.js?v=111';
+import { BALANCE, raidSeconds, clockText } from './keep-balance.js?v=111';
+import { WILD_SLOTS, wildName, wildLayout, wildPayPreview, difficultyOf, tierOf, roman } from './keep-wild.js?v=111';
+import { characterInfo } from './keep-data.js?v=111';
+import { keepSound } from './keep-sound.js?v=111';
 
 const MAP_W = 24;          // tiles across
 const MAP_H = 48;          // tiles from the top (the Warlord) to the bottom (the road in)
