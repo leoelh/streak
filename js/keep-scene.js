@@ -25,21 +25,21 @@
  * buildings, and taps add or remove them.
  */
 
-import { TILE, TILT, readKeepPalette } from './keep-art.js?v=109';
+import { TILE, TILT, readKeepPalette } from './keep-art.js?v=110';
 import {
   drawBuilding, drawBuildingOverlay, drawRubble, footprint, heightOf, lightsOf, smokeOf, FLAT,
-} from './keep-art-buildings.js?v=109';
+} from './keep-art-buildings.js?v=110';
 import {
   WORLD_PX, drawGround, drawWater, treesInView, drawTree, villagers, drawCritters, drawSmoke, drawFireflies,
   drawFog, daylight, drawDaylight, drawGlows, drawHaze, obstacleItem, drawLandEdge,
-} from './keep-world.js?v=109';
-import { beginFrame, bucketFor, clearSprites, canvasScale, fitScale, graphics, rgba, rrect } from './keep-paint.js?v=109';
-import { villageClock } from './keep-life.js?v=109';
-import { rangeOf, drawRange } from './keep-ranges.js?v=109';
-import { BALANCE } from './keep-balance.js?v=109';
+} from './keep-world.js?v=110';
+import { beginFrame, bucketFor, clearSprites, canvasScale, fitScale, graphics, rgba, rrect } from './keep-paint.js?v=110';
+import { villageClock } from './keep-life.js?v=110';
+import { rangeOf, drawRange } from './keep-ranges.js?v=110';
+import { BALANCE } from './keep-balance.js?v=110';
 import {
   GRID, HIDDEN_FROM_SCOUTS, levelNow, isBuilding, buildProgress, secondsLeft, formatDuration, mineStock,
-} from './keep-data.js?v=109';
+} from './keep-data.js?v=110';
 
 const PLOT_W = GRID * TILE;
 const PLOT_D = GRID * TILE * TILT;
@@ -47,6 +47,15 @@ const TAP_SLOP = 8;
 const EDGE = 46;            // px from the screen's edge where a drag scrolls the map
 const EDGE_SPEED = 520;     // px a second at the very edge
 const LONG_PRESS = 480;     // ms
+
+/**
+ * The camera's defaults. keepCloser / raidCloser: how much closer than "the
+ * village just fits" the keep and a raid open. keepMax / raidMax: the
+ * closest a pinch may go (scene scale: CSS px per world px), close enough
+ * for a person to fill about a third of a phone's screen. phoneTiles: on a
+ * phone the keep never opens wider than this many tiles across.
+ */
+export const CAM = { keepCloser: 1.2, raidCloser: 1.3, keepMax: 9, raidMax: 7, phoneTiles: 11 };
 
 export function createBaseScene(canvas, hooks = {}) {
   const ctx = canvas.getContext('2d');
@@ -78,7 +87,46 @@ export function createBaseScene(canvas, hooks = {}) {
   let moveMode = false;      // the build bar's Move: a tap or a drag on any building lifts it
   let rangesAll = false;
   let box = null;            // a selection box being drawn, in screen pixels
-  const cam = { s: 1, ox: 0, oy: 0, min: 0.5, max: 3, fitted: false, vx: 0, vy: 0, glide: null };
+  const cam = { s: 1, ox: 0, oy: 0, min: 0.5, max: 3, fitted: false, vx: 0, vy: 0, glide: null, fly: null, fitS: 1 };
+  let lastTap = { t: 0, x: 0, y: 0 };
+  let zoomedTimer = 0;
+  // The player moved the camera (a pan, a pinch, the wheel, a double tap): flights stop, the page hears of it
+  function userCamera() { cam.fly = null; closer = null; hooks.onUserCamera?.(); }
+  // ...and once the zoom has settled, its zoom as a share of the fitted one (to remember it)
+  function zoomSettled() { clearTimeout(zoomedTimer); zoomedTimer = setTimeout(() => hooks.onZoomed?.(cam.s / (cam.fitS || cam.s)), 700); }
+  /** In close on something (a tapped cat) for a few seconds, then back; any touch stays where the player puts it. */
+  let closer = null;
+  function lookCloser(f) {
+    const back = closer?.back ?? { c: toWorld(css.w / 2, css.h / 2), s: cam.s };
+    const s = Math.min(cam.max, Math.max(cam.s * 1.8, (cam.fitS || cam.s) * 3.2));
+    const mine = { back };
+    closer = mine;
+    flyTo(f.x, f.y, s, 700, () => {
+      // hold on it (following it if it walks), then home again unless the player moved the camera
+      const until = performance.now() + 2600;
+      const hold = () => {
+        if (closer !== mine) return;
+        if (performance.now() < until) {
+          const p = f.follow?.();
+          if (p) { cam.ox += (css.w / 2 - p.x * cam.s - cam.ox) * 0.08; cam.oy += (css.h / 2 - p.y * cam.s - cam.oy) * 0.08; }
+          requestAnimationFrame(hold);
+          return;
+        }
+        closer = null;
+        flyTo(back.c.x, back.c.y, back.s, 800);
+      };
+      requestAnimationFrame(hold);
+    });
+  }
+  /** Centre and zoom move together to (x, y) world px at zoom s, eased over ms. */
+  function flyTo(x, y, s, ms = 650, then = null) {
+    const c = toWorld(css.w / 2, css.h / 2);
+    const s1 = Math.min(cam.max, Math.max(cam.min, s));
+    if (still()) { cam.s = s1; cam.ox = css.w / 2 - x * s1; cam.oy = css.h / 2 - y * s1; clampCam(); then?.(); return; }
+    cam.glide = null; cam.vx = cam.vy = 0;
+    cam.fly = { x0: c.x, y0: c.y, s0: cam.s, x1: x, y1: y, s1, start: performance.now(), duration: ms, then };
+    lastInput = performance.now();
+  }
   let css = { w: 1, h: 1, dpr: 1 };
   let raf = 0;
   let shake = 0;
@@ -133,7 +181,7 @@ export function createBaseScene(canvas, hooks = {}) {
       if (three || !waiting3d) { stopWaiting(); return; }
       if (performance.now() - started > WAIT_3D) { stopWaiting(); return; }
       try {
-        const { loadProgress } = await import('./keep-3d.js?v=109');
+        const { loadProgress } = await import('./keep-3d.js?v=110');
         const p = loadProgress();
         loader.querySelector('span').style.width = `${Math.round(10 + 90 * (p.done / Math.max(1, p.total)))}%`;
       } catch { /* not there yet */ }
@@ -277,38 +325,54 @@ export function createBaseScene(canvas, hooks = {}) {
    * to see all of it.
    */
   function fit() {
+    // Room the HUD and the bars take, top and bottom: the village is framed in what's left.
+    const top = hooks.insets?.().top ?? 70;
+    const bottom = hooks.insets?.().bottom ?? 120;
+    const roomH = Math.max(120, css.h - top - bottom);
     if (data.mode === 'attack') {
-      // A raid fits what's built (data.focus: the buildings and a few tiles
-      // round them), not the whole plot: on a phone a 32-tile plot would
-      // make troops too small to read. The rest is a pan or a pinch away.
+      // A raid frames what's built (data.focus: the buildings and a few tiles
+      // round them), sized to the screen: a small keep fills it, a big one is
+      // framed with a margin. It opens a little closer than that (CAM.raidCloser);
+      // the action camera and a pinch do the rest.
       const m = data.margin ?? 3;
       const f = data.focus ?? { x0: -m, y0: -m, x1: GRID + m, y1: GRID + m };
       const fw = (f.x1 - f.x0) * TILE;
       const fd = (f.y1 - f.y0) * TILE * TILT;
-      const s = Math.min(css.w / (fw + 8), (css.h - 10) / (fd + 70));
+      const s = Math.min(css.w / (fw + 8), roomH / (fd + 40));
       cam.min = Math.min(s * 0.9, css.w / ((GRID + 2 * m) * TILE));
-      cam.max = s * 3.5;
-      cam.s = s;
+      cam.max = Math.max(s * 4, CAM.raidMax);
       cam.fitS = s;
-      cam.ox = css.w / 2 - ((f.x0 + f.x1) / 2) * TILE * s;
-      cam.oy = css.h / 2 - (((f.y0 + f.y1) / 2) * TILE * TILT - 26) * s;
+      cam.s = Math.min(cam.max, s * CAM.raidCloser);
+      const cy = top + roomH / 2;
+      cam.ox = css.w / 2 - ((f.x0 + f.x1) / 2) * TILE * cam.s;
+      cam.oy = cy - (((f.y0 + f.y1) / 2) * TILE * TILT - 20) * cam.s;
       cam.fitted = true;
+      clampCam();
       return;
     }
-    // The open middle of the plot fills the view (the land round it is a pan away).
+    // The keep: framed on what's built (hooks.bounds: its buildings' tiles), sized to
+    // the screen. A small village fills it; a big one gets a margin; and it opens a
+    // little closer than that (CAM.keepCloser) so the villagers and the cats show.
     const open = BALANCE.land.open;
-    const whole = Math.min(css.w / (open * TILE + 40), (css.h - 30) / (open * TILE * TILT + 130));
-    const phone = css.w < 600;
-    const s = phone ? Math.min(whole * 1.8, css.w / (11 * TILE)) : whole;
+    const whole = Math.min(css.w / (open * TILE + 40), roomH / (open * TILE * TILT + 60));
+    const b = hooks.bounds?.() ?? null;
+    const bw = b ? Math.max(8, b.x1 - b.x0) : open;
+    const bd = b ? Math.max(8, b.y1 - b.y0) : open;
+    const framed = Math.min(css.w / ((bw + 3) * TILE), roomH / ((bd + 3) * TILE * TILT + 40));
+    // ...but on a phone never so far out that people are specks: at most CAM.phoneTiles across
+    const phoneMin = css.w < 600 ? css.w / (CAM.phoneTiles * TILE) : 0;
+    const s = Math.max(whole * 0.9, framed * CAM.keepCloser, phoneMin);
     // The furthest out: the world still fills the screen.
     const W = WORLD_PX;
     cam.min = Math.max(whole * 0.7, css.w / (W.right - W.left), css.h / (W.bottom - W.top + 40));
-    cam.max = Math.max(whole * 3.2, s * 1.8);
-    cam.s = s;
-    // centred on the keep's heart (the town hall), or the middle of the plot
-    const at = hooks.centre?.() ?? { x: GRID / 2, y: GRID / 2 };
-    cam.ox = css.w / 2 - at.x * TILE * s;
-    cam.oy = css.h / 2 - (at.y * TILE * TILT - 18) * s;
+    cam.max = Math.max(whole * 3.2, s * 4, CAM.keepMax);
+    cam.s = Math.min(cam.max, s);
+    cam.fitS = cam.s;
+    // centred on what's built (or the keep's heart: the town hall, or the middle of the plot)
+    const at = b ? { x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2 } : hooks.centre?.() ?? { x: GRID / 2, y: GRID / 2 };
+    const cy = top + roomH / 2;
+    cam.ox = css.w / 2 - at.x * TILE * cam.s;
+    cam.oy = cy - (at.y * TILE * TILT - 18) * cam.s;
     cam.fitted = true;
     clampCam();
   }
@@ -379,6 +443,19 @@ export function createBaseScene(canvas, hooks = {}) {
     frameSkip = idle ? !frameSkip : false;
     if (frameSkip) return;
 
+    if (cam.fly) {
+      // A flight: the centre and the zoom together, eased in and out (flyTo).
+      const g = cam.fly;
+      const k = Math.min(1, (now - g.start) / g.duration);
+      const e = k < 0.5 ? 4 * k ** 3 : 1 - (-2 * k + 2) ** 3 / 2;
+      cam.s = g.s0 + (g.s1 - g.s0) * e;
+      const x = g.x0 + (g.x1 - g.x0) * e;
+      const y = g.y0 + (g.y1 - g.y0) * e;
+      cam.ox = css.w / 2 - x * cam.s;
+      cam.oy = css.h / 2 - y * cam.s;
+      clampCam();
+      if (k >= 1) { cam.fly = null; g.then?.(); }
+    }
     if (cam.glide) {
       // Movement across the screen: ease in and out, so it neither jolts
       // off nor stops dead.
@@ -615,11 +692,11 @@ export function createBaseScene(canvas, hooks = {}) {
     // a rebuild (back from a raid, High/Low): a blank moment, never the painted keep
     waiting3d = true;
     threeLoading = (async () => {
-      const { loadThree, createStage } = await import('./keep-3d.js?v=109');
-      const { createKeep3d } = await import('./keep-world3d.js?v=109');
+      const { loadThree, createStage } = await import('./keep-3d.js?v=110');
+      const { createKeep3d } = await import('./keep-world3d.js?v=110');
       const lib = await loadThree();
       if (suspended || destroyed) return;
-      const stage = createStage(glCanvas, lib, { quality: graphics() });
+      const stage = createStage(glCanvas, lib, { quality: graphics(), ...(hooks.elevation ? { elevation: hooks.elevation } : {}) });
       try {
         const keep = await createKeep3d(stage, P, { life });
         if (suspended || destroyed) { keep.dispose(); stage.dispose(); return; }
@@ -1059,6 +1136,7 @@ export function createBaseScene(canvas, hooks = {}) {
       const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
       if (gesture?.kind === 'box') box = null;
       gesture = { kind: 'pinch', d0: Math.hypot(a.x - b.x, a.y - b.y) || 1, s0: cam.s, world: toWorld(mid.x, mid.y), mid0: mid, ox: cam.ox, oy: cam.oy };
+      userCamera();
       return;
     }
     if (pointers.size > 2) return;
@@ -1135,6 +1213,7 @@ export function createBaseScene(canvas, hooks = {}) {
 
     if (gesture.kind === 'toggle' && far) gesture = { kind: 'pan', start: gesture.start, ox: gesture.ox, oy: gesture.oy, moved: true };
     if (gesture.kind === 'pan') {
+      if (far && !gesture.moved) userCamera();
       if (far) gesture.moved = true;
       if (gesture.moved) {
         cam.ox = gesture.ox + dx;
@@ -1162,6 +1241,7 @@ export function createBaseScene(canvas, hooks = {}) {
     if (!gesture) return;
 
     if (gesture.kind === 'pinch') {
+      zoomSettled();
       // One finger left: carry on panning from where it is, without a jump.
       if (pointers.size === 1) {
         const p = [...pointers.values()][0];
@@ -1227,7 +1307,23 @@ export function createBaseScene(canvas, hooks = {}) {
     if (moveMode && g.kind === 'pending-move') { beginMove([g.target.id]); return; }
     const mine = data.mode === 'own' ? bubbleAt(w) : null;
     if (mine) { hooks.onCollect?.(mine, { x: e.clientX, y: e.clientY }); return; }
-    if (data.mode !== 'attack' && life?.tap(w.x, w.y)) return;
+    const tapNow = performance.now();
+    const second = tapNow - lastTap.t < 320 && Math.hypot(p.x - lastTap.x, p.y - lastTap.y) < 34;
+    lastTap = second ? { t: 0, x: 0, y: 0 } : { t: tapNow, x: p.x, y: p.y };
+    if (second && !hit(w) && hooks.canDoubleTap?.() !== false) {
+      // a double tap on open ground: in close there; another: back out to the fitted view
+      userCamera();
+      const fitted = cam.fitS || cam.s;
+      if (cam.s < fitted * 1.7) flyTo(w.x, w.y, Math.max(cam.s * 2.2, fitted * 2), 420, zoomSettled);
+      else flyTo(w.x, w.y, fitted, 420, zoomSettled);
+      return;
+    }
+    if (data.mode !== 'attack' && life?.tap(w.x, w.y)) {
+      // a tapped cat: the camera flies in on it for a moment, then back to where it was
+      const f = life.tapFocus?.();
+      if (f) lookCloser(f);
+      return;
+    }
     const b = hit(w);
     if (!b && data.mode !== 'attack') {
       const o = obstacleAt(w);
@@ -1273,7 +1369,8 @@ export function createBaseScene(canvas, hooks = {}) {
     e.preventDefault();
     lastInput = performance.now();
     const p = local(e);
-    if (e.ctrlKey || Math.abs(e.deltaY) > Math.abs(e.deltaX)) zoomAt(p.x, p.y, Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015)));
+    userCamera();
+    if (e.ctrlKey || Math.abs(e.deltaY) > Math.abs(e.deltaX)) { zoomAt(p.x, p.y, Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015))); zoomSettled(); }
     else { cam.ox -= e.deltaX; clampCam(); }
   }, { passive: false });
 
@@ -1281,6 +1378,8 @@ export function createBaseScene(canvas, hooks = {}) {
     lastInput = performance.now();
     const step = 40;
     const keys = { ArrowLeft: [step, 0], ArrowRight: [-step, 0], ArrowUp: [0, step], ArrowDown: [0, -step] };
+    if (keys[e.key] || ['+', '=', '-', '_'].includes(e.key)) userCamera();
+    if (['+', '=', '-', '_'].includes(e.key)) zoomSettled();
     if (keys[e.key]) {
       cam.ox += keys[e.key][0];
       cam.oy += keys[e.key][1];
@@ -1410,6 +1509,7 @@ export function createBaseScene(canvas, hooks = {}) {
      */
     ease(tx, ty, zoom, k) {
       cam.glide = null;
+      cam.fly = null;
       cam.vx = cam.vy = 0;
       const want = Math.min(cam.max, Math.max(cam.min, (cam.fitS ?? cam.s) * zoom));
       cam.s += (want - cam.s) * k;
@@ -1417,11 +1517,25 @@ export function createBaseScene(canvas, hooks = {}) {
       cam.oy += (css.h / 2 - ty * TILE * TILT * cam.s - cam.oy) * k;
       clampCam();
     },
+    /** Flies the camera to a tile (fractional) at zoom s (the scene's scale), eased; then() when it's there. */
+    flyTo(tx, ty, s, ms = 650, then = null) { flyTo(tx * TILE, ty * TILE * TILT, s ?? cam.s, ms, then); },
+    get flying() { return Boolean(cam.fly); },
+    /** The zoom as a share of the fitted one, and setting it (a remembered zoom, kept centred). */
+    get zoomRatio() { return cam.s / (cam.fitS || cam.s); },
+    setZoomRatio(r) {
+      if (!Number.isFinite(r) || r <= 0) return;
+      const c = toWorld(css.w / 2, css.h / 2);
+      cam.s = Math.min(cam.max, Math.max(cam.min, (cam.fitS || cam.s) * r));
+      cam.ox = css.w / 2 - c.x * cam.s;
+      cam.oy = css.h / 2 - c.y * cam.s;
+      clampCam();
+    },
     /** For tests (?debug=1): a zoom past the usual limit, for close-ups. */
     zoomTo(s) { cam.max = Math.max(cam.max, s); cam.s = s; clampCam(); },
     /** Centres the camera on a tile (fractional), at the zoom it has now. */
     lookAt(tx, ty) {
       cam.glide = null;
+      cam.fly = null;
       cam.vx = cam.vy = 0;
       cam.ox = css.w / 2 - tx * TILE * cam.s;
       cam.oy = css.h / 2 - ty * TILE * TILT * cam.s;

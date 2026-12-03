@@ -19,8 +19,8 @@
  * in diagonal pairs), sitting, and a curl-up.
  */
 
-import { loadModel, toX, toZ, ELEVATION } from './keep-3d.js?v=109';
-import { TILE } from './keep-art.js?v=109';
+import { loadModel, toX, toZ, ELEVATION } from './keep-3d.js?v=110';
+import { TILE } from './keep-art.js?v=110';
 
 /**
  * How tall people stand, in tiles, next to buildings: a cottage is about 1.9
@@ -503,7 +503,7 @@ export function createAnimal(THREE, kind, mats) {
  * (about a third of its height), a long low body, a round head with pointed
  * ears, a long thin tail; ears up at about 0.21 tiles, under a villager's knee
  * (SIZES.villager ≈ 0.92: the knee is at about 0.27). Plain cat eyes: small,
- * dark and round, with a tiny white catch-light. Rio is black with a white
+ * dark and round, with a tiny white catch-light (CAT_SCALE sets the size). Rio is black with a white
  * chest patch and white paw tips; Leah is white with orange ears, an orange
  * patch on her back and an orange tail.
  *
@@ -515,8 +515,11 @@ export function createAnimal(THREE, kind, mats) {
  * (front down, rump up), curl (asleep, legs tucked, tail wrapped round),
  * crouch, leap (k: 0 → 1 through the air) and land.
  */
+// The model is built at about 0.21 tiles to the ear tips; it stands SCALE times that:
+// about a villager's knee (SIZES.villager ≈ 0.92 tiles, the knee at ≈ 0.27).
+const CAT_SCALE = 1.3;
 const CAT = {
-  leg: 0.075,          // shoulder or hip above the ground, standing
+  leg: 0.075,          // shoulder or hip above the ground, standing (before CAT_SCALE)
   hipZ: -0.06,         // the hips, behind the middle
   shoulder: 0.13,      // the shoulders, in front of the hips
   tail: 7, tailLen: 0.03,
@@ -563,6 +566,7 @@ function createCat(THREE, kind, M) {
   const accent = rio ? M.catWhite : M.catOrange;     // Rio's chest and paws; Leah's ears, patch and tail
   const root = new THREE.Group();
   const cat = new THREE.Group();
+  cat.scale.setScalar(CAT_SCALE);
   root.add(cat);
   const mesh = (geo, mat, parent, x, y, z, sx, sy, sz) => {
     const m = new THREE.Mesh(geo, mat);
@@ -663,7 +667,7 @@ function createCat(THREE, kind, M) {
       const moving = gait && speed > 0.02;
       gaitW += ((moving ? 1 : 0) - gaitW) * Math.min(1, dt * 8);
       const A = poseName === 'walk' ? 0.5 : 0.68;
-      if (moving) stride += (speed / (4 * CAT.leg * Math.tan(A))) * Math.PI * 2 * dt;
+      if (moving) stride += (speed / (4 * CAT.leg * CAT_SCALE * Math.tan(A))) * Math.PI * 2 * dt;
       // the body: a little bob with the step
       hips.position.set(0, cur.hipY + gaitW * Math.sin(stride * 2) * 0.003, CAT.hipZ);
       hips.rotation.set(cur.pitch, cur.turn, cur.roll);

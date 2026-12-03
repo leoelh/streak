@@ -25,42 +25,42 @@
  * hero's raid special, and a tip in the defence log on where raids came from.
  */
 
-import './keep-debug.js?v=109';   // ?debug=1 only: the memory overlay; first, to see every canvas
-import { supabase, describeError } from './supabase.js?v=109';
-import { requireSession } from './auth.js?v=109';
-import { requireActiveProfile, listProfiles } from './profiles.js?v=109';
-import { el, clear, toast, setBusy, applyProfileTheme, emptyState, initials, skeletonList, fireConfetti } from './ui.js?v=109';
-import { announceWallet, COIN_SVG } from './gold.js?v=109';
-import { deviceTimezone, openChest } from './rewards.js?v=109';
-import { initNotifications, refreshNotifications, notify } from './notifications.js?v=109';
-import { createVillage } from './keep-life.js?v=109';
-import { enablePortraits, warmPortraits, heroViewer } from './keep-portraits.js?v=109';
-import { leagueBadge, leagueOf, nextLeague, spanText, shieldLeft, seasonName, LEAGUES } from './keep-league.js?v=109';
-import { drawShieldDome } from './keep-world.js?v=109';
+import './keep-debug.js?v=110';   // ?debug=1 only: the memory overlay; first, to see every canvas
+import { supabase, describeError } from './supabase.js?v=110';
+import { requireSession } from './auth.js?v=110';
+import { requireActiveProfile, listProfiles } from './profiles.js?v=110';
+import { el, clear, toast, setBusy, applyProfileTheme, emptyState, initials, skeletonList, fireConfetti } from './ui.js?v=110';
+import { announceWallet, COIN_SVG } from './gold.js?v=110';
+import { deviceTimezone, openChest } from './rewards.js?v=110';
+import { initNotifications, refreshNotifications, notify } from './notifications.js?v=110';
+import { createVillage } from './keep-life.js?v=110';
+import { enablePortraits, warmPortraits, heroViewer } from './keep-portraits.js?v=110';
+import { leagueBadge, leagueOf, nextLeague, spanText, shieldLeft, seasonName, LEAGUES } from './keep-league.js?v=110';
+import { drawShieldDome } from './keep-world.js?v=110';
 import {
   GAME_NAME, CHARACTERS, RARITIES, BUILDING_INFO, BUILDERS, MAX_CHARACTER_LEVEL, GRID, GUARDS, BUILD_CATEGORIES, categoryOf, PAINTABLE,
   characterInfo, statsAt, levelNow, isBuilding, secondsLeft, formatDuration, gemsToFinish,
   mineStock, formatNumber, unlockText, unlockShort,
-} from './keep-data.js?v=109';
-import { readKeepPalette, characterCanvas, paintPortrait, TILE, TILT } from './keep-art.js?v=109';
-import { buildingIcon } from './keep-art-buildings.js?v=109';
-import { createBaseScene } from './keep-scene.js?v=109';
+} from './keep-data.js?v=110';
+import { readKeepPalette, characterCanvas, paintPortrait, TILE, TILT } from './keep-art.js?v=110';
+import { buildingIcon } from './keep-art-buildings.js?v=110';
+import { createBaseScene } from './keep-scene.js?v=110';
 import {
   BALANCE, buildingAt, troopAt, rulesMatch, rulesBehind, DEFENSES, TRAPS, wallMaterial, clearCost, landRulesMatch,
   upgradeCost, smithDiscount,
   campaignRulesMatch, rivalryRulesMatch, trophyPreview, achievementInfo, abilityCooldown, toolsFor,
   raidSeconds, clockText, wildRulesMatch,
-} from './keep-balance.js?v=109';
-import { wildLayout, wildName, wildPayPreview, difficultyOf } from './keep-wild.js?v=109';
-import { openWildMap, villageName } from './keep-wildmap.js?v=109';
-import { openRaid, shortName } from './keep-battle.js?v=109';
-import { openCampaign, mapThumbnail } from './keep-campaign.js?v=109';
-import { openWorldMap } from './keep-worldmap.js?v=109';
-import { WORLDS, levelSpec, dailySpec, endlessSpec, weeklySpec, fromIndex, indexOf } from './keep-levels.js?v=109';
-import { heroStats, heroLevelFor } from './keep-td.js?v=109';
-import { keepSound } from './keep-sound.js?v=109';
-import { releaseCanvases, graphics, setGraphics } from './keep-paint.js?v=109';
-import { rangeOf, heroReach } from './keep-ranges.js?v=109';
+} from './keep-balance.js?v=110';
+import { wildLayout, wildName, wildPayPreview, difficultyOf } from './keep-wild.js?v=110';
+import { openWildMap, villageName } from './keep-wildmap.js?v=110';
+import { openRaid, shortName } from './keep-battle.js?v=110';
+import { openCampaign, mapThumbnail } from './keep-campaign.js?v=110';
+import { openWorldMap } from './keep-worldmap.js?v=110';
+import { WORLDS, levelSpec, dailySpec, endlessSpec, weeklySpec, fromIndex, indexOf } from './keep-levels.js?v=110';
+import { heroStats, heroLevelFor } from './keep-td.js?v=110';
+import { keepSound } from './keep-sound.js?v=110';
+import { releaseCanvases, graphics, setGraphics } from './keep-paint.js?v=110';
+import { rangeOf, heroReach } from './keep-ranges.js?v=110';
 
 const NOT_SET_UP = new Set(['PGRST202', '42883', '42P01', 'PGRST205']);
 
@@ -118,6 +118,8 @@ const state = {
   // Wild lands (game_wild_open): the villages, today's gold, the board; and which Attack tab is open
   wild: { loaded: false, missing: false, data: null, rules: null },
   attackTab: 'rival',
+  // The zoom each screen was last left at, a share of its fitted zoom (profiles.view_prefs): { keep, raid }
+  view: { keep: null, raid: null, loaded: false },
 };
 
 let refs = {};
@@ -1162,7 +1164,7 @@ function stopScouting() {
   if (refs.place.dataset.kind === 'raid') { refs.place.hidden = true; delete refs.place.dataset.kind; }
   closeSheet();
   pushScene();
-  scene.fit();
+  frameKeep();
   renderHud();
 }
 
@@ -1358,6 +1360,7 @@ function beginWildRaid(raid, v) {
   scene.suspend(true);
   const opts = wildOpts(v);
   state.raid = openRaid({
+    ...raidCam(),
     mode: 'live',
     attack: raid,
     P,
@@ -1404,6 +1407,7 @@ async function replayWild(id) {
   leaveWildMap();
   scene.suspend(true);
   state.raid = openRaid({
+    ...raidCam(),
     mode: 'replay',
     attack: { ...row, gold_stolen: row.gold },
     P,
@@ -1589,6 +1593,7 @@ function beginRaid(attack, target) {
   refs.place.hidden = true;
   scene.suspend(true);
   state.raid = openRaid({
+    ...raidCam(),
     mode: 'live',
     attack,
     P,
@@ -1842,6 +1847,7 @@ async function watchReplay(row, button) {
       ? `${nameOf(full.attacker)} raided you`
       : full.attacker === state.profile.id ? `You raided ${nameOf(full.defender)}` : `${nameOf(full.attacker)} raided ${nameOf(full.defender)}`;
     state.raid = openRaid({
+      ...raidCam(),
       mode: 'replay',
       attack: full,
       P,
@@ -2591,6 +2597,8 @@ function renderHelpSheet() {
       'Finish every habit for a festival in the square; with none done yet, the village is sleepy. Your streak raises a statue and feeds a flame on the town hall. Tap a villager to hear what’s on their mind, and tap a mine’s coin bubble to collect.'),
     section('🎁', 'Achievements',
       `${R.achievements.length} of them, from a first raid won to level 100. Each one opens a chest on the Rivalry sheet.`),
+    section('🎥', 'The camera',
+      'Pinch to zoom, from the whole village to a close-up; double-tap open ground to zoom in there, and again to zoom back out. Your zoom is remembered for the keep and for raids. Tap Rio or Leah and the camera comes in close for a moment. In a raid the camera looks a little lower and follows the fight once your troops are down, coming in on a breach, a tower or the castle; pan or pinch and it lets go, and Follow brings it back.'),
     section('🗺️', 'Wild lands',
       `On the Attack sheet, Wild lands are computer villages to raid as often as you like: no raid tickets, no trophies, no shields. A Bandit camp (easy), a Skeleton outpost, a Raider fort, a Bone keep and a Dark citadel (very hard), and every week a Warlord’s stronghold far stronger than the rest, with a boss kept home. They grow with your town hall and trophies, so there’s always something easy, something fair and something brutal. Every raid pays hero XP to each hero you bring and hero cards; gold too, by how much you destroy, up to ${formatNumber(BALANCE.wild.goldPerDay)} a day across the Wild lands, so habits stay the way to get rich. A raid with ${plural(BALANCE.wild.beatStars, 'star')} beats a village: it pays its gems, then rebuilds a rank stronger (Bandit camp II, III…). The Warlord, beaten once, is down until Monday. Spells, specials, siege, Charge! and replays work as in any raid.`),
     section('🔔', 'Notifications',
@@ -3925,6 +3933,50 @@ function landEdge() {
   return { x0: a, y0: a, x1: L.grid - a, y1: L.grid - a };
 }
 
+/* ============================================================ the view == */
+
+/**
+ * The camera opens framed on what's built (the scene's fit), then at the
+ * zoom this player last left it at, if they changed it: a share of the
+ * fitted zoom, so it suits any screen. Kept in profiles.view_prefs (one
+ * jsonb: { keep, raid }); before that column exists, nothing is saved and
+ * nothing goes wrong.
+ */
+function frameKeep() {
+  scene.fit();
+  if (!state.scouting && state.view.keep) scene.setZoomRatio(state.view.keep);
+}
+
+async function loadView() {
+  try {
+    const { data, error } = await supabase.from('profiles').select('view_prefs').eq('id', state.profile.id).maybeSingle();
+    if (error) throw error;
+    const v = data?.view_prefs ?? {};
+    state.view = { keep: Number(v.keep) || null, raid: Number(v.raid) || null, loaded: true };
+    if (state.view.keep && !state.scouting && !state.raid) scene.setZoomRatio(state.view.keep);
+  } catch {
+    // the column isn't there yet (sql/2026-12-view-prefs.sql): the fitted view it is
+    state.view = { ...state.view, loaded: false };
+  }
+}
+
+let viewTimer = 0;
+function saveView(screen, ratio) {
+  if (!state.view.loaded || !Number.isFinite(ratio)) return;
+  const r = Math.round(ratio * 100) / 100;
+  if (state.view[screen] === r) return;
+  state.view[screen] = r;
+  clearTimeout(viewTimer);
+  // a pinch fires this a few times as it settles: one write, a moment later
+  viewTimer = setTimeout(async () => {
+    const { error } = await supabase.from('profiles').update({ view_prefs: { keep: state.view.keep, raid: state.view.raid } }).eq('id', state.profile.id);
+    if (error) toast(describeError(error, 'Couldn’t remember your zoom.'), { type: 'error' });
+  }, 1500);
+}
+
+/** What every raid and replay opens with: the zoom last used in a raid, and where a new one goes. */
+const raidCam = () => ({ zoomRatio: state.view.raid, onZoomed: (ratio) => saveView('raid', ratio) });
+
 /* ============================================================== village == */
 
 /** The village's view of the keep on screen: footprints, levels, what's being built. */
@@ -4141,7 +4193,7 @@ function renderSetupNeeded(error) {
 export async function initKeepPage() {
   // The 3D keep's files start downloading now, while the session and the keep load
   if (new URLSearchParams(window.location.search).get('2d') !== '1') {
-    import('./keep-3d.js?v=109').then((m) => {
+    import('./keep-3d.js?v=110').then((m) => {
       m.prefetch3d();
       // hero portraits are rendered here in 3D, and saved for every page
       enablePortraits(() => m.loadThree());
@@ -4240,6 +4292,20 @@ export async function initKeepPage() {
       openObstacle(o);
     },
     showLandEdge: () => state.buildMode,
+    // the camera frames what's built (yours, or the keep being scouted), with room for the HUD and the tab bar
+    bounds() {
+      const list = (state.scouting ? state.scouting.buildings : state.buildings).filter((b) => b.type !== 'path' && state.types.get(b.type));
+      if (!list.length) return null;
+      let x0 = Infinity; let y0 = Infinity; let x1 = -Infinity; let y1 = -Infinity;
+      for (const b of list) {
+        const d = state.types.get(b.type);
+        x0 = Math.min(x0, b.x); y0 = Math.min(y0, b.y); x1 = Math.max(x1, b.x + d.width); y1 = Math.max(y1, b.y + d.height);
+      }
+      return { x0, y0, x1, y1 };
+    },
+    insets: () => ({ top: (refs.keep.querySelector('.keep-hud')?.offsetHeight ?? 70) + 8, bottom: (refs.keep.querySelector('#keep-tabs')?.offsetHeight ?? 100) + 16 }),
+    // the player's zoom on their own keep, remembered in the profile
+    onZoomed: (ratio) => { if (!state.scouting && !state.raid) saveView('keep', ratio); },
     // the camera opens on the town hall (yours, or the keep being scouted)
     centre() {
       const list = state.scouting ? state.scouting.buildings : state.buildings;
@@ -4287,6 +4353,8 @@ export async function initKeepPage() {
     shielded: () => shielded(),
   });
   pushScene();
+  frameKeep();
+  loadView();
   renderHud();
   renderTabs();
 

@@ -9301,6 +9301,24 @@ button.keep-chip:active { transform: scale(0.94); }
   32%, 78% { opacity: 1; transform: translate(-50%, -50%) scale(1) rotate(0); }
   100% { opacity: 0; transform: translate(-50%, -62%) scale(0.96); }
 }
+/* The action camera's switch: on (following the fight), or Follow to bring it back after a pan */
+.raid-follow {
+  position: absolute;
+  top: calc(var(--space-2) + 52px);
+  right: max(var(--space-2), var(--safe-right));
+  z-index: 2;
+  min-height: 40px;
+  padding: 0 12px;
+  border-radius: var(--radius-pill);
+  border: 2px solid var(--keep-outline);
+  background: color-mix(in srgb, var(--keep-hud) 85%, transparent);
+  color: var(--keep-hud-text);
+  font-family: var(--font-game);
+  font-size: 0.95rem;
+  white-space: nowrap;
+}
+.raid-follow.is-on { background: color-mix(in srgb, var(--keep-btn-gold) 85%, transparent); color: var(--keep-outline); }
+.raid-follow:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 .raid-sound {
   position: absolute;
   top: var(--space-2);

@@ -15,20 +15,20 @@
  * own randomness is the sim's seeded generator, so a replay is exact.
  */
 
-import { el, clear, prefersReducedMotion, fireConfetti, countUp } from './ui.js?v=109';
-import { COIN_SVG } from './gold.js?v=109';
-import { keepSound, createRaidMusic } from './keep-sound.js?v=109';
-import { holdTips } from './keep-kit.js?v=109';
-import { BALANCE, DEFENSES, TRAPS, buildingAt, abilityCooldown } from './keep-balance.js?v=109';
-import { createBattle, createReplay, roundPos } from './keep-sim.js?v=109';
-import { releaseCanvases, blob, graphics } from './keep-paint.js?v=109';
-import { createBaseScene } from './keep-scene.js?v=109';
-import { TILE, TILT, drawCharacter, characterCanvas, rgba, mix, readKeepPalette } from './keep-art.js?v=109';
-import { HEIGHTS } from './keep-art-buildings.js?v=109';
-import { characterInfo, formatNumber, GUARDS } from './keep-data.js?v=109';
-import { leagueOf, leagueBadge } from './keep-league.js?v=109';
-import { createVillage } from './keep-life.js?v=109';
-import { heroReach, drawRange as drawRangeRing } from './keep-ranges.js?v=109';
+import { el, clear, prefersReducedMotion, fireConfetti, countUp } from './ui.js?v=110';
+import { COIN_SVG } from './gold.js?v=110';
+import { keepSound, createRaidMusic } from './keep-sound.js?v=110';
+import { holdTips } from './keep-kit.js?v=110';
+import { BALANCE, DEFENSES, TRAPS, buildingAt, abilityCooldown } from './keep-balance.js?v=110';
+import { createBattle, createReplay, roundPos } from './keep-sim.js?v=110';
+import { releaseCanvases, blob, graphics } from './keep-paint.js?v=110';
+import { createBaseScene } from './keep-scene.js?v=110';
+import { TILE, TILT, drawCharacter, characterCanvas, rgba, mix, readKeepPalette } from './keep-art.js?v=110';
+import { HEIGHTS } from './keep-art-buildings.js?v=110';
+import { characterInfo, formatNumber, GUARDS } from './keep-data.js?v=110';
+import { leagueOf, leagueBadge } from './keep-league.js?v=110';
+import { createVillage } from './keep-life.js?v=110';
+import { heroReach, drawRange as drawRangeRing } from './keep-ranges.js?v=110';
 
 /** How tall each troop is drawn, in world pixels (a tile is 32 across). */
 // How tall each piece stands on the field. People have adult proportions
@@ -92,6 +92,12 @@ function svg(markup, className) {
  *   onClose()    when the layer closes for good
  *   inert        the page element to make inert while the raid is up
  */
+/** The action camera's fight zoom (scene scale): a soldier about 40px tall on a phone at the raid's angle. */
+const FIGHT_ZOOM = 1.35;
+/** A raid's camera looks down at 45° (the keep's is ≈51°). */
+const RAID_ELEVATION = Math.PI / 4;
+const FOLLOW_KEY = 'streak.keep.follow';
+
 export function openRaid(opts) {
   const live = opts.mode === 'live';
   const attack = opts.attack;
@@ -203,7 +209,25 @@ export function openRaid(opts) {
   });
   const music = createRaidMusic();
   let hornDone = false;
-  const stage = el('div', { class: 'raid-stage' }, [canvas, scoreEl, lootEl, hint, callout, shoutEl, soundBtn]);
+  // The action camera: it follows the fight once troops are down (and a replay always);
+  // any pan or pinch takes over, Follow brings it back. Off for good is a device choice.
+  let following = true;
+  try { following = localStorage.getItem(FOLLOW_KEY) !== 'off'; } catch { /* a convenience only */ }
+  let heightK = 1;               // how much taller standing things look at the raid's angle (stage.heightScale)
+  const followBtn = el('button', { class: 'raid-follow', type: 'button' });
+  const syncFollow = () => {
+    followBtn.classList.toggle('is-on', following);
+    followBtn.setAttribute('aria-pressed', String(following));
+    followBtn.setAttribute('aria-label', following ? 'Action camera on: it follows the fight. Turn it off' : 'Follow the fight with the action camera');
+    followBtn.textContent = following ? '🎥 Following' : '🎥 Follow';
+  };
+  syncFollow();
+  followBtn.addEventListener('click', () => {
+    following = !following;
+    try { localStorage.setItem(FOLLOW_KEY, following ? 'on' : 'off'); } catch { /* a convenience only */ }
+    syncFollow();
+  });
+  const stage = el('div', { class: 'raid-stage' }, [canvas, scoreEl, lootEl, hint, callout, shoutEl, soundBtn, followBtn]);
   if (!live) {
     hint.hidden = attack.sim_version === undefined || attack.sim_version === BALANCE.version;
     hint.textContent = 'Recorded under older rules, so this replay may not match the raid.';
@@ -415,13 +439,20 @@ export function openRaid(opts) {
     locked: () => true,
     life: village,
     three: new URLSearchParams(window.location.search).get('2d') !== '1',
+    // a raid looks lower than the keep (≈45°), so the fighters show their sides
+    elevation: RAID_ELEVATION,
+    insets: () => ({ top: 96, bottom: live ? 190 : 110 }),
+    onUserCamera: () => { if (following) { following = false; syncFollow(); } },
+    canDoubleTap: () => !selected && !drag,
+    onZoomed: (ratio) => opts.onZoomed?.(ratio),
     loadingText: live ? 'Marching to their keep…' : 'Setting up the replay…',
     async onThree(three) {
-      const { createRaid3d } = await import('./keep-raid3d.js?v=109');
+      const { createRaid3d } = await import('./keep-raid3d.js?v=110');
       const layer = await createRaid3d(three.stage, { margin: M, P: palette(), field: F, rects: dropRects, noDrop: NO_DROP, keys: [...attack.deck.map((d) => d.key), ...defenders.map((d) => d.hero ?? d.kind)].filter(Boolean), wild: Boolean(opts.wild) });
       if (closed) { layer.dispose(); return; }
       raid3d = layer;
       world3d = three.keep;
+      heightK = three.stage.heightScale ?? 1;
       if (new URLSearchParams(window.location.search).get('debug') === '1') window.__raid3d = layer;
     },
     offThree() {
@@ -474,11 +505,14 @@ export function openRaid(opts) {
     },
   });
   scene.fit();
+  // the zoom this player last left a raid at (a share of the fitted one), if any
+  if (opts.zoomRatio) scene.setZoomRatio(opts.zoomRatio);
   // ?debug=1 only, for tests: the battle's state and where a field tile is on screen.
   if (new URLSearchParams(location.search).get('debug') === '1') {
     window.__raid = {
       get S() { return S; },
       get battle() { return battle; },
+      get scene() { return scene; },
       layout: attack.layout,
       margin: M,
       canDrop: (x, y) => battle.canDrop(x, y),
@@ -511,7 +545,7 @@ export function openRaid(opts) {
       if (S.over) { acc = 0; ended(); }
     }
     alpha = S.over || !running ? (S.over ? 1 : alpha) : Math.min(1, acc / battle.dt);
-    if (!live && phase !== 'results') cinematic(dt);
+    if (phase !== 'results') cinematic(dt);
     for (const map of [flash, unitFlash]) {
       for (const [id, v] of map) {
         const next = v - dt * 5;
@@ -527,15 +561,36 @@ export function openRaid(opts) {
    * Eased every frame, never a jump.
    */
   let focusAt = null;
+  /**
+   * The action camera (live raids with Follow on, and every replay): it
+   * eases after the main fight (the middle of the biggest group of troops),
+   * close enough to read the fighters (FIGHT_ZOOM: a soldier about 40px tall
+   * on a phone), and in closer on a big moment (a breach, a tower, the
+   * castle) before easing back out. Live, it waits for the first drop and
+   * holds still while a card is being placed.
+   */
   function cinematic(dt) {
     if (dt <= 0) return;
-    let tx = 0; let ty = 0; let n = 0;
-    for (const u of S.units) if (u.alive && u.team === 'atk') { tx += u.x; ty += u.y; n += 1; }
-    let zoom = 1;
-    if (focusAt && clock < focusAt.until) { tx = focusAt.x; ty = focusAt.y; n = 1; zoom = 1.9; }
-    else if (n) { focusAt = null; tx /= n; ty /= n; zoom = 1.45; }
-    else { focusAt = null; return; }
-    scene.ease(tx - M, ty - M, zoom, 1 - Math.exp(-dt * (zoom > 1.5 ? 2.2 : 1.2)));
+    if (live && (!following || !S.deploys.length || drag || selected || phase !== 'battle')) return;
+    // the biggest group: the troop with the most others within 4 tiles, and the middle of those
+    let best = null; let most = 0;
+    for (const a of S.units) {
+      if (!a.alive || a.team !== 'atk') continue;
+      let n = 0;
+      for (const b of S.units) if (b.alive && b.team === 'atk' && (a.x - b.x) ** 2 + (a.y - b.y) ** 2 < 16) n += 1;
+      if (n > most) { most = n; best = a; }
+    }
+    const fitS = scene.camera.fitS || scene.camera.s;
+    const fight = Math.max(1.45, FIGHT_ZOOM / fitS);
+    let tx = 0; let ty = 0; let zoom = fight;
+    if (focusAt && clock < focusAt.until) { tx = focusAt.x; ty = focusAt.y; zoom = fight * (focusAt.zoom ?? 1.3); }
+    else if (best) {
+      focusAt = null;
+      let n = 0;
+      for (const b of S.units) if (b.alive && b.team === 'atk' && (best.x - b.x) ** 2 + (best.y - b.y) ** 2 < 16) { tx += b.x; ty += b.y; n += 1; }
+      tx /= n; ty /= n;
+    } else { focusAt = null; return; }
+    scene.ease(tx - M, ty - M, zoom, 1 - Math.exp(-dt * (zoom > fight * 1.05 ? 2.2 : 1.2)));
   }
 
   function stepOnce() {
@@ -564,9 +619,10 @@ export function openRaid(opts) {
   function shouts(e) {
     if (e.kind === 'townhall') { shout('Castle falls!', 'gold', true); return; }
     if (e.kind === 'wall') {
-      if (clock - breachAt > 5) { breachAt = clock; shout('Wall breach!', 'red'); }
+      if (clock - breachAt > 5) { breachAt = clock; shout('Wall breach!', 'red'); if (!focusAt) focusAt = { x: e.x, y: e.y, until: clock + 1.1, zoom: 1.2 }; }
       return;
     }
+    if (DEFENSES.has(e.kind) && (!focusAt || clock >= focusAt.until)) focusAt = { x: e.x, y: e.y, until: clock + 1.3, zoom: 1.25 };
     combo.n = clock - combo.at < 2.5 ? combo.n + 1 : 1;
     combo.at = clock;
     if (combo.n >= 3) shout(`Rampage ×${combo.n}!`, 'gold', true);
@@ -716,7 +772,7 @@ export function openRaid(opts) {
           shake(18);
           if (!reduced) slowUntil = clock + 1.4;
           say('The town hall is down: a star.');
-          focusAt = { x: e.x, y: e.y, until: clock + 2.2 };
+          focusAt = { x: e.x, y: e.y, until: clock + 2.2, zoom: 1.4 };
         } else shake(big ? 6 : 3.5);
         if (GOLD_KEEPERS.has(e.kind)) coinsFrom(e.x, e.y, e.kind === 'goldmine' ? 8 : 6);
         if (e.big && !focusAt) focusAt = { x: e.x, y: e.y, until: clock + 1.2 };
@@ -834,7 +890,10 @@ export function openRaid(opts) {
 
   function draw(c, { t, cam, P }) {
     lastP = P;
-    const k = 1 / cam.s;   // world pixels per screen pixel
+    const k0 = 1 / cam.s;   // world pixels per screen pixel
+    // bars, numbers and labels: a screen size, a little bigger close in and smaller far out,
+    // so they stay readable without hiding the fight
+    const k = k0 * Math.min(1.45, Math.max(0.8, Math.sqrt(cam.s / 1.2)));
     const strong = live && phase === 'battle' && dropping();
     if (!raid3d) drawZone(c, P, strong, k);
     drawZones(c, P);
@@ -864,12 +923,12 @@ export function openRaid(opts) {
       if (b.destroyed || b.hp >= b.maxHp || b.type === 'trap') continue;
       const def = opts.defs.get(b.type);
       const x = wx(b.x) + (def.width * TILE) / 2;
-      const y = wy(b.y) - (HEIGHTS[b.type] ?? 30) + 4;
+      const y = wy(b.y) - (HEIGHTS[b.type] ?? 30) * heightK + 4;
       bar(c, x, y, Math.min(46, Math.max(22, def.width * TILE * cam.s * 0.7)) * k, 5 * k, b.hp / b.maxHp, P.negative, P);
     }
     for (const { u, x, y } of units) {
       if (u.hp >= u.maxHp) continue;
-      const size = SIZE[u.key] ?? 38;
+      const size = (SIZE[u.key] ?? 38) * (raid3d ? heightK : 1);
       bar(c, wx(x), wy(y) - size - lift(u, t) - 4, (size > 46 ? 30 : 22) * k, 4 * k, u.hp / u.maxHp, u.team === 'def' ? P.info : P.positive, P);
     }
 
@@ -1321,14 +1380,16 @@ export function openRaid(opts) {
           break;
         }
         case 'text': {
-          const size = 12 * k * (q < 0.15 ? 1 + (0.15 - q) * 3 : 1);
-          c.font = `800 ${size}px ${P.mono}`;
+          // damage: big and outlined, so it reads over grass, stone and smoke
+          const size = 16 * k * (q < 0.15 ? 1 + (0.15 - q) * 3 : 1);
+          c.font = `900 ${size}px ${P.mono}`;
           c.textAlign = 'center';
           c.textBaseline = 'middle';
           c.globalAlpha = q < 0.7 ? 1 : 1 - (q - 0.7) / 0.3;
-          const y = f.y - out * 20 * k;
-          c.lineWidth = 3 * k;
-          c.strokeStyle = rgba(P.ink, 0.75);
+          const y = f.y - out * 24 * k;
+          c.lineJoin = 'round';
+          c.lineWidth = 4.5 * k;
+          c.strokeStyle = rgba(P.ink, 0.9);
           c.strokeText(f.text, f.x, y);
           c.fillStyle = rgba(f.kind === 'unit' ? mix(P.negative, P.white, 0.25) : P.white);
           c.fillText(f.text, f.x, y);

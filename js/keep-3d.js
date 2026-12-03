@@ -23,8 +23,8 @@
  * geometry, material, texture and the GL context when the page goes.
  */
 
-import { TILE, TILT } from './keep-art.js?v=109';
-import { BALANCE } from './keep-balance.js?v=109';
+import { TILE, TILT } from './keep-art.js?v=110';
+import { BALANCE } from './keep-balance.js?v=110';
 
 export const THREE_VERSION = '0.170.0';
 const CDN = `https://cdn.jsdelivr.net/npm/three@${THREE_VERSION}`;
@@ -134,7 +134,15 @@ function nightness(hour) {
  *   lib        loadThree()'s result
  *   quality    'high' | 'low'
  */
-export function createStage(canvas, lib, { quality = 'high' } = {}) {
+/**
+ * elevation: how far the camera looks down (radians). The keep's is
+ * ELEVATION (≈51°, the painted keep's squash); a raid looks lower (≈45°), so
+ * people and walls show more of their sides. Whatever the angle, the ground
+ * lands on exactly the same pixels (the view is stretched to match), so
+ * everything the 2D overlay draws on the ground still lines up: only things
+ * that stand up look taller (heightScale, for overlays drawn over heads).
+ */
+export function createStage(canvas, lib, { quality = 'high', elevation = ELEVATION } = {}) {
   const { THREE } = lib;
   const high = quality !== 'low';
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: high, alpha: false, powerPreference: 'high-performance', stencil: false });
@@ -185,20 +193,21 @@ export function createStage(canvas, lib, { quality = 'high' } = {}) {
     const cx = (css.w / 2 - cam.ox - sx) / unit;
     const cz = (css.h / 2 - cam.oy - sy) / (unit * TILT);
     const hw = css.w / 2 / unit;
-    const hh = css.h / 2 / unit;
+    // a lower camera sees the ground foreshortened less: stretch the view so it lands where it did
+    const hh = ((css.h / 2) / unit) * (Math.sin(elevation) / TILT);
     camera.left = -hw; camera.right = hw; camera.top = hh; camera.bottom = -hh;
     camera.near = 1; camera.far = DIST * 2.5;
     target.set(cx, 0, cz);
-    camera.position.set(cx, Math.sin(ELEVATION) * DIST, cz + Math.cos(ELEVATION) * DIST);
+    camera.position.set(cx, Math.sin(elevation) * DIST, cz + Math.cos(elevation) * DIST);
     camera.up.set(0, 1, 0);
     camera.lookAt(target);
     camera.updateProjectionMatrix();
     Object.assign(view, {
       w: css.w, h: css.h, s: cam.s, cx, cz,
-      x0: cx - hw, x1: cx + hw, z0: cz - hh / TILT, z1: cz + hh / TILT,
+      x0: cx - hw, x1: cx + hw, z0: cz - css.h / 2 / unit / TILT, z1: cz + css.h / 2 / unit / TILT,
     });
     // the sun's shadow covers what's in view (and a little round it), no more
-    const reach = Math.max(hw, hh / TILT) * 1.25 + 3;
+    const reach = Math.max(hw, css.h / 2 / unit / TILT) * 1.25 + 3;
     sun.target.position.set(cx, 0, cz);
     sun.position.set(cx + sunOff.x, sunOff.y, cz + sunOff.z);
     const sc = sun.shadow.camera;
@@ -320,6 +329,8 @@ export function createStage(canvas, lib, { quality = 'high' } = {}) {
     THREE, lib, renderer, scene, camera, sun, hemi, view, high,
     get night() { return night; },
     sync, setTime, setWeather, render, stats, dispose,
+    /** How much taller standing things look than at the keep's angle (1 there; ≈1.25 at 45°). */
+    heightScale: Math.tan(ELEVATION) / Math.tan(elevation),
   };
 }
 

@@ -15,8 +15,8 @@
  * into compartments with the gold outside as bait and traps everywhere.
  */
 
-import { BALANCE } from './keep-balance.js?v=109';
-import { mulberry32 } from './keep-sim.js?v=109';
+import { BALANCE } from './keep-balance.js?v=110';
+import { mulberry32 } from './keep-sim.js?v=110';
 
 /** Sizes and top levels (mirrors game_building_types; the server checks with its own). */
 const SIZE = { townhall: [4, 4], wall: [1, 1], trap: [1, 1], bombtrap: [1, 1] };

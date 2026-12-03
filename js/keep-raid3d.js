@@ -23,7 +23,7 @@
  * Field tiles (the battle's) to 3D: X = x - margin, Z = y - margin.
  */
 
-import { loadCast, SIZES, createAnimal, animalMaterials, heroLook, bodiesFor, wildLookKey } from './keep-actors.js?v=109';
+import { loadCast, SIZES, createAnimal, animalMaterials, heroLook, bodiesFor, wildLookKey } from './keep-actors.js?v=110';
 
 const FLYERS = new Set(['scout', 'skyrider']);
 const MAX = { people: 70, shots: 90, fallen: 24 };
@@ -299,6 +299,20 @@ export async function createRaid3d(stage, { margin, P, field, rects = [], noDrop
   const fire = spritePool(CAP.fire, new THREE.SpriteMaterial({ map: flameArt.tex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
   const dust = spritePool(CAP.dust, new THREE.SpriteMaterial({ map: glowTex, color: rgb(P.dirtLight ?? [214, 190, 150]), transparent: true, depthWrite: false }));
   const clouds = [];   // { x, z, size, at }: dust clouds, at most 14
+  // Your troops stand on a soft ring (one instanced mesh, one draw call), so they read apart from the defenders.
+  const ringMesh = new THREE.InstancedMesh(
+    new THREE.RingGeometry(0.3, 0.42, 28).rotateX(-Math.PI / 2),
+    new THREE.MeshBasicMaterial({ color: rgb(P.positive ?? [80, 190, 110]), transparent: true, opacity: 0.55, depthWrite: false }),
+    MAX.people,
+  );
+  ringMesh.count = 0;
+  ringMesh.renderOrder = 2;
+  ringMesh.frustumCulled = false;
+  group.add(ringMesh);
+  const ringM = new THREE.Matrix4();
+  // Level of detail: zoomed right out, nobody on the field casts a shadow (they're specks anyway)
+  let farLod = false;
+  const shadowsOn = (obj, on) => obj.traverse((o) => { if (o.isMesh) o.castShadow = on; });
   const hash = (n) => { const v = Math.sin(n * 127.1) * 43758.5453; return v - Math.floor(v); };
   const NO_DAMAGE = new Set(['wall', 'trap', 'tarpit', 'spiketrap', 'bombtrap']);
 
@@ -451,6 +465,21 @@ export async function createRaid3d(stage, { margin, P, field, rects = [], noDrop
       }
       // the gone without a death event (a wall breaker's blast): away
       for (const [id, en] of live) if (!seen.has(id)) { live.delete(id); release(en.look, en.actor); }
+      // the rings under your troops, and shadows by how far out the camera is
+      let rn = 0;
+      const far = Boolean(view && view.s < 0.6);
+      for (const en of live.values()) {
+        if (far !== farLod || en.lod !== far) { shadowsOn(en.actor.object, !far); en.lod = far; }
+        if (en.team !== 'atk' || !en.actor.object.visible || rn >= MAX.people) continue;
+        const sc = en.actor.machine ? 2.2 : 1;
+        ringM.makeScale(sc, 1, sc);
+        ringM.setPosition(en.x, 0.04, en.z);
+        ringMesh.setMatrixAt(rn, ringM);
+        rn += 1;
+      }
+      farLod = far;
+      ringMesh.count = rn;
+      ringMesh.instanceMatrix.needsUpdate = true;
       // the fallen: the death plays out, then they sink and go
       for (let i = fallen.length - 1; i >= 0; i -= 1) {
         const f = fallen[i];
@@ -502,6 +531,9 @@ export async function createRaid3d(stage, { margin, P, field, rects = [], noDrop
     get counts() { return { people: live.size, fallen: fallen.length, shots: shots.size, clouds: clouds.length }; },
 
     dispose() {
+      ringMesh.geometry.dispose();
+      ringMesh.material.dispose();
+      ringMesh.dispose?.();
       for (const en of live.values()) en.actor.dispose?.();
       for (const f of fallen) f.entry.actor.dispose?.();
       for (const pool of free.values()) for (const a of pool) a.dispose?.();

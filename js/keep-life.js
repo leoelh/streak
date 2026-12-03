@@ -30,13 +30,13 @@
  * always happen. Reduced motion holds everything still.
  */
 
-import { TILE, TILT, drawCharacter } from './keep-art.js?v=109';
-import { villagerLook } from './keep-rig.js?v=109';
-import { footprint, heightOf } from './keep-art-buildings.js?v=109';
-import { rgba, mix, circle, ellipse, line, blob, rrect, paint, hash2, TAU } from './keep-paint.js?v=109';
-import { BALANCE } from './keep-balance.js?v=109';
-import { VILLAGER_LINES, VILLAGERS, GUARD_NAMES, PERSONALITY_LINES, TIME_LINES, CAT_LINES, TRAVELLERS } from './keep-data.js?v=109';
-import { keepSound } from './keep-sound.js?v=109';
+import { TILE, TILT, drawCharacter } from './keep-art.js?v=110';
+import { villagerLook } from './keep-rig.js?v=110';
+import { footprint, heightOf } from './keep-art-buildings.js?v=110';
+import { rgba, mix, circle, ellipse, line, blob, rrect, paint, hash2, TAU } from './keep-paint.js?v=110';
+import { BALANCE } from './keep-balance.js?v=110';
+import { VILLAGER_LINES, VILLAGERS, GUARD_NAMES, PERSONALITY_LINES, TIME_LINES, CAT_LINES, TRAVELLERS } from './keep-data.js?v=110';
+import { keepSound } from './keep-sound.js?v=110';
 
 const V = BALANCE.village;
 const D = TILE * TILT;
@@ -586,6 +586,7 @@ export function createVillage({ mode: startMode = 'own', wild: startWild = false
   let mode = startMode;
   // A Wild lands camp: no villagers, cats, chickens or passers-by, only its skeleton garrison (setWild)
   let wild = startWild;
+  let focus = null;           // a tapped cat, for the camera (tapFocus)
   const raid = mode === 'raid';
   const blocked = new Uint8Array(CELLS);   // 1 building, 2 wall, 3 a prop, 4 something low (a bench, a flower bed)
   const onPath = new Uint8Array(CELLS);    // 1 where a stone path runs: cheaper to plan along, quicker to walk
@@ -2016,6 +2017,8 @@ export function createVillage({ mode: startMode = 'own', wild: startWild = false
         if (Math.abs(wx - cat.x) < 11 && wy > cat.y - cat.lift - 18 && wy < cat.y - cat.lift + 4) {
           cat.line = CAT_LINES[cat.key][Math.floor(hash2(cat.i, Math.floor(now * 3)) * CAT_LINES[cat.key].length) % CAT_LINES[cat.key].length];
           cat.bubbleUntil = now + V.bubbleSeconds;
+          // the scene flies the camera onto it for a moment (tapFocus)
+          focus = cat;
           spawn(HEART, cat.x, cat.y - cat.lift - 16, 0, -14, 1.4);
           spawn(HEART, cat.x + 5, cat.y - cat.lift - 14, 6, -12, 1.2);
           keepSound.play('meow', { volume: 0.6 });
@@ -2111,6 +2114,15 @@ export function createVillage({ mode: startMode = 'own', wild: startWild = false
     setGuards(list) { guardList = list ?? []; populate(); },
     /** Rio and Leah live in this keep (the owner's: setCats(true)), and come along when it's scouted. */
     setCats(on) { catsOn = Boolean(on) && !raid; },
+    /**
+     * What the last tap landed on that the camera should look at for a
+     * moment (a cat), once: { x, y } world px (its middle, off the ground), or null.
+     */
+    tapFocus() {
+      const c = focus;
+      focus = null;
+      return c ? { x: c.x, y: c.y - c.lift - 6, follow: () => ({ x: c.x, y: c.y - c.lift - 6 }) } : null;
+    },
     /** A Wild lands camp (scouting one, or raiding it): only its garrison, drawn as skeletons. */
     setWild(on) {
       if (wild === Boolean(on)) return;

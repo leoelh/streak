@@ -1,0 +1,11 @@
+-- Kindlekeep: each profile's camera, remembered.
+--
+-- Run once in the Supabase SQL editor (any time; safe to re-run). Until it
+-- is, the keep and raids simply open at their fitted zoom and nothing is
+-- saved.
+--
+-- view_prefs: the zoom each screen was last left at, as a share of that
+-- screen's fitted zoom (so it suits any phone or laptop): { "keep": 1.4,
+-- "raid": 0.9 }. Written by the app (profiles has the ordinary signed-in
+-- policy); only looks, never anything paid out.
+alter table public.profiles add column if not exists view_prefs jsonb not null default '{}'::jsonb;
