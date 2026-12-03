@@ -7,15 +7,15 @@
  * you don't.
  */
 
-import { supabase, describeError } from './supabase.js?v=106';
-import { requireSession, signOut, goTo, PICKER_PAGE } from './auth.js?v=106';
-import { requireActiveProfile } from './profiles.js?v=106';
+import { supabase, describeError } from './supabase.js?v=108';
+import { requireSession, signOut, goTo, PICKER_PAGE } from './auth.js?v=108';
+import { requireActiveProfile } from './profiles.js?v=108';
 import {
   el, clear, toast, topbar, emptyState, skeletonList, setBusy,
   todayISO, formatDate, applyProfileTheme, beat,
-} from './ui.js?v=106';
-import { FEELINGS, INTENSITY_LABELS, feeling } from './constants.js?v=106';
-import { moodLineChart, destroyChart } from './charts.js?v=106';
+} from './ui.js?v=108';
+import { FEELINGS, INTENSITY_LABELS, feeling } from './constants.js?v=108';
+import { moodLineChart, destroyChart } from './charts.js?v=108';
 
 const LAST_REFLECTION_KEY = 'streak.last_reflection';
 /** Four bands, so a week reads as a shape rather than 168 cells. */
@@ -26,7 +26,7 @@ const BANDS = [
   { key: 'night', label: 'Night', from: 22, to: 5 },
 ];
 
-import { mountGreeting } from './greetings.js?v=106';
+import { mountGreeting } from './greetings.js?v=108';
 
 const state = {
   profile: null,

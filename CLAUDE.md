@@ -65,6 +65,8 @@ One shared app, several **profiles**. A profile is a person (starts with two, mo
 ├── art-packs/              # The raw KayKit packs (git-ignored, never committed): the packer's source
 ├── tests/raid-sim.mjs      # Dev only: `node tests/raid-sim.mjs` (the rules row, pathing for every hero, replays). Never loaded by the app
 ├── tests/raid-balance.mjs  # Dev only: `node tests/raid-balance.mjs` (hundreds of raids: careless / sensible / smart on town hall 1, 3, 5)
+├── tests/wild-sim.mjs      # Dev only: `node tests/wild-sim.mjs` (every Wild lands camp valid, the balance by tier, replays)
+├── tools/wild-rules.mjs    # Dev only: `node tools/wild-rules.mjs` writes wildRules() into the Wild lands migration's rules row
 ├── css/
 │   ├── tokens.css          # Design tokens only — colors, type, spacing, radii
 │   ├── base.css            # Reset, typography, layout primitives
@@ -99,6 +101,7 @@ One shared app, several **profiles**. A profile is a person (starts with two, mo
 │   ├── keep-balance.js     # Kindlekeep BALANCE: every number in the game (troops, defences, loot, campaign, real-life pay, trophies, leagues, seasons, shields, revenge, achievements)
 │   ├── keep-league.js      # Kindlekeep league badges (SVG) and the words for trophies, shields, seasons
 │   ├── keep-sim.js         # Kindlekeep's battle: deterministic, no DOM (raids, replays, tests): path-distance targeting, guards, specials
+│   ├── keep-wild.js        # Kindlekeep Wild lands: computer villages laid out from a seed (no DOM), their names, power and pay
 │   ├── keep-3d.js          # Kindlekeep 3D stage, reusable: loads Three.js, renderer, camera tied to the 2D scene's, sun and sky by the hour (a light, moonlit night), shadows, snow, stats, dispose
 │   ├── keep-world3d.js     # The keep in 3D: the valley (ground, cliff, river, roads, bridge, mountains, trees, rocks, tufts), obstacles, build-mode marks; the kit loader and instancing
 │   ├── keep-buildings3d.js # The keep's buildings in 3D: a model per type and stage, build stages, walls and paths instanced, ghosts, ranges as rings, selection, night glows

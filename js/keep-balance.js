@@ -822,7 +822,96 @@ export const BALANCE = {
     anniversary: null,
     timezone: 'Africa/Casablanca',
   },
+
+  /**
+   * Wild lands: computer villages to raid as often as you like (no raid
+   * tickets), laid out from a seed by js/keep-wild.js. Every raid pays hero
+   * XP and cards; gold only up to `goldPerDay` a day across them all, so
+   * habits stay the main way to earn. No trophies, no shields. MIRRORED whole
+   * in game_wild_rules (wildRules()): the server works out each village's
+   * power and seed, checks the camp a raid is fought on against `tiers`,
+   * and pays. Change both together and bump `version`.
+   *
+   * A village's power: the attacker's (perTownHall a town hall level, one
+   * per trophiesPerPoint trophies), plus its tier's `offset`, plus perRank for every time
+   * it's been beaten (Bandit camp II, III…); never under `min`. Its
+   * buildings' level: floor(power / levelEvery) + the tier's levelBonus,
+   * between 1 and 5 (and each type's own top level). How many of each:
+   * counts[type] = [base, per 10 power, most]. Walls come from the layout
+   * (rings round the core), never more than wallsMax.
+   */
+  wild: {
+    version: 1,
+    goldPerDay: 1000,
+    power: { perTownHall: 4, trophiesPerPoint: 250, perRank: 2, min: 1 },
+    levelEvery: 5,
+    wallsMax: 200,
+    beatStars: 1,                    // a raid with this many stars beats a village: it rebuilds a rank stronger
+    tiers: [
+      {
+        key: 'bandit', name: 'Bandit camp', difficulty: 'Easy', offset: -6, levelBonus: 0, style: 'camp', rebuildMinutes: 20,
+        counts: { archer: [1, 1, 3], cannon: [0, 1, 2], guardpost: [1, 0, 2], goldmine: [1, 1, 2], vault: [0, 1, 1], house: [2, 1, 4], trap: [0, 1, 2] },
+        walls: [6, 4, 22], guardsPerPost: [1, 1, 3], guards: { spearman: 3, archerguard: 1 },
+        pay: { gold: [30, 3], gems: 0, xp: [6, 3], cards: [1, 1, 2, 2] },
+      },
+      {
+        key: 'skeleton', name: 'Skeleton outpost', difficulty: 'Fair', offset: -3, levelBonus: 0, style: 'ring', rebuildMinutes: 30,
+        counts: { archer: [1, 2, 4], cannon: [0, 2, 3], watchtower: [0, 1, 2], guardpost: [1, 0, 2], tarpit: [0, 1, 1], goldmine: [1, 1, 2], vault: [1, 0, 1], house: [1, 1, 3], trap: [1, 1, 4] },
+        walls: [0, 0, 0], guardsPerPost: [1, 1, 4], guards: { spearman: 2, archerguard: 1 },
+        pay: { gold: [45, 4], gems: 1, xp: [8, 4], cards: [1, 2, 2, 3] },
+      },
+      {
+        key: 'raider', name: 'Raider fort', difficulty: 'Tough', offset: 0, levelBonus: 0, style: 'fort', rebuildMinutes: 45,
+        counts: { archer: [1, 2, 5], cannon: [1, 1, 4], watchtower: [0, 1, 2], crossbow: [0, 1, 2], magetower: [0, 1, 1], guardpost: [1, 0, 3], tarpit: [0, 1, 2], goldmine: [1, 1, 2], vault: [1, 1, 2], house: [1, 1, 3], trap: [1, 2, 5], bombtrap: [0, 1, 2] },
+        walls: [0, 0, 0], guardsPerPost: [2, 1, 5], guards: { spearman: 2, archerguard: 1, knightguard: 1 },
+        pay: { gold: [60, 5], gems: 1, xp: [10, 5], cards: [1, 2, 3, 4] },
+      },
+      {
+        key: 'bone', name: 'Bone keep', difficulty: 'Hard', offset: 2, levelBonus: 0, style: 'keep', rebuildMinutes: 60,
+        counts: { archer: [2, 2, 6], cannon: [1, 2, 5], watchtower: [0, 1, 3], crossbow: [0, 1, 2], magetower: [0, 1, 2], guardpost: [1, 1, 3], tarpit: [0, 1, 2], goldmine: [1, 1, 3], vault: [1, 1, 2], house: [1, 1, 3], trap: [2, 2, 6], bombtrap: [0, 1, 3] },
+        walls: [0, 0, 0], guardsPerPost: [2, 1, 6], guards: { spearman: 1, archerguard: 1, knightguard: 1 },
+        pay: { gold: [80, 6], gems: 2, xp: [14, 6], cards: [2, 3, 4, 5] },
+      },
+      {
+        key: 'citadel', name: 'Dark citadel', difficulty: 'Very hard', offset: 5, levelBonus: 0, style: 'citadel', rebuildMinutes: 90,
+        counts: { archer: [2, 2, 7], cannon: [2, 2, 6], watchtower: [1, 1, 3], crossbow: [0, 1, 3], magetower: [0, 1, 3], guardpost: [1, 1, 4], tarpit: [1, 1, 3], goldmine: [2, 1, 3], vault: [2, 1, 3], house: [1, 1, 5], trap: [3, 2, 8], bombtrap: [1, 1, 4] },
+        walls: [0, 0, 0], guardsPerPost: [3, 1, 7], guards: { spearman: 1, archerguard: 1, knightguard: 2 },
+        pay: { gold: [100, 8], gems: 3, xp: [18, 8], cards: [2, 4, 5, 6] },
+      },
+    ],
+    /**
+     * The Warlord: a stronghold far stronger than everything else, a new
+     * one every week (the profile's own Monday), with a boss kept home to
+     * defend it. Beaten once, it's done until next week.
+     */
+    warlord: {
+      key: 'warlord', difficulty: 'Brutal', offset: 10, levelBonus: 1, style: 'citadel',
+      counts: { archer: [3, 2, 8], cannon: [2, 2, 7], watchtower: [1, 1, 3], crossbow: [1, 1, 4], magetower: [1, 1, 3], guardpost: [2, 1, 4], tarpit: [1, 1, 3], goldmine: [2, 1, 3], vault: [2, 1, 3], house: [1, 1, 6], trap: [4, 2, 9], bombtrap: [2, 1, 5] },
+      walls: [0, 0, 0], guardsPerPost: [3, 1, 7], guards: { archerguard: 1, knightguard: 2 },
+      pay: { gold: [200, 10], gems: 10, xp: [30, 15], cards: [4, 6, 8, 10] },
+      // by week, round and round: who holds it and the boss kept home (level 5)
+      lords: [
+        { name: 'Grimjaw’s stronghold', boss: 'stonegolem' },
+        { name: 'Ashfang hold', boss: 'necromancer' },
+        { name: 'The Hollow throne', boss: 'paladin' },
+        { name: 'The Pale gate', boss: 'frostwitch' },
+        { name: 'Ironmaw bastion', boss: 'golem' },
+        { name: 'Gorrak’s war camp', boss: 'berserker' },
+      ],
+      bossLevel: 5,
+    },
+  },
 };
+
+/** Wild lands' rules as the server stores them (game_wild_rules): all of BALANCE.wild. */
+export function wildRules(b = BALANCE) {
+  return b.wild;
+}
+
+/** True when the server's Wild lands rules are this app's. */
+export function wildRulesMatch(server, local = wildRules()) {
+  return Boolean(server) && deepStable(server) === deepStable(local);
+}
 
 /* --------------------------------------------------------------- helpers -- */
 

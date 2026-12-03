@@ -475,30 +475,25 @@ create trigger game_attacks_tools before insert on public.game_attacks
   for each row execute function public.game__attack_tools();
 
 -- --------------------------------------------------------------------
--- 5. Finishing a raid: the record now has spells, siege and Charge!
+-- 5a. The record's checks, shared by rival raids and Wild lands raids
 -- --------------------------------------------------------------------
--- As in 2026-12-kindlekeep-defenders.sql, plus: the raid lasts its own
--- length (game_attacks.seconds) and energy refills faster in its last
--- `last_minute` seconds; specials recharge (a cooldown after each use);
--- 'spell:<key>' entries (no energy, at most the town hall's per_raid, on the
--- field), 'siege:<key>' entries (energy, the town hall's per_raid, clear of
--- the keep like a card) and 'charge' entries (once every charge_cooldown).
--- Loot, the floor, trophies and the shield are exactly as before.
-create or replace function public.game_attack_finish(p_attacker uuid, p_attack uuid, p_deploys jsonb, p_destroyed jsonb, p_ticks integer, p_fallen jsonb default '[]'::jsonb)
-returns jsonb
-language plpgsql security definer set search_path = public, pg_temp
+-- Replays a raid's record against its rules, snapshot (layout), deck, the
+-- attacker's town hall and the raid's length, and raises if anything in it
+-- couldn't have happened: a card that wasn't in hand or wasn't paid for, a
+-- drop off the field or too close to a building, a special before it was
+-- charged or again before it recharged, more spells or siege than the town
+-- hall brings, Charge! too soon, anything out of order or past the end.
+create or replace function public.game__check_record(r jsonb, p_layout jsonb, p_deck jsonb, p_th integer, p_seconds integer, p_deploys jsonb, p_ticks integer)
+returns void
+language plpgsql stable set search_path = public, pg_temp
 as $$
 declare
-  a public.game_attacks%rowtype;
-  r jsonb;
-  rv jsonb := public.game__rrules()->'rivalry';
   v_energy bigint;
   v_max bigint;
   v_regen bigint;
   v_boost bigint;
   v_boost_from integer;
   v_hand integer;
-  v_seconds integer;
   v_last integer := 0;
   v_max_ticks integer;
   v_queue text[];
@@ -519,62 +514,23 @@ declare
   v_spent jsonb := '{}'::jsonb;     -- spell / siege key -> how many so far
   v_charge integer := null;
   v_any boolean := false;           -- a troop has landed
-  d jsonb;
-  v_ids text[];
-  v_fallen text[];
-  v_countable integer;
-  v_down integer;
-  v_destruction integer;
-  v_thdown boolean;
-  v_stars integer;
-  v_gold integer;
-  v_vault integer;
-  v_mines integer := 0;
-  v_take integer;
-  m jsonb;
-  v_rate integer;
-  v_cap integer;
-  v_stolen integer;
-  v_att_t integer;
-  v_def_t integer;
-  v_bonus integer;
-  v_gain integer := 0;
-  v_dgain integer := 0;
-  v_shield_hours integer := 0;
-  v_until timestamptz;
-  v_revenge boolean;
   v_allowed integer;
+  d jsonb;
 begin
-  select * into a from public.game_attacks where id = p_attack and attacker = p_attacker for update;
-  if a.id is null then
-    raise exception 'That raid doesn''t exist.';
-  end if;
-  if a.status <> 'active' then
-    raise exception 'That raid is already over.';
-  end if;
-  select rules into r from public.game_battle_rules where id = 1;
-  v_revenge := a.revenge_of is not null;
-
-  if a.created_at < now() - make_interval(mins => (r->>'attack_minutes')::integer) then
-    update public.game_attacks set status = 'abandoned', finished_at = now() where id = a.id;
-    return jsonb_build_object('abandoned', true);
-  end if;
-
   -- Replay the energy, the hand, the specials and the tools, entry by entry.
   v_energy := (r->>'energy_start')::bigint;
   v_max := (r->>'energy_max')::bigint;
   v_regen := (r->>'energy_regen_per_tick')::bigint;
   v_boost := coalesce((r->>'energy_boost_regen_per_tick')::bigint, v_regen);
-  v_seconds := coalesce(a.seconds, public.game__raid_seconds(a.layout, r));
-  v_boost_from := (r->>'ticks_per_second')::integer * greatest(0, v_seconds - (r->>'last_minute')::integer);
+  v_boost_from := (r->>'ticks_per_second')::integer * greatest(0, p_seconds - (r->>'last_minute')::integer);
   v_hand := (r->>'hand_size')::integer;
-  v_max_ticks := (r->>'ticks_per_second')::integer * v_seconds;
+  v_max_ticks := (r->>'ticks_per_second')::integer * p_seconds;
   v_m := (r->>'margin')::numeric;
   v_p := (r->>'plot')::numeric;
   v_f := v_p + 2 * v_m;
   v_nd := coalesce((r->>'no_drop')::numeric, 0);
-  v_th := greatest(1, least(5, coalesce((a.tools->>'th')::integer, 1)));
-  v_queue := array(select e->>'key' from jsonb_array_elements(a.deck) with ordinality as x(e, ord) order by ord);
+  v_th := greatest(1, least(5, coalesce(p_th, 1)));
+  v_queue := array(select e->>'key' from jsonb_array_elements(p_deck) with ordinality as x(e, ord) order by ord);
 
   if jsonb_typeof(p_deploys) <> 'array' or jsonb_array_length(p_deploys) > 800 then
     raise exception 'That raid''s record isn''t readable.';
@@ -675,7 +631,7 @@ begin
     v_any := true;
     -- Clear of every building the raider could see.
     if exists (
-      select 1 from jsonb_array_elements(a.layout) e
+      select 1 from jsonb_array_elements(p_layout) e
       where e->>'type' not in ('trap', 'bombtrap')
         and (greatest(v_m + (e->>'x')::numeric - v_x, 0, v_x - (v_m + (e->>'x')::numeric + (e->>'w')::numeric)) ^ 2
            + greatest(v_m + (e->>'y')::numeric - v_y, 0, v_y - (v_m + (e->>'y')::numeric + (e->>'h')::numeric)) ^ 2)
@@ -688,6 +644,100 @@ begin
   if p_ticks is null or p_ticks < v_last or p_ticks > v_max_ticks then
     raise exception 'That raid''s record is out of order.';
   end if;
+
+end;
+$$;
+revoke all on function public.game__check_record(jsonb, jsonb, jsonb, integer, integer, jsonb, integer) from public, anon, authenticated;
+
+-- --------------------------------------------------------------------
+-- 5. Finishing a raid: the record now has spells, siege and Charge!
+-- --------------------------------------------------------------------
+-- As in 2026-12-kindlekeep-defenders.sql, plus: the raid lasts its own
+-- length (game_attacks.seconds) and energy refills faster in its last
+-- `last_minute` seconds; specials recharge (a cooldown after each use);
+-- 'spell:<key>' entries (no energy, at most the town hall's per_raid, on the
+-- field), 'siege:<key>' entries (energy, the town hall's per_raid, clear of
+-- the keep like a card) and 'charge' entries (once every charge_cooldown).
+-- Loot, the floor, trophies and the shield are exactly as before.
+create or replace function public.game_attack_finish(p_attacker uuid, p_attack uuid, p_deploys jsonb, p_destroyed jsonb, p_ticks integer, p_fallen jsonb default '[]'::jsonb)
+returns jsonb
+language plpgsql security definer set search_path = public, pg_temp
+as $$
+declare
+  a public.game_attacks%rowtype;
+  r jsonb;
+  rv jsonb := public.game__rrules()->'rivalry';
+  v_energy bigint;
+  v_max bigint;
+  v_regen bigint;
+  v_boost bigint;
+  v_boost_from integer;
+  v_hand integer;
+  v_seconds integer;
+  v_last integer := 0;
+  v_max_ticks integer;
+  v_queue text[];
+  v_pos integer;
+  v_cost bigint;
+  v_card text;
+  v_kind text;
+  v_tick integer;
+  v_x numeric;
+  v_y numeric;
+  v_m numeric;
+  v_p numeric;
+  v_f numeric;
+  v_nd numeric;
+  v_th integer;
+  v_played jsonb := '{}'::jsonb;
+  v_uses jsonb := '{}'::jsonb;      -- card -> tick its special was last used
+  v_spent jsonb := '{}'::jsonb;     -- spell / siege key -> how many so far
+  v_charge integer := null;
+  v_any boolean := false;           -- a troop has landed
+  d jsonb;
+  v_ids text[];
+  v_fallen text[];
+  v_countable integer;
+  v_down integer;
+  v_destruction integer;
+  v_thdown boolean;
+  v_stars integer;
+  v_gold integer;
+  v_vault integer;
+  v_mines integer := 0;
+  v_take integer;
+  m jsonb;
+  v_rate integer;
+  v_cap integer;
+  v_stolen integer;
+  v_att_t integer;
+  v_def_t integer;
+  v_bonus integer;
+  v_gain integer := 0;
+  v_dgain integer := 0;
+  v_shield_hours integer := 0;
+  v_until timestamptz;
+  v_revenge boolean;
+  v_allowed integer;
+begin
+  select * into a from public.game_attacks where id = p_attack and attacker = p_attacker for update;
+  if a.id is null then
+    raise exception 'That raid doesn''t exist.';
+  end if;
+  if a.status <> 'active' then
+    raise exception 'That raid is already over.';
+  end if;
+  select rules into r from public.game_battle_rules where id = 1;
+  v_revenge := a.revenge_of is not null;
+
+  if a.created_at < now() - make_interval(mins => (r->>'attack_minutes')::integer) then
+    update public.game_attacks set status = 'abandoned', finished_at = now() where id = a.id;
+    return jsonb_build_object('abandoned', true);
+  end if;
+
+  -- Replay the energy, the hand, the specials and the tools, entry by entry (game__check_record).
+  v_seconds := coalesce(a.seconds, public.game__raid_seconds(a.layout, r));
+  perform public.game__check_record(r, a.layout, a.deck, (a.tools->>'th')::integer, v_seconds, p_deploys, p_ticks);
 
   -- What fell, checked against the snapshot.
   if jsonb_typeof(p_destroyed) <> 'array' then
